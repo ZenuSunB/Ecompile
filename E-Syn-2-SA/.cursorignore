@@ -1,0 +1,6 @@
+# Add directories or file patterns to ignore during indexing (e.g. foo/ or *.csv)
+converted_circuit_strash/
+.git/
+tmp/
+dot/
+E-Syn-2-SA/benchmark

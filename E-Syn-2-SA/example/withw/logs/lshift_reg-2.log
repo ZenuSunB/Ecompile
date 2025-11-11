@@ -1,0 +1,4 @@
+python: can't open file 'withw/run.py': [Errno 2] No such file or directory
+Running wit-hw for: ./buggy_designs/lshift_reg/bug-info-2.json
+Command: python withw/run.py --case_info_file ./buggy_designs/lshift_reg/bug-info-2.json --data_dir ./example/withw --similarity merge --diversity yes --iter 300 --mutate_rate 0.2
+
