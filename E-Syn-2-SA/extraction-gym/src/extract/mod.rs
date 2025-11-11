@@ -20,7 +20,7 @@ pub mod faster_greedy_dag;
 pub mod global_greedy_dag;
 pub mod greedy_dag;
 pub mod cost_conversion;
-mod circuit_conversion;
+pub mod circuit_conversion;
 mod lib;
 mod demo;
 //mod build;

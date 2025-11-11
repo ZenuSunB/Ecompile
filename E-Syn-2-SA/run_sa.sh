@@ -82,12 +82,12 @@ rewrite_circuit() {
     home_dir=${1}/e-rewriter
 
     # ------------------------------------------------first optimize circuit0_opt.eqn using abc with st, dch, ps, map three times begin
-    #execute_command "../abc/abc -c \"read_eqn circuit0.eqn; write_eqn circuit0.eqn\""
+    execute_command "$abc_old_cmd -c \"read_eqn $home_dir/circuit0.eqn; write_eqn $home_dir/circuit0_opt.eqn\""
 
     # alan
     #execute_command "./abc -c \"read_lib ${lib_file};read_eqn circuit0_opt.eqn;if -K 6 -g -C 8;  strash; dch;ps;  map ;topo;  upsize; dnsize; stime;st;dch;ps;  map ;topo;  upsize; dnsize; stime;st;dch;ps;  map ;topo;  upsize; dnsize; stime; st;write_eqn circuit0_opt.eqn\"" 
 
-    execute_command "$abc_old_cmd -c \"read_lib ${lib_file};read_eqn $home_dir/circuit0.eqn;if -K 6 -g -C 8;  strash; dch;ps;  map ;st;dch;ps;  map ;st;dch;ps;  st;write_eqn $home_dir/circuit0_opt.eqn\"" 
+    # execute_command "$abc_old_cmd -c \"read_lib ${lib_file};read_eqn $home_dir/circuit0.eqn;if -K 6 -g -C 8;  strash; dch;ps;  map ;st;dch;ps;  map ;st;dch;ps;  st;write_eqn $home_dir/circuit0_opt.eqn\"" 
  
     # lazyman
     #execute_command "./abc -c \"read_eqn circuit0_opt.eqn; recadd3_opt ; write_eqn circuit0_opt.eqn\"" 
@@ -261,10 +261,10 @@ echo -e "${YELLOW}Using target eqn file: ${target_eqn}${RESET}"
 
 
 # Main script
-lib_file="/data1/home/sunbin/workspace/E-Graph-Syn/E-Syn-2-SA/asap7_clean.lib"
-feature_cmd="/data1/home/sunbin/workspace/E-Graph-Syn/E-Syn-2-SA/e-rewriter/target/release/e-rewriter"
-extraction_gym_cmd="/data1/home/sunbin/workspace/E-Graph-Syn/E-Syn-2-SA/extraction-gym/target/release/extraction-gym"
-abc_old_cmd="/data1/home/sunbin/workspace/E-Graph-Syn/E-Syn-2-SA/abc_old/abc"
+lib_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/asap7_clean.lib"
+feature_cmd="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/e-rewriter/target/release/e-rewriter"
+extraction_gym_cmd="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/extraction-gym/target/release/extraction-gym"
+abc_old_cmd="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/abc_old/abc"
 
 
 echo -e "${YELLOW}Using feature label: ${feature}${RESET}"
@@ -274,6 +274,6 @@ get_user_input
 
 rewrite_circuit "$work_dir"  # eqn2egraph, rewrite
 extract_dag "$work_dir"   # extract from saturated egraph, extract dag
-run_abc "$work_dir"  
-compare_circuits "$work_dir"    # logic equivalence check
-report_runtime # report runtime
+# run_abc "$work_dir"  
+# compare_circuits "$work_dir"    # logic equivalence check
+# report_runtime # report runtime

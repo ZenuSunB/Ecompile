@@ -175,7 +175,7 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
             best_cost,
             100.0 * (base_cost - best_cost) / base_cost.max(1.0)
         );
-
+    
         clean_tmp_verilog(&best_v).expect("cleanup");
         best_res
     }
@@ -383,7 +383,7 @@ pub fn run_extract_result_parallel(
     initial_result: Option<Arc<ExtractionResult>>,
 ) {
     let pool = ThreadPoolBuilder::new()
-        .num_threads(64)
+        .num_threads(32)
         .build()
         .expect("failed to build pool");
 
@@ -470,9 +470,7 @@ pub fn run_random_based_extraction(
     }
 }
 
-// ========================== Helper Functions For SA-based faster bottom-up ==========================
-// Calculate ABC cost for a given solution
-// ========================== Helper Functions For SA-based faster bottom-up ==========================
+
 
 // ========================== Helper Functions For SA-based faster bottom-up ==========================
 // Update JSON buffers for a given solution

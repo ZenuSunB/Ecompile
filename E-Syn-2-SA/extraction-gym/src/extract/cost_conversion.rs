@@ -12,13 +12,13 @@ use crate::extract::circuit_conversion::process_circuit_conversion;
 use crate::extract::circuit_conversion::build_eqns_pipeline;
 use rayon::iter::IntoParallelIterator;
 use rand::distributions::WeightedIndex;
- use rayon::iter::ParallelIterator;
- use rayon::prelude::*;
- use std::sync::atomic::Ordering;
- use crate::faster_bottom_up::VERILOG_COUNTER;   // 路径按你的工程结构修改
- use std::process::Command;
- use std::process::Stdio;
- use rayon::iter::IndexedParallelIterator;
+use rayon::iter::ParallelIterator;
+use rayon::prelude::*;
+use std::sync::atomic::Ordering;
+use crate::faster_bottom_up::VERILOG_COUNTER;   // 路径按你的工程结构修改
+use std::process::Command;
+use std::process::Stdio;
+use rayon::iter::IndexedParallelIterator;
 ///          cost 
 pub fn call_abc_external(  
     eqn: &str,  
@@ -27,21 +27,25 @@ pub fn call_abc_external(
       
     /* 1. 写临时 .eqn 文件 --------------------------------------------------- */  
     // NamedTempFile已经在系统临时目录,不需要修改  
-    let mut file = NamedTempFile::new()?;  
-    file.write_all(eqn.as_bytes())?;  
-    // file.flush()?;  
-    let path = file.path();  
-      
+    // let mut file = NamedTempFile::new()?;  
+    // file.write_all(eqn.as_bytes())?;  
+    // let path = file.path();  
+    
+    /* 1. 写临时 .eqn 文件 --------------------------------------------------- */    
+    // 使用内存文件系统 /dev/shm 而不是系统临时目录  
+    let mut file = NamedTempFile::new_in("/dev/shm")?;    
+    file.write_all(eqn.as_bytes())?;    
+    let path = file.path();
     /* 1-b. 取得唯一的 .v 文件名,放在工作目录下 ---------------------------- */  
     let idx = VERILOG_COUNTER.fetch_add(1, Ordering::SeqCst);  
     let vout = work_dir.join(format!("tmp_{idx}.v"));  
       
     /* 2. ABC 脚本 ----------------------------------------------------------- */  
     let script = format!(  
-        "read_eqn {p}; read_lib /data1/home/sunbin/workspace/E-Graph-Syn/E-Syn-2-SA/abc/asap7_clean.lib; strash;dch; map; topo; upsize; dnsize; stime; write {v}",  
+        "read_eqn {p}; read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; strash;dch; map; topo; upsize; dnsize; stime", // ; write {v}
         p = path.display(),  
-        v = vout.display(),  // 使用完整路径  
     );  
+    
       
     /* 3-4. 运行abc和解析延迟 (保持不变) ------------------------------------ */  
     let out = Command::new("abc")  

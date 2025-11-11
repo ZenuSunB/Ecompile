@@ -7,14 +7,14 @@ pub use extract::*;
 // Import necessary dependencies
 // use egraph_serialize::EGraph;
 // use egraph_serialize::ClassId;
-use egraph_serialize::*;
-
 use crate::cost_conversion::*;
+use crate::extract::circuit_conversion::process_circuit_conversion;
 use crate::faster_bottom_up::run_random_based_extraction;
 use crate::faster_bottom_up::FasterBottomUpExtractorRandom;
 use crate::faster_bottom_up::FasterBottomUpExtractorRandomIncremental;
 use crate::faster_bottom_up::FasterBottomUpFastSimulatedAnnealingExtractorParallel;
 use anyhow::Context;
+use egraph_serialize::*;
 use im_rc::iter;
 use indexmap::IndexMap;
 use ordered_float::NotNan;
@@ -363,7 +363,7 @@ fn main() {
         let extractor: Arc<dyn Extractor + Send + Sync> =
             Arc::new(FasterBottomUpFastSimulatedAnnealingExtractorParallel::new(
                 FasterBottomUpExtractorRandomIncremental,
-                work_dir,
+                work_dir.clone(),
             ));
         let cost_function: Arc<str> = Arc::from(cost_function);
         let tree_cost_extraction_result = extract_result_par(
@@ -374,6 +374,30 @@ fn main() {
             random_prob,
             num_samples,
         );
+        let us = start_time.elapsed().as_micros();
+        // translate best result to .eqn file, and save to work_dir
+        let sat_path = work_dir.join("input/rewritten_egraph_with_weight_cost_serd.json");
+        let sat_json = std::fs::read_to_string(sat_path).expect("read sat graph");
+        let prefix_mapping_path_buf = work_dir.join("../e-rewriter/circuit0_opt.eqn");  
+        let prefix_mapping_path = prefix_mapping_path_buf.to_str().expect("Invalid path");
+        match process_circuit_conversion(
+            &tree_cost_extraction_result,
+            &sat_json,
+            prefix_mapping_path,
+            false,
+        ) {
+            Ok(eqn_content) => {
+                let output_path = work_dir.join("best_sa_result.eqn");
+                if let Err(e) = std::fs::write(&output_path, eqn_content) {
+                    eprintln!("Failed to write .eqn file: {}", e);
+                } else {
+                    println!("✓ Best .eqn file saved to: {}", output_path.display());
+                }
+            }
+            Err(e) => {
+                eprintln!("Failed to generate .eqn content: {}", e);
+            }
+        }
     } else {
         let tree_cost_extraction_result =
             extract_result(extractor, &egraph, &egraph.root_eclasses, &cost_function);
@@ -395,6 +419,29 @@ fn main() {
         write_json_result(&modified_name_for_tree_cost, &tree_cost_extraction_result);
         write_json_result(&modified_name_for_dag_cost, &dag_cost_extraction_result);
 
+        // translate rewrite result to .eqn file, and save to work_dir
+        let sat_path = work_dir.join("input/rewritten_egraph_with_weight_cost_serd.json");
+        let sat_json = std::fs::read_to_string(sat_path).expect("read sat graph");
+        let prefix_mapping_path_buf = work_dir.join("../e-rewriter/circuit0_opt.eqn");  
+        let prefix_mapping_path = prefix_mapping_path_buf.to_str().expect("Invalid path");
+        match process_circuit_conversion(
+            &tree_cost_extraction_result,
+            &sat_json,
+            prefix_mapping_path,
+            false,
+        ) {
+            Ok(eqn_content) => {
+                let output_path = work_dir.join("best_result.eqn");
+                if let Err(e) = std::fs::write(&output_path, eqn_content) {
+                    eprintln!("Failed to write .eqn file: {}", e);
+                } else {
+                    println!("✓ Best .eqn file saved to: {}", output_path.display());
+                }
+            }
+            Err(e) => {
+                eprintln!("Failed to generate .eqn content: {}", e);
+            }
+        }
         // Log the result
         log_result(&filename, &extractor_name, dag_cost, us);
         write_output_file(
