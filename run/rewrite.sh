@@ -19,8 +19,8 @@ extract_mode="random-sim-ann-based-faster-bottom-up-fast-par" # faster-bottom-up
 # num_ann_iters_list=(20 4 20 10)
 
 rewrite_configs=("${saturate_times_limit}\n${rewrite_mode}\n${extract_mode}\n32\n0.8\n")
-num_partitions_list=(1)
-num_ann_iters_list=(6)
+num_partitions_list=(1 1 1)
+num_ann_iters_list=(6 6 6)
 
 # target_eqn_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/test.eqn"
 # target_eqn_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/ISCAS89/s38584.eqn"

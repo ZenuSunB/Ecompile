@@ -30,16 +30,6 @@ link
 
 set_max_delay 0 -from [all_inputs] -to [all_outputs]
 
-compile_ultra
+compile
 write -hierarchy -format verilog -output $dump_netlist_path
 exit
-
-read -m /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/hmetis/rewrite_round_1/subgraph_0/extraction-gym/dc_resyn_out.v
-strash
-write_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/tmp/dc_resyn_out.eqn
-
-read -m /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/hmetis/rewrite_round_1/subgraph_0/extraction-gym/rewrite_result.v
-strash
-write_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/tmp/rewrite_result.eqn
-
-cec /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/tmp/dc_resyn_out.eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/tmp/rewrite_result.eqn

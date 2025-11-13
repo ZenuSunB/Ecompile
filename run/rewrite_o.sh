@@ -38,7 +38,7 @@ readonly DC_WORK_BASE_DIR="${BASE_DIR}/tmp/tmp"
 # --- 基准配置 (在此处修改以运行不同的测试) ---
 readonly BENCHMARK_DIR="${BASE_DIR}/converted_circuit_strash"
 readonly BENCHMARK_GROUP="EPFL"
-readonly BENCHMARK_NAME="square" # 例如: adder, arbiter, sin, multiplier, square
+readonly BENCHMARK_NAME="multiplier" # 例如: adder, arbiter, sin, multiplier, square
 readonly TARGET_EQN_FILE="${BENCHMARK_DIR}/${BENCHMARK_GROUP}/${BENCHMARK_NAME}.eqn"
 
 # --- 重写循环配置 ---
@@ -47,7 +47,15 @@ readonly PARALLEL_ANN_NUM=32
 readonly REWRITE_MODE="delay"
 # 可选项: "faster-bottom-up", "random-sim-ann-based-faster-bottom-up-fast-par"
 readonly EXTRACT_MODE="random-sim-ann-based-faster-bottom-up-fast-par"
-
+readonly OLD_SCRIPT="if -K 6 -g -C 8; st; dch; map; st; dch; map; st; dch; map; st; dch; map; topo; upsize; dnsize;"
+readonly DELAY_ENGINE="b; if -g -K 6; st; b; if -y -K 6; st; b; rw -lz; b; rw -lz; b; if -y -K 8; st; b;"
+readonly UTRLA_DELAY="strash; ${DELAY_ENGINE}; ${DELAY_ENGINE}; ${DELAY_ENGINE}; dch -f; map -r; upsize; topo; upsize; topo; upsize; topo; buffer; topo; upsize; topo;"
+readonly UTRLA_AREA="strash;fraig_store;&compress2;fraig_store;&drwsat2;fraig_store;fraig_restore;amap;"
+if [ "$REWRITE_MODE" == "delay" ]; then
+    ABC_SCRIPT=$OLD_SCRIPT
+else
+    ABC_SCRIPT=$UTRLA_AREA
+fi
 # 配置重写循环
 # 每个列表中的元素通过索引一一对应
 declare -a REWRITE_CONFIGS
@@ -55,19 +63,19 @@ declare -a NUM_PARTITIONS_LIST
 declare -a NUM_ANN_ITERS_LIST
 
 setup_rewrite_configs() {
-    local config1="${SATURATE_TIMES_LIMIT}\n${REWRITE_MODE}\n${EXTRACT_MODE}\n32\n0.8\n"
+    local config1="${SATURATE_TIMES_LIMIT}\n${REWRITE_MODE}\n${EXTRACT_MODE}\n16\n0.8\n"
     # local config2="${SATURATE_TIMES_LIMIT}\n${REWRITE_MODE}\n${EXTRACT_MODE}\n32\n0.8\n"
 
     REWRITE_CONFIGS=(
-        "${config1}"
+        "${config1}" "${config1}" "${config1}" "${config1}" "${config1}" "${config1}" "${config1}"  "${config1}"  "${config1}"  "${config1}"  "${config1}"  "${config1}"  "${config1}"  "${config1}"  "${config1}" 
         # "${config2}"
     )
     NUM_PARTITIONS_LIST=(
-        1
+        1 2 1 3 1 4 1 5 1 4 1 3 1 2 1
         # 5
     )
     NUM_ANN_ITERS_LIST=(
-        6
+        2 2 2 2 2 2 2 2 2 2 2 2 2 2 2
         # 20
     )
 }
@@ -93,10 +101,10 @@ initial_synthesis() {
 read_scl ${LIB_FILE}
 read_eqn ${TARGET_EQN_FILE}
 if -K 6 -g -C 8
-st; dch; map
-st; dch; map
-st; dch; map
-st
+st; dch; map;
+st; dch; map;
+st; dch; map;
+st;
 write_eqn ${REWRITE_BASE_EQN_FILE}
 EOF
     echo "✅ [Step 2] 初始综合完成。基础文件: ${REWRITE_BASE_EQN_FILE}"
@@ -123,7 +131,8 @@ run_rewrite_full() {
     echo -e "$rewrite_config" | bash $REWRITE_SHELL "$rewrite_work_dir" "$REWRITE_BASE_EQN_FILE" "$num_ann_iters"
 
     # 使用改写后的电路覆盖基础电路，为下一轮做准备
-    cp -f "$opt_eqn_file" "$REWRITE_BASE_EQN_FILE"
+    $ABC_EXE -c "read_eqn $opt_eqn_file; st; write_eqn $REWRITE_BASE_EQN_FILE;"
+    # cp -f "$opt_eqn_file" "$REWRITE_BASE_EQN_FILE"
 }
 
 # --- 辅助函数: 分区重写 (num_partitions > 1) ---
@@ -186,6 +195,7 @@ run_rewrite_partitioned() {
     mv "$DUMP_BASE_DIR/rewrite_.eqn" "$REWRITE_BASE_EQN_FILE"
 }
 
+
 # --- 主循环函数 ---
 main_rewrite_loop() {
     echo "🔄 [Step 3] 开始执行重写循环..."
@@ -238,15 +248,14 @@ run_final_synthesis() {
     # 1. 综合原始电路 (后台)
     echo "    ...正在综合原始电路 -> ori_synthesis.log"
     (
-        $ABC_EXE <<EOF
+$ABC_EXE <<EOF
+# --- Phase 1: 技术无关 (AIG) 优化 (目标: 最小逻辑深度) ---
+
+# 0. 读入库和网表
 read_scl ${LIB_FILE}
 read_eqn ${ORI_EQN_FILE}
-if -K 6 -g -C 8
-st; dch; map
-st; dch; map
-st; dch; map
-st; dch; map
-topo; upsize; dnsize; stime
+${ABC_SCRIPT}
+stime -p;
 EOF
     ) > "$DUMP_BASE_DIR/ori_synthesis.log" 2>&1 &
 
@@ -256,7 +265,7 @@ EOF
         $ABC_EXE <<EOF
 read_scl ${LIB_FILE}
 read -m ${rewrite_netlist_path}
-topo; stime
+topo; stime -p
 EOF
     ) > "$DUMP_BASE_DIR/rewrite_synthesis.log" 2>&1 &
     
@@ -276,7 +285,7 @@ run_dc_control() {
     echo "    ...[Control] 正在启动原始电路的 DC 综合... -> dc_ori_synthesis.log"
     
     # 定义此对照实验专用的文件和目录
-    local dc_control_input_v="${DUMP_BASE_DIR}/ori_abc_mapped.v"
+    local dc_control_input_v="${DUMP_BASE_DIR}/ori_abc_rtl.v"
     local dc_control_work_dir="${DC_WORK_BASE_DIR}/${BENCHMARK_GROUP}/${BENCHMARK_NAME}"
     local dc_control_log="${DUMP_BASE_DIR}/dc_ori_synthesis.log"
     
@@ -289,11 +298,6 @@ run_dc_control() {
     $ABC_EXE <<EOF > /dev/null 2>&1
 read_scl ${LIB_FILE}
 read_eqn ${ORI_EQN_FILE}
-if -K 6 -g -C 8
-st; dch; map
-st; dch; map
-st; dch; map
-st; dch; map
 st
 chname test  # 关键: 重命名顶层模块为 'test'，以匹配 DC 脚本
 write_verilog ${dc_control_input_v}
@@ -327,7 +331,7 @@ EOF
     $ABC_EXE <<EOF > "$dc_control_log" 2>&1
 read_scl ${LIB_FILE}
 read -m ${dc_netlist_out}
-topo; stime
+topo; stime -p
 EOF
 
     echo "    ...[Control] DC 综合完成。"
@@ -366,7 +370,7 @@ run_dc_resynthesis() {
     $ABC_EXE <<EOF > "$DUMP_BASE_DIR/dc_resyn_dc_mapping.log" 2>&1
 read_scl ${LIB_FILE}
 read -m ${dc_netlist_out}
-topo; stime
+topo; stime -p
 st
 short_names
 write_eqn ${dc_eqn_out}
@@ -377,8 +381,8 @@ EOF
     $ABC_EXE <<EOF > "$DUMP_BASE_DIR/dc_resyn_abc_mapping.log" 2>&1
 read_scl ${LIB_FILE}
 read_eqn ${dc_eqn_out}
-st; dch; map
-topo; upsize; dnsize; stime
+${ABC_SCRIPT}
+stime -p;
 EOF
 
     echo "✅ [Step 6] DC 再综合完成。"
