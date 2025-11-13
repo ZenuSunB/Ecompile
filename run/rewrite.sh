@@ -5,7 +5,7 @@ lib_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl"
 rewrite_she="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/run_sa.sh"
 
 saturate_times_limit=10
-parallel_ann_num=4
+parallel_ann_num=32
 rewrite_mode="delay"
 extract_mode="random-sim-ann-based-faster-bottom-up-fast-par" # faster-bottom-up random-sim-ann-based-faster-bottom-up-fast-par
 
@@ -20,15 +20,17 @@ extract_mode="random-sim-ann-based-faster-bottom-up-fast-par" # faster-bottom-up
 
 rewrite_configs=("${saturate_times_limit}\n${rewrite_mode}\n${extract_mode}\n32\n0.8\n")
 num_partitions_list=(1)
-num_ann_iters_list=(4)
+num_ann_iters_list=(6)
 
 # target_eqn_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/test.eqn"
 # target_eqn_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/ISCAS89/s38584.eqn"
 # target_eqn_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/EPFL/adder.eqn"
+# /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/EPFL/arbiter.eqn
+# /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/EPFL/div.eqn
 # target_eqn_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/EPFL/sin.eqn"
-# target_eqn_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/EPFL/adder.eqn"
+target_eqn_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/EPFL/adder.eqn"
 # target_eqn_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/ITC99/b18.eqn"
-target_eqn_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/EPFL/multiplier.eqn"
+# target_eqn_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/EPFL/multiplier.eqn"
 # target_eqn_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/EPFL/mem_ctrl.eqn"
 # target_eqn_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/EPFL/log2.eqn"
 
@@ -202,18 +204,19 @@ $abc_exe -c "read_scl ${lib_file};
 echo "================== DC再综合完成 =================="
 
 
-# 4. 提取并显示关键结果（例如延时和面积）
-echo "原始电路综合结果 (来自 $dump_base_dir/ori_synthesis.log):"
-grep -E 'Delay|Area' $dump_base_dir/ori_synthesis.log
-
-echo "--------------------------------------------------"
-echo "改写后电路综合结果 (来自 $dump_base_dir/rewrite_synthesis.log):"
-grep -E 'Delay|Area' $dump_base_dir/rewrite_synthesis.log
-
-echo "--------------------------------------------------"
-echo "DC再综合电路综合结果 (来自 $dump_base_dir/dc_resyn_dc_mapping.log 和 $dump_base_dir/dc_resyn_abc_mapping.log):"
-grep -E 'Delay|Area' $dump_base_dir/dc_resyn_dc_mapping.log
-
-echo "--------------------------------------------------"
-echo "DC再综合，abc mapping综合结果 (来自 $dump_base_dir/dc_resyn_abc_mapping.log):"
-grep -E 'Delay|Area' $dump_base_dir/dc_resyn_abc_mapping.log
+# 4. 提取并显示关键结果（例如延时和面积），同时把下面的结果保存到一个总结文件中
+summary_file="$dc_work_dir/synthesis_summary.log"
+rm -f $summary_file
+touch $summary_file
+echo "================== 综合结果总结 =================="    | tee $summary_file
+echo "原始电路综合结果:"                                      | tee -a $summary_file
+grep -E 'Delay|Area' $dump_base_dir/ori_synthesis.log       | tee -a $summary_file
+echo "--------------------------------------------------"   | tee -a $summary_file
+echo "改写后电路综合结果:"                                    | tee -a $summary_file
+grep -E 'Delay|Area' $dump_base_dir/rewrite_synthesis.log   | tee -a $summary_file
+echo "--------------------------------------------------"   | tee -a $summary_file
+echo "DC再综合电路综合结果:"                                  | tee -a $summary_file
+grep -E 'Delay|Area' $dump_base_dir/dc_resyn_dc_mapping.log  | tee -a $summary_file
+echo "--------------------------------------------------"    | tee -a $summary_file
+echo "DC再综合，abc mapping综合结果:"                         | tee -a $summary_file
+grep -E 'Delay|Area' $dump_base_dir/dc_resyn_abc_mapping.log | tee -a $summary_file
