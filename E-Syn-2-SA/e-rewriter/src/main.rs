@@ -19,7 +19,7 @@ use std::time::Instant;
 mod utils;
 use crate::utils::cost::*;
 use crate::utils::random_gen;
-use crate::utils::runner_modified;
+use crate::utils::runner_modified::Runner as ModifiedRunner;  
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
@@ -79,7 +79,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     // debug：print args
     // 确保工作目录存在
     fs::create_dir_all(&work_dir)?;
-    
+
     // Set up timer to measure time for eqn2egraph
     let start = Instant::now();
 
@@ -151,7 +151,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     // Transfer egg::egraph to serialized_egraph and save it into json file
     let serialized_input_egraph = egg_to_serialized_egraph(&converted_egg);
-    let serialized_input_egraph_json_path = work_dir.join("rewritten_circuit/egraph2egraph_serd.json"); // egraph to serialized_egraph finished
+    let serialized_input_egraph_json_path =
+        work_dir.join("rewritten_circuit/egraph2egraph_serd.json"); // egraph to serialized_egraph finished
     save_serialized_egraph_to_json(
         &serialized_input_egraph,
         &serialized_input_egraph_json_path,
@@ -167,10 +168,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             .unwrap_or(20);
         let egraph_node_limit = 200000000;
         let start = Instant::now();
-        let mut runner = Runner::default()
+        let mut runner = ModifiedRunner::default()
             .with_explanations_enabled()
             .with_egraph(converted_egg.clone())
-            .with_time_limit(std::time::Duration::from_secs(10))
+            .with_time_limit(std::time::Duration::from_secs(60))
             .with_iter_limit(runner_iteration_limit)
             .with_node_limit(egraph_node_limit);
 
@@ -191,7 +192,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let root = runner_result.roots[0];
 
         // Save output egraph from runner (input for extraction gym)
-        let output_egraph_json_path = work_dir.join("rewritten_circuit/rewritten_egraph_internal.json");
+        let output_egraph_json_path =
+            work_dir.join("rewritten_circuit/rewritten_egraph_internal.json");
         save_egraph_to_json(&runner_result.egraph, &output_egraph_json_path)?;
 
         println!("egraph after runner");

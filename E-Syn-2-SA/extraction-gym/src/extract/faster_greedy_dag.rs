@@ -23,6 +23,7 @@ impl FasterGreedyDagExtractor {
         node_id: NodeId,
         costs: &FxHashMap<ClassId, CostSet>,
         best_cost: Cost,
+        cost_function: &str,  // 新增参数  
     ) -> CostSet {
         let node = &egraph[&node_id];
         let cid = egraph.nid_to_cid(&node_id);
@@ -77,14 +78,27 @@ impl FasterGreedyDagExtractor {
         }
 
         let contains = result.contains_key(&cid);
-        result.insert(cid.clone(), node.cost);
+        // 根据cost_function计算节点成本
+        let node_cost = match cost_function {
+            "node_sum_cost" => node.cost,   // 面积模式:直接使用节点成本
+            "node_depth_cost" => node.cost, // 深度模式:也使用节点成本,但总成本计算方式不同
+            _ => node.cost,
+        };
+
+        result.insert(cid.clone(), node_cost);
 
         let result_cost = if contains {
             INFINITY
         } else {
-            result.values().sum()
+            match cost_function {
+                "node_sum_cost" => result.values().sum(), // 面积:累加所有成本
+                "node_depth_cost" => {
+                    // 深度:取最大值而不是求和
+                    result.values().copied().max().unwrap_or(Cost::default())
+                }
+                _ => result.values().sum(),
+            }
         };
-
         return CostSet {
             costs: result,
             total: result_cost,
@@ -94,7 +108,13 @@ impl FasterGreedyDagExtractor {
 }
 
 impl Extractor for FasterGreedyDagExtractor {
-    fn extract(&self, egraph: &EGraph, _roots: &[ClassId],cost_function: &str, random_prob: f64) -> ExtractionResult {
+    fn extract(
+        &self,
+        egraph: &EGraph,
+        _roots: &[ClassId],
+        cost_function: &str,
+        random_prob: f64,
+    ) -> ExtractionResult {
         let mut parents = IndexMap::<ClassId, Vec<NodeId>>::with_capacity(egraph.classes().len());
         let n2c = |nid: &NodeId| egraph.nid_to_cid(nid);
         let mut analysis_pending = MostlyUniquePriorityQueue::default();
@@ -128,7 +148,8 @@ impl Extractor for FasterGreedyDagExtractor {
             let lookup = costs.get(class_id);
             let prev_cost = lookup.map_or(INFINITY, |v| v.total);
 
-            let cost_set = Self::calculate_cost_set(egraph, node_id.clone(), &costs, prev_cost);
+            let cost_set =
+                Self::calculate_cost_set(egraph, node_id.clone(), &costs, prev_cost, cost_function);
             if cost_set.total < prev_cost {
                 costs.insert(class_id.clone(), cost_set);
                 for e in &parents[class_id] {

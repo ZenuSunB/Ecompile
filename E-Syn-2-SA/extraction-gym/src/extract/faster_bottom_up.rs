@@ -56,6 +56,7 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
         cost_function: &str,
         random_prob: f64,
         num_samples: u32,
+        total_iters: usize,  // 新增参数 
     ) -> ExtractionResult {
         let sat_path_buf = self.work_dir.join("input/rewritten_egraph_with_weight_cost_serd.json");
         let sat_path = sat_path_buf.to_str().unwrap();
@@ -93,7 +94,7 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
         let p0: f64 = 0.95;
         let mut temp0: f64 = -cur_cost / p0.ln();
         let final_temp: f64 = 1e-1;
-        let total_iters: usize = 6;
+        // let total_iters: usize = 6;
         let high_temp_iters: usize = 3;
 
         let temp_mid = temp0 * 0.5;
@@ -383,7 +384,7 @@ pub fn run_extract_result_parallel(
     initial_result: Option<Arc<ExtractionResult>>,
 ) {
     let pool = ThreadPoolBuilder::new()
-        .num_threads(32)
+        .num_threads(64)
         .build()
         .expect("failed to build pool");
 

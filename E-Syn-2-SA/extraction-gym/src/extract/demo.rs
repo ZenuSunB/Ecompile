@@ -28,7 +28,7 @@ fn main() {
     abc.execute_command("topo");
     abc.execute_command("upsize");
     abc.execute_command("dnsize");
-    
+
     println!("Executing stime command...");
     let stime_output = abc.execute_command_with_output("stime -d");
     //println!("stime output: {}", stime_output);

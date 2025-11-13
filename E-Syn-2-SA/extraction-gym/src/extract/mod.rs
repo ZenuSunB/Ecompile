@@ -50,7 +50,7 @@ pub trait Extractor: Sync {
         random_prob: f64,
     ) -> ExtractionResult {
         // 默认实现：退化成 extract_par，num_samples = 1
-        self.extract_par(egraph, roots, cost_function, random_prob, 1)
+        self.extract_par(egraph, roots, cost_function, random_prob, 1, 6)
     }
 
     fn extract_par(
@@ -60,6 +60,7 @@ pub trait Extractor: Sync {
         cost_function: &str,
         random_prob: f64,
         num_samples: u32,
+        total_iters: usize,  // 新增参数  
     ) -> ExtractionResult {
         // 默认实现：退化成 extract
         self.extract(egraph, roots, cost_function, random_prob)

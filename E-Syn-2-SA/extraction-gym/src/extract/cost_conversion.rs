@@ -31,21 +31,21 @@ pub fn call_abc_external(
     // file.write_all(eqn.as_bytes())?;  
     // let path = file.path();  
     
-    /* 1. 写临时 .eqn 文件 --------------------------------------------------- */    
-    // 使用内存文件系统 /dev/shm 而不是系统临时目录  
-    let mut file = NamedTempFile::new_in("/dev/shm")?;    
-    file.write_all(eqn.as_bytes())?;    
-    let path = file.path();
-    /* 1-b. 取得唯一的 .v 文件名,放在工作目录下 ---------------------------- */  
-    let idx = VERILOG_COUNTER.fetch_add(1, Ordering::SeqCst);  
-    let vout = work_dir.join(format!("tmp_{idx}.v"));  
+    // 1. EQN 文件写入 /dev/shm  
+    let mut file = NamedTempFile::new_in("/dev/shm")?;      
+    file.write_all(eqn.as_bytes())?;      
+    let path = file.path();  
       
-    /* 2. ABC 脚本 ----------------------------------------------------------- */  
-    let script = format!(  
-        "read_eqn {p}; read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; strash;dch; map; topo; upsize; dnsize; stime", // ; write {v}
+    // 2. Verilog 文件也写入 /dev/shm (修改这里)  
+    let idx = VERILOG_COUNTER.fetch_add(1, Ordering::SeqCst);    
+    let vout = PathBuf::from("/dev/shm").join(format!("tmp_{idx}.v"));  // 改为 /dev/shm  
+      
+    // 3. ABC 脚本需要包含 write 命令  
+    let script = format!(    
+        "read_eqn {p}; read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; strash;dch; map; topo; upsize; dnsize; stime; write {v}",  
         p = path.display(),  
+        v = vout.display(),  // 输出到 /dev/shm  
     );  
-    
       
     /* 3-4. 运行abc和解析延迟 (保持不变) ------------------------------------ */  
     let out = Command::new("abc")  
@@ -280,17 +280,51 @@ pub fn evaluate_candidates_parallel(
         false,
     )?;
 
-    results
-        .into_par_iter()
-        .zip(pipeline_out.into_par_iter())
-        .map(|(extraction, (final_json, eqn))| {
-            let (delay, v_file) = call_abc_external(&eqn, work_dir.clone())
-                .map_err(|e| format!("ABC error: {e}"))?;
-            Ok::<_, String>((extraction, final_json, delay as f64, v_file))
-        })
-        .collect::<Result<Vec<(ExtractionResult, String, f64, String)>, String>>() 
-        .map(|mut v| {
-            v.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
-            v
-        })
+    // results
+    //     .into_par_iter()
+    //     .zip(pipeline_out.into_par_iter())
+    //     .map(|(extraction, (final_json, eqn))| {
+    //         let (delay, v_file) = call_abc_external(&eqn, work_dir.clone())
+    //             .map_err(|e| format!("ABC error: {e}"))?;
+    //         Ok::<_, String>((extraction, final_json, delay as f64, v_file))
+    //     })
+    //     .collect::<Result<Vec<(ExtractionResult, String, f64, String)>, String>>() 
+    //     .map(|mut v| {
+    //         v.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
+    //         v
+    //     })
+
+    let mut sorted_results = results  
+        .into_par_iter()  
+        .zip(pipeline_out.into_par_iter())  
+        .map(|(extraction, (final_json, eqn))| {  
+            let (delay, v_file) = call_abc_external(&eqn, work_dir.clone())  
+                .map_err(|e| format!("ABC error: {e}"))?;  
+            Ok::<_, String>((extraction, final_json, delay as f64, v_file, eqn))  // 添加eqn到返回值  
+        })  
+        .collect::<Result<Vec<_>, String>>()?;  
+      
+    sorted_results.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());  
+      
+    // 保存最佳候选解的EQN和Verilog  
+    if let Some((_, _, _, v_file, eqn)) = sorted_results.first() {  
+        // 保存EQN文件  
+        let eqn_path = work_dir.join("rewrite_result.eqn");  
+        std::fs::write(&eqn_path, eqn)  
+            .map_err(|e| format!("Failed to save best EQN: {e}"))?;  
+        println!("✓ Best EQN saved to: {}", eqn_path.display());  
+          
+        // 保存Verilog网表  
+        let v_path = work_dir.join("rewrite_result.v");  
+        if let Ok(v_content) = std::fs::read_to_string(v_file) {  
+            std::fs::write(&v_path, v_content)  
+                .map_err(|e| format!("Failed to save best Verilog: {e}"))?;  
+            println!("✓ Best Verilog netlist saved to: {}", v_path.display());  
+        }  
+    }  
+      
+    // 返回原有格式  
+    Ok(sorted_results.into_iter()  
+        .map(|(e, j, d, v, _)| (e, j, d, v))  
+        .collect())  
 }

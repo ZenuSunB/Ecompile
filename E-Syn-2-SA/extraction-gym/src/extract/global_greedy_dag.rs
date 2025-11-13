@@ -153,7 +153,13 @@ impl TermDag {
 
 pub struct GlobalGreedyDagExtractor;
 impl Extractor for GlobalGreedyDagExtractor {
-    fn extract(&self, egraph: &EGraph, _roots: &[ClassId],cost_function: &str, random_prob: f64) -> ExtractionResult {
+    fn extract(
+        &self,
+        egraph: &EGraph,
+        _roots: &[ClassId],
+        cost_function: &str,
+        random_prob: f64,
+    ) -> ExtractionResult {
         let mut keep_going = true;
 
         let nodes = egraph.nodes.clone();
@@ -173,12 +179,11 @@ impl Extractor for GlobalGreedyDagExtractor {
                     let child_cid = egraph.nid_to_cid(child);
                     if let Some(best) = best_in_class.get(child_cid) {
                         children.push(*best);
-                       
                     } else {
                         continue 'node_loop;
                     }
                 }
-                //找到best in class 里对应的best Term 
+                //找到best in class 里对应的best Term
                 //且计算 termdag.total_cost(Term) 计算该term的total_cost
                 let old_cost = best_in_class
                     .get(&node.eclass)

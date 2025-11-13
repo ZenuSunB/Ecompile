@@ -1,12 +1,12 @@
 use std::fmt::{self, Debug, Formatter};
 
-use log::*;
-use indexmap::IndexMap;
 use crate::*;
-use instant::Duration;
 use egg::*;
-use serde_json::Value;
+use indexmap::IndexMap;
+use instant::Duration;
+use log::*;
 use serde::__private::fmt::Display;
+use serde_json::Value;
 use std::io;
 /** Faciliates running rewrites over an [`EGraph`].
 
@@ -160,14 +160,14 @@ pub struct Runner<L: Language, N: Analysis<L>, IterData = ()> {
     node_limit: usize,
     time_limit: Duration,
     target_delay: f64,
-    check_interval:i32,
+    check_interval: i32,
     start_time: Option<Instant>,
     scheduler: Box<dyn RewriteScheduler<L, N>>,
 }
 
 impl<L, N> Default for Runner<L, N, ()>
 where
-    L: Language+Display,
+    L: Language + Display,
     N: Analysis<L> + Default,
 {
     fn default() -> Self {
@@ -252,6 +252,7 @@ pub struct Report {
     pub search_time: f64,
     pub apply_time: f64,
     pub rebuild_time: f64,
+    pub rule_search_times: IndexMap<Symbol, f64>, // 新增字段
 }
 
 impl std::fmt::Display for Report {
@@ -267,7 +268,17 @@ impl std::fmt::Display for Report {
         writeln!(f, "    Search:  ({:.2}) {}", self.search_time / self.total_time, self.search_time)?;
         writeln!(f, "    Apply:   ({:.2}) {}", self.apply_time / self.total_time, self.apply_time)?;
         writeln!(f, "    Rebuild: ({:.2}) {}", self.rebuild_time / self.total_time, self.rebuild_time)?;
-        Ok(())
+        // 新增: 打印每条规则的搜索时间  
+        if !self.rule_search_times.is_empty() {  
+            writeln!(f, "  Rule search times:")?;  
+            let mut sorted_rules: Vec<_> = self.rule_search_times.iter().collect();  
+            sorted_rules.sort_by(|a, b| b.1.partial_cmp(a.1).unwrap());  // 按时间降序排序  
+            for (rule, time) in sorted_rules {  
+                writeln!(f, "    {}: {:.4}s ({:.2}%)", rule, time, time / self.search_time * 100.0)?;  
+            }  
+        }  
+          
+        Ok(())  
     }
 }
 
@@ -308,13 +319,15 @@ pub struct Iteration<IterData> {
     pub n_rebuilds: usize,
     /// If the runner stopped on this iterations, this is the reason
     pub stop_reason: Option<StopReason>,
+    // 新增字段
+    pub rule_search_times: IndexMap<Symbol, f64>, // 新增字段
 }
 
 type RunnerResult<T> = std::result::Result<T, StopReason>;
 
 impl<L, N, IterData> Runner<L, N, IterData>
 where
-    L: Language+ Display,
+    L: Language + Display,
     N: Analysis<L>,
     IterData: IterationData<L, N>,
 {
@@ -325,7 +338,7 @@ where
             node_limit: 10_000,
             time_limit: Duration::from_secs(5),
             target_delay: 0.0,
-            check_interval:0,
+            check_interval: 0,
             egraph: EGraph::new(analysis),
             roots: vec![],
             iterations: vec![],
@@ -353,13 +366,18 @@ where
     }
 
     pub fn with_target_delay(self, target_delay: f64) -> Self {
-        Self { target_delay, ..self }
+        Self {
+            target_delay,
+            ..self
+        }
     }
 
     pub fn with_check_interval(self, check_interval: i32) -> Self {
-        Self { check_interval, ..self }
+        Self {
+            check_interval,
+            ..self
+        }
     }
-
 
     pub fn with_root_ids(mut self, root_ids: Vec<usize>) -> Self {
         self.roots = root_ids.iter().cloned().map(Id::from).collect();
@@ -434,19 +452,15 @@ where
     {
         let rules: Vec<&Rewrite<L, N>> = rules.into_iter().collect();
         check_rules(&rules);
-    
+
         let mut iteration_count = 0;
-    
+
         loop {
             let iter = self.run_one(&rules);
             self.iterations.push(iter);
             let stop_reason = self.iterations.last().unwrap().stop_reason.clone();
-            iteration_count += 1;
-            if iteration_count % self.check_interval == 0{
-
-
-
-            }
+            // iteration_count += 1;
+            // if iteration_count % self.check_interval == 0 {}
 
             // parrallel version
             // 每5轮执行一次egraph.rebuild()
@@ -455,15 +469,15 @@ where
             //     self.egraph.rebuild();
             //     let json_rep_test_egraph_serd = egg_to_serialized_egraph(&self.egraph);
             //     let base_path = env::current_dir().expect("Failed to get current directory");
-    
+
             //     // 创建文件夹和文件
             //     let dir_path = base_path.join("dynamic_inspect");
             //     std::fs::create_dir_all(&dir_path).expect("Failed to create directory");
-    
+
             //     // 创建文件路径
             //     let file_path_1 = dir_path.join(format!("graph_internal_serd_{}.json", iteration_count / 5));
             //     println!("File path: {:?}", file_path_1);
-    
+
             //     // 创建文件并写入数据
             //     let root_eclasses_value: serde_json::Value = self.roots
             //         .clone()
@@ -480,16 +494,16 @@ where
             //     let writer = BufWriter::new(file);
             //     serde_json::to_writer_pretty(writer, &json_data).unwrap();
             // }
-    
+
             // 在迭代完成后检查限制条件以及停止原因
-            
+
             if let Some(stop_reason) = stop_reason.or_else(|| self.check_limits().err()) {
                 info!("Stopping: {:?}", stop_reason);
                 self.stop_reason = Some(stop_reason);
                 break;
             }
         }
-    
+
         assert!(!self.iterations.is_empty());
         assert!(self.stop_reason.is_some());
         self
@@ -559,6 +573,12 @@ where
 
     /// Creates a [`Report`] summarizing this `Runner`s run.
     pub fn report(&self) -> Report {
+        let mut rule_search_times = IndexMap::default();
+        for iter in &self.iterations {
+            for (rule, time) in &iter.rule_search_times {
+                *rule_search_times.entry(rule.clone()).or_insert(0.0) += time;
+            }
+        }
         Report {
             stop_reason: self.stop_reason.clone().unwrap(),
             iterations: self.iterations.len(),
@@ -570,6 +590,7 @@ where
             apply_time: self.iterations.iter().map(|i| i.apply_time).sum(),
             rebuild_time: self.iterations.iter().map(|i| i.rebuild_time).sum(),
             total_time: self.iterations.iter().map(|i| i.total_time).sum(),
+            rule_search_times: rule_search_times, // 新增字段
         }
     }
 
@@ -604,9 +625,17 @@ where
 
         let mut matches = Vec::new();
         let mut applied = IndexMap::default();
+        let mut rule_search_times = IndexMap::default();
+
         result = result.and_then(|_| {
             rules.iter().try_for_each(|rw| {
+                let rule_start = Instant::now();
                 let ms = self.scheduler.search_rewrite(i, &self.egraph, rw);
+                let rule_time = rule_start.elapsed().as_secs_f64();
+
+                // 记录到 map 中而不是直接打印
+                rule_search_times.insert(rw.name.clone(), rule_time);
+
                 matches.push(ms);
                 self.check_limits()
             })
@@ -640,7 +669,6 @@ where
 
         let rebuild_time = Instant::now();
         let n_rebuilds = self.egraph.rebuild();
-
 
         let rebuild_time = rebuild_time.elapsed().as_secs_f64();
         info!("Rebuild time: {}", rebuild_time);
@@ -676,6 +704,7 @@ where
             data: IterData::make(self),
             total_time: start_time.elapsed().as_secs_f64(),
             stop_reason: result.err(),
+            rule_search_times, // 新增
         }
     }
 
@@ -703,7 +732,7 @@ where
 }
 
 fn check_rules<L, N>(rules: &[&Rewrite<L, N>]) {
-    let mut name_counts:IndexMap<egg::Symbol, usize>= IndexMap::default();
+    let mut name_counts: IndexMap<egg::Symbol, usize> = IndexMap::default();
     for rw in rules {
         *name_counts.entry(rw.name).or_default() += 1
     }

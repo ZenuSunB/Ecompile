@@ -13,6 +13,7 @@ use crate::faster_bottom_up::run_random_based_extraction;
 use crate::faster_bottom_up::FasterBottomUpExtractorRandom;
 use crate::faster_bottom_up::FasterBottomUpExtractorRandomIncremental;
 use crate::faster_bottom_up::FasterBottomUpFastSimulatedAnnealingExtractorParallel;
+use crate::faster_greedy_dag::FasterGreedyDagExtractor;
 use anyhow::Context;
 use egraph_serialize::*;
 use im_rc::iter;
@@ -55,6 +56,10 @@ fn get_fast_extractors(work_dir: PathBuf) -> IndexMap<&'static str, Box<dyn Extr
             "random-based-faster-bottom-up",
             extract::faster_bottom_up::FasterBottomUpExtractorRandom.boxed(),
         ),
+        (
+            "faster-bottom-up",
+            extract::faster_greedy_dag::FasterGreedyDagExtractor.boxed(),
+        ),
     ]
     .into_iter()
     .enumerate()
@@ -78,6 +83,12 @@ fn print_extractor_names(extractors: &IndexMap<&str, Box<dyn Extractor>>) {
     for name in extractors.keys() {
         println!("{}", name);
     }
+}
+
+fn get_total_iters(args: &mut pico_args::Arguments) -> usize {  
+    args.opt_value_from_str("--total-iters")  
+        .unwrap()  
+        .unwrap_or_else(|| 6)  // 默认值为6  
 }
 
 // Function to get randomized extractors
@@ -194,6 +205,7 @@ fn extract_result_par(
     cost_function: &str,
     random_prob: f64,
     num_samples: u32,
+    total_iters: usize,  // 新增参数 
 ) -> ExtractionResult {
     extractor.extract_par(
         egraph,
@@ -201,6 +213,7 @@ fn extract_result_par(
         cost_function,
         random_prob,
         num_samples,
+        total_iters,  // 传递参数  
     ) // 0.0 here prohibits randomness
 }
 // Function to print the DAG cost
@@ -311,6 +324,7 @@ fn main() {
     fs::create_dir_all(work_dir.join("out_dag_json"));
 
     let (num_samples, random_prob) = get_random_sampling_settings(&mut args);
+    let total_iters = get_total_iters(&mut args);  // 新增
     // Check for any remaining arguments
     let rest = args.finish();
     if !rest.is_empty() {
@@ -373,31 +387,92 @@ fn main() {
             &cost_function,
             random_prob,
             num_samples,
+            total_iters,  // 新增参数  
         );
         let us = start_time.elapsed().as_micros();
         // translate best result to .eqn file, and save to work_dir
-        let sat_path = work_dir.join("input/rewritten_egraph_with_weight_cost_serd.json");
-        let sat_json = std::fs::read_to_string(sat_path).expect("read sat graph");
-        let prefix_mapping_path_buf = work_dir.join("../e-rewriter/circuit0_opt.eqn");  
-        let prefix_mapping_path = prefix_mapping_path_buf.to_str().expect("Invalid path");
-        match process_circuit_conversion(
-            &tree_cost_extraction_result,
-            &sat_json,
-            prefix_mapping_path,
-            false,
-        ) {
-            Ok(eqn_content) => {
-                let output_path = work_dir.join("best_sa_result.eqn");
-                if let Err(e) = std::fs::write(&output_path, eqn_content) {
-                    eprintln!("Failed to write .eqn file: {}", e);
-                } else {
-                    println!("✓ Best .eqn file saved to: {}", output_path.display());
-                }
-            }
-            Err(e) => {
-                eprintln!("Failed to generate .eqn content: {}", e);
-            }
-        }
+        // let sat_path = work_dir.join("input/rewritten_egraph_with_weight_cost_serd.json");
+        // let sat_json = std::fs::read_to_string(sat_path).expect("read sat graph");
+        // let prefix_mapping_path_buf = work_dir.join("../e-rewriter/circuit0_opt.eqn");
+        // let prefix_mapping_path = prefix_mapping_path_buf.to_str().expect("Invalid path");
+        // match process_circuit_conversion(
+        //     &tree_cost_extraction_result,
+        //     &sat_json,
+        //     prefix_mapping_path,
+        //     false,
+        // ) {
+        //     Ok(eqn_content) => {
+        //         let output_path = work_dir.join("rewrite_result.eqn");
+        //         if let Err(e) = std::fs::write(&output_path, eqn_content) {
+        //             eprintln!("Failed to write .eqn file: {}", e);
+        //         } else {
+        //             println!("✓ Best .eqn file saved to: {}", output_path.display());
+        //         }
+        //     }
+        //     Err(e) => {
+        //         eprintln!("Failed to generate .eqn content: {}", e);
+        //     }
+        // }
+    } else if extractor_name == "faster-bottom-up" {
+        let mut tree_cost_extraction_result =
+            extract_result(extractor, &egraph, &egraph.root_eclasses, &cost_function);
+
+        let us = start_time.elapsed().as_micros();
+
+        let cycles = tree_cost_extraction_result.find_cycles(&egraph, &egraph.root_eclasses);
+        println!("Cycles: {:?}", cycles);
+        assert!(cycles.is_empty());
+
+        let (dag_cost, dag_cost_extraction_result) = tree_cost_extraction_result
+            .calculate_dag_cost_with_extraction_result(&egraph, &egraph.root_eclasses);
+        print_dag_cost(dag_cost);
+
+        write_json_result(&modified_name_for_tree_cost, &tree_cost_extraction_result);
+        write_json_result(&modified_name_for_dag_cost, &dag_cost_extraction_result);
+        tree_cost_extraction_result.dag_cost_json = Some(  
+            serde_json::to_string_pretty(&dag_cost_extraction_result).unwrap()  
+        );  
+
+        // 电路转换
+        // let sat_path = work_dir.join("input/rewritten_egraph_with_weight_cost_serd.json");
+        // let sat_json = std::fs::read_to_string(sat_path).expect("read sat graph");
+        // let prefix_mapping_path_buf = work_dir.join("../e-rewriter/circuit0_opt.eqn");
+        // let prefix_mapping_path = prefix_mapping_path_buf.to_str().expect("Invalid path");
+        // match process_circuit_conversion(
+        //     &tree_cost_extraction_result,
+        //     &sat_json,
+        //     prefix_mapping_path,
+        //     false,
+        // ) {
+        //     Ok(eqn_content) => {
+        //         let output_path = work_dir.join("rewrite_result.eqn");
+        //         if let Err(e) = std::fs::write(&output_path, eqn_content) {
+        //             eprintln!("Failed to write .eqn file: {}", e);
+        //         } else {
+        //             println!("✓ Best .eqn file saved to: {}", output_path.display());
+        //         }
+        //     }
+        //     Err(e) => {
+        //         eprintln!("Failed to generate .eqn content: {}", e);
+        //     }
+        // }
+
+        // 日志记录
+        log_result(&filename, &extractor_name, dag_cost, us);
+        write_output_file(
+            &mut out_file,
+            &filename,
+            &modified_name_for_dag_cost,
+            &extractor_name,
+            dag_cost,
+            us,
+        );
+
+        // 时间统计
+        println!(
+            "Time consumption of tree-based extraction: {} seconds",
+            us as f64 / 1000000.0
+        );
     } else {
         let tree_cost_extraction_result =
             extract_result(extractor, &egraph, &egraph.root_eclasses, &cost_function);
@@ -420,28 +495,28 @@ fn main() {
         write_json_result(&modified_name_for_dag_cost, &dag_cost_extraction_result);
 
         // translate rewrite result to .eqn file, and save to work_dir
-        let sat_path = work_dir.join("input/rewritten_egraph_with_weight_cost_serd.json");
-        let sat_json = std::fs::read_to_string(sat_path).expect("read sat graph");
-        let prefix_mapping_path_buf = work_dir.join("../e-rewriter/circuit0_opt.eqn");  
-        let prefix_mapping_path = prefix_mapping_path_buf.to_str().expect("Invalid path");
-        match process_circuit_conversion(
-            &tree_cost_extraction_result,
-            &sat_json,
-            prefix_mapping_path,
-            false,
-        ) {
-            Ok(eqn_content) => {
-                let output_path = work_dir.join("best_result.eqn");
-                if let Err(e) = std::fs::write(&output_path, eqn_content) {
-                    eprintln!("Failed to write .eqn file: {}", e);
-                } else {
-                    println!("✓ Best .eqn file saved to: {}", output_path.display());
-                }
-            }
-            Err(e) => {
-                eprintln!("Failed to generate .eqn content: {}", e);
-            }
-        }
+        // let sat_path = work_dir.join("input/rewritten_egraph_with_weight_cost_serd.json");
+        // let sat_json = std::fs::read_to_string(sat_path).expect("read sat graph");
+        // let prefix_mapping_path_buf = work_dir.join("../e-rewriter/circuit0_opt.eqn");
+        // let prefix_mapping_path = prefix_mapping_path_buf.to_str().expect("Invalid path");
+        // match process_circuit_conversion(
+        //     &tree_cost_extraction_result,
+        //     &sat_json,
+        //     prefix_mapping_path,
+        //     false,
+        // ) {
+        //     Ok(eqn_content) => {
+        //         let output_path = work_dir.join("best_result.eqn");
+        //         if let Err(e) = std::fs::write(&output_path, eqn_content) {
+        //             eprintln!("Failed to write .eqn file: {}", e);
+        //         } else {
+        //             println!("✓ Best .eqn file saved to: {}", output_path.display());
+        //         }
+        //     }
+        //     Err(e) => {
+        //         eprintln!("Failed to generate .eqn content: {}", e);
+        //     }
+        // }
         // Log the result
         log_result(&filename, &extractor_name, dag_cost, us);
         write_output_file(

@@ -123,9 +123,9 @@ extract_dag() {
 
     echo "Running extractor for ${data} with ${ext}"
     if [[ "$pattern" == *"random"* ]]; then
-        ${extraction_gym_cmd} "${data}" --cost-function="${cost_function}" --extractor="${pattern}" --out="${out_file}" --num-samples="${num_samplings}" --random-prob="${prob_randomization}" --work-dir="${home_dir}"
+        ${extraction_gym_cmd} "${data}" --cost-function="${cost_function}" --extractor="${pattern}" --out="${out_file}" --num-samples="${num_samplings}" --random-prob="${prob_randomization}" --work-dir="${home_dir}" --total-iters="${ann_iter_num}"
     else
-        ${extraction_gym_cmd} "${data}" --cost-function="${cost_function}" --extractor="${pattern}" --out="${out_file}" --work-dir="${home_dir}"
+        ${extraction_gym_cmd} "${data}" --cost-function="${cost_function}" --extractor="${pattern}" --out="${out_file}" --work-dir="${home_dir}" --total-iters="${ann_iter_num}"
     fi
 
     end_time_process_extract=$(date +%s.%N)
@@ -255,10 +255,11 @@ report_runtime() {
 work_dir=${1}    
 # 从命令行--target_eqn获取target_eqn参数，默认指定电路
 target_eqn=${2:-"/data1/home/sunbin/workspace/E-Graph-Syn/E-Syn-2/converted_circuit_strash/EPFL/multiplier.eqn"}
+# 从命令行--ann_iter_num获取ann_iter_num参数，表示模拟退火的迭代次数，默认6
+ann_iter_num=${3:-30}
 
 echo -e "${YELLOW}Using work directory: ${work_dir}${RESET}"
 echo -e "${YELLOW}Using target eqn file: ${target_eqn}${RESET}"
-
 
 # Main script
 lib_file="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/asap7_clean.lib"
