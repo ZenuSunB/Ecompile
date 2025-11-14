@@ -38,12 +38,12 @@ readonly DC_WORK_BASE_DIR="${BASE_DIR}/tmp/tmp"
 # --- 基准配置 (在此处修改以运行不同的测试) ---
 readonly BENCHMARK_DIR="${BASE_DIR}/converted_circuit_strash"
 readonly BENCHMARK_GROUP="EPFL"
-readonly BENCHMARK_NAME="multiplier" # 例如: adder, arbiter, sin, multiplier, square
+readonly BENCHMARK_NAME="adder" # 例如: adder, arbiter, sin, multiplier, square
 readonly TARGET_EQN_FILE="${BENCHMARK_DIR}/${BENCHMARK_GROUP}/${BENCHMARK_NAME}.eqn"
 
 # --- 重写循环配置 ---
-readonly SATURATE_TIMES_LIMIT=10
-readonly PARALLEL_ANN_NUM=32
+readonly SATURATE_TIMES_LIMIT=20
+readonly PARALLEL_ANN_NUM=16
 readonly REWRITE_MODE="delay"
 # 可选项: "faster-bottom-up", "random-sim-ann-based-faster-bottom-up-fast-par"
 readonly EXTRACT_MODE="random-sim-ann-based-faster-bottom-up-fast-par"
@@ -61,9 +61,14 @@ fi
 declare -a REWRITE_CONFIGS
 declare -a NUM_PARTITIONS_LIST
 declare -a NUM_ANN_ITERS_LIST
+# --- 最佳指标跟踪 ---  
+declare BEST_DELAY=""           # 最佳延迟(ps)  
+declare BEST_AREA=""            # 最佳面积  
+declare BEST_EQN_FILE=""        # 最佳结果的eqn文件路径  
+declare BEST_ROUND=0            # 达到最佳结果的轮次
 
 setup_rewrite_configs() {
-    local config1="${SATURATE_TIMES_LIMIT}\n${REWRITE_MODE}\n${EXTRACT_MODE}\n16\n0.8\n"
+    local config1="${SATURATE_TIMES_LIMIT}\n${REWRITE_MODE}\n${EXTRACT_MODE}\n${PARALLEL_ANN_NUM}\n0.8\n"
     # local config2="${SATURATE_TIMES_LIMIT}\n${REWRITE_MODE}\n${EXTRACT_MODE}\n32\n0.8\n"
 
     REWRITE_CONFIGS=(
@@ -71,7 +76,7 @@ setup_rewrite_configs() {
         # "${config2}"
     )
     NUM_PARTITIONS_LIST=(
-        1 2 1 3 1 4 1 5 1 4 1 3 1 2 1
+        1 2 1 2 1 2 1 2 1 2 1 2 1 2 1
         # 5
     )
     NUM_ANN_ITERS_LIST=(
@@ -115,24 +120,35 @@ EOF
 # ==============================================================================
 
 # --- 辅助函数: 全电路重写 (num_partitions = 1) ---
-run_rewrite_full() {
-    local r=$1
-    local rewrite_config=$2
-    local num_ann_iters=$3
-    
-    local rewrite_work_dir="$DUMP_BASE_DIR/rewrite_round_$r/subgraph_0/"
-    rm -rf "$DUMP_BASE_DIR/rewrite.hgr"*
-    rm -rf "$rewrite_work_dir"
-    mkdir -p "$rewrite_work_dir"
-
-    local opt_eqn_file="$rewrite_work_dir/extraction-gym/rewrite_result.eqn"
-    
-    echo "🚀 [Round $r] 启动全电路重写 (np=1)..."
-    echo -e "$rewrite_config" | bash $REWRITE_SHELL "$rewrite_work_dir" "$REWRITE_BASE_EQN_FILE" "$num_ann_iters"
-
-    # 使用改写后的电路覆盖基础电路，为下一轮做准备
-    $ABC_EXE -c "read_eqn $opt_eqn_file; st; write_eqn $REWRITE_BASE_EQN_FILE;"
-    # cp -f "$opt_eqn_file" "$REWRITE_BASE_EQN_FILE"
+run_rewrite_full() {  
+    local r=$1  
+    local rewrite_config=$2  
+    local num_ann_iters=$3  
+      
+    local rewrite_work_dir="$DUMP_BASE_DIR/rewrite_round_$r/subgraph_0/"  
+    rm -rf "$DUMP_BASE_DIR/rewrite.hgr*"  
+    rm -rf "$rewrite_work_dir"  
+    mkdir -p "$rewrite_work_dir"  
+  
+    local opt_eqn_file="$rewrite_work_dir/extraction-gym/rewrite_result.eqn"  
+      
+    echo "🚀 [Round $r] 启动全电路重写 (np=1)..."  
+    echo -e "$rewrite_config" | bash $REWRITE_SHELL "$rewrite_work_dir" "$REWRITE_BASE_EQN_FILE" "$num_ann_iters"  
+  
+    # 评估重写结果  
+    if should_accept_rewrite "$opt_eqn_file"; then  
+        # 接受:使用改写后的电路覆盖基础电路  
+        cp -f "$opt_eqn_file" "$REWRITE_BASE_EQN_FILE"  
+        BEST_ROUND=$r  
+        echo "   ✅ [Round $r] 接受此次重写"  
+    else  
+        # 拒绝:保持原有电路不变  
+        echo "   ❌ [Round $r] 拒绝此次重写,保持上一轮结果"  
+    fi  
+  
+    # 进行等价性检查  
+    echo "   正在进行等价性检查 (CEC)..."  
+    $ABC_EXE -c "cec $REWRITE_BASE_EQN_FILE $ORI_EQN_FILE;"  
 }
 
 # --- 辅助函数: 分区重写 (num_partitions > 1) ---
@@ -190,11 +206,26 @@ run_rewrite_partitioned() {
     wait
     echo "    ...并行重写完成。"
 
-    # Step 5 & 6: 合并子电路并覆盖基础文件
-    $ABC_EXE -c "read_hmetis_eqns $num_partitions $sub_eqns_dir; st; write_eqn $DUMP_BASE_DIR/rewrite_.eqn;"
-    mv "$DUMP_BASE_DIR/rewrite_.eqn" "$REWRITE_BASE_EQN_FILE"
+    # Step 5 & 6: 合并子电路  
+    local merged_eqn="$DUMP_BASE_DIR/rewrite_candidate.eqn"  
+    $ABC_EXE -c "read_hmetis_eqns $num_partitions $sub_eqns_dir; st; write_eqn $merged_eqn;"  
+      
+    # 评估合并后的结果  
+    if should_accept_rewrite "$merged_eqn"; then  
+        # 接受:覆盖基础文件  
+        mv "$merged_eqn" "$REWRITE_BASE_EQN_FILE"  
+        BEST_ROUND=$r  
+        echo "   ✅ [Round $r] 接受此次分区重写"  
+    else  
+        # 拒绝:删除候选文件,保持原有电路  
+        rm -f "$merged_eqn"  
+        echo "   ❌ [Round $r] 拒绝此次分区重写,保持上一轮结果"  
+    fi  
+  
+    # Step 7: 进行等价性检查  
+    echo "   正在进行等价性检查 (CEC)..."  
+    $ABC_EXE -c "cec $REWRITE_BASE_EQN_FILE $ORI_EQN_FILE;"  
 }
-
 
 # --- 主循环函数 ---
 main_rewrite_loop() {
@@ -225,6 +256,8 @@ main_rewrite_loop() {
     done
     
     echo "✅ [Step 3] 所有重写循环完成。"
+
+
 }
 
 # ==============================================================================
@@ -299,10 +332,10 @@ run_dc_control() {
 read_scl ${LIB_FILE}
 read_eqn ${ORI_EQN_FILE}
 st
-chname test  # 关键: 重命名顶层模块为 'test'，以匹配 DC 脚本
-write_verilog ${dc_control_input_v}
+write_verilog ${dc_control_input_v}_
 EOF
-    
+    # /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/hmetis/ori 替换为 test
+    sed 's/\/data1\/home\/sunbin\/workspace\/E-Graph-Syn\/Ecompile\/tmp\/hmetis\/ori/test/g' ${dc_control_input_v}_ > ${dc_control_input_v}
     if [ ! -s "$dc_control_input_v" ]; then
         echo "❌ 错误: [Control] 未能生成 ABC 映射的 Verilog 文件。" >&2
         # 即使失败，也不 'exit 1'，以免终止其他并行任务
@@ -393,12 +426,17 @@ EOF
 # ==============================================================================
 
 report_results() {
-    echo "📊 [Step 7] 生成综合结果总结..."
-    
-    # 清理旧的摘要文件
-    rm -f "$SUMMARY_LOG_FILE"
-    
-    {
+    echo "📊 [Step 7] 生成综合结果总结..."  
+      
+    rm -f "$SUMMARY_LOG_FILE"  
+      
+    {  
+        echo "=================================================="  
+        echo " 综合结果总结: ${BENCHMARK_GROUP}/${BENCHMARK_NAME} "  
+        echo "=================================================="  
+        echo  
+        echo "🏆 最佳结果来自: Round ${BEST_ROUND}, Delay=${BEST_DELAY}ps"  
+        echo  
         echo "=================================================="
         echo " 综合结果总结: ${BENCHMARK_GROUP}/${BENCHMARK_NAME} "
         echo "=================================================="
@@ -424,6 +462,56 @@ report_results() {
     echo "✅ [Step 7] 报告完成。摘要已保存到: ${SUMMARY_LOG_FILE}"
 }
 
+
+# ==============================================================================  
+# 📏 指标提取与比较  
+# ==============================================================================  
+extract_delay_from_eqn() {  
+    local eqn_file=$1  
+    local temp_log="${DUMP_BASE_DIR}/temp_metric.log"  
+      
+    $ABC_EXE <<EOF > "$temp_log" 2>&1  
+read_scl ${LIB_FILE};
+read_eqn ${eqn_file};
+${ABC_SCRIPT};
+stime -p;
+EOF
+      
+    local delay=$(grep -oP 'Delay\s*=\s*\K[0-9.]+' "$temp_log" | head -1)  
+    echo "$delay"  
+}  
+  
+should_accept_rewrite() {  
+    local current_eqn=$1  
+    local current_delay=$(extract_delay_from_eqn "$current_eqn")  
+      
+    if [ -z "$current_delay" ]; then  
+        echo "⚠️ 警告: 无法提取当前延迟,保守地拒绝此次重写" >&2  
+        return 1  # 拒绝  
+    fi  
+      
+    # 如果是第一轮,直接接受  
+    if [ -z "$BEST_DELAY" ]; then  
+        BEST_DELAY="$current_delay"  
+        BEST_EQN_FILE="$current_eqn"  
+        echo "✅ [Round $BEST_ROUND] 初始化最佳指标: Delay=${BEST_DELAY}ps"  
+        return 0  # 接受  
+    fi  
+      
+    # 比较延迟 (使用bc进行浮点数比较)  
+    local is_better=$(echo "$current_delay < $BEST_DELAY" | bc -l)  
+      
+    if [ "$is_better" -eq 1 ]; then  
+        echo "✅ 改进: ${current_delay}ps < ${BEST_DELAY}ps (改善 $(echo "scale=2; ($BEST_DELAY - $current_delay) / $BEST_DELAY * 100" | bc)%)"  
+        BEST_DELAY="$current_delay"  
+        BEST_EQN_FILE="$current_eqn"  
+        return 0  # 接受  
+    else  
+        echo "❌ 退化: ${current_delay}ps >= ${BEST_DELAY}ps (恶化 $(echo "scale=2; ($current_delay - $BEST_DELAY) / $BEST_DELAY * 100" | bc)%)"  
+        return 1  # 拒绝  
+    fi  
+}
+
 # ==============================================================================
 # 🚀 主执行流程
 # ==============================================================================
@@ -445,14 +533,20 @@ main() {
     rm -rf "${DUMP_BASE_DIR:?}"/* # :? 增加保护，防止 DUMP_BASE_DIR 为空
     mkdir -p "$DUMP_BASE_DIR"
 
-    # 2. 初始综合
-    initial_synthesis
+    # 2. 初始综合  
+    initial_synthesis  
+    
+    # 初始化最佳指标  
+    BEST_DELAY=$(extract_delay_from_eqn "$REWRITE_BASE_EQN_FILE")  
+    BEST_EQN_FILE="$REWRITE_BASE_EQN_FILE"  
+    BEST_ROUND=0  
+    echo "📊 初始基准: Delay=${BEST_DELAY}ps"
 
     # 3. 重写循环
     main_rewrite_loop
 
     # 4. CEC
-    run_final_cec
+    # run_final_cec
 
     # --- 准备最终综合的路径 ---
     # 假定最后一个重写配置是 np=1 (根据原始脚本逻辑)

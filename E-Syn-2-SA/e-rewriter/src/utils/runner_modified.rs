@@ -634,7 +634,7 @@ where
                 let rule_time = rule_start.elapsed().as_secs_f64();
 
                 // 记录到 map 中而不是直接打印
-                rule_search_times.insert(rw.name.clone(), rule_time);
+                // rule_search_times.insert(rw.name.clone(), rule_time);
 
                 matches.push(ms);
                 self.check_limits()
