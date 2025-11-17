@@ -135,6 +135,14 @@ endif
 
 endif
 
+#  设置KAHYPAR  
+# 添加KaHyPar库路径  
+KAHYPAR_LIB = third/kahypar-master/build/lib
+KAHYPAR_INC = third/kahypar-master/include
+CFLAGS += -I$(KAHYPAR_INC)  
+LIBS += -L$(KAHYPAR_LIB) -lkahypar -lstdc++ -lboost_program_options
+
+
 # LIBS := -ldl -lrt
 LIBS += -lm
 ifneq ($(OS), FreeBSD)

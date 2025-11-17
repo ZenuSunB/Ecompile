@@ -65,6 +65,11 @@
 #include "base/acb/acbPar.h"
 #include "misc/st/st.h"
 
+#include "phys/place/libkahypar_wrapper.h"  
+#include "map/scl/sclLib.h"  
+#include "map/scl/sclSize.h"
+
+
 #ifndef _WIN32
 #include <unistd.h>
 #endif
@@ -604,10 +609,10 @@ static int Abc_CommandReplaceWithFFREqn( Abc_Frame_t * pAbc, int argc, char ** a
 static int Abc_CommandWriteHmetisIr( Abc_Frame_t * pAbc, int argc, char ** argv );
 static int Abc_CommandReadHmetisPart( Abc_Frame_t * pAbc, int argc, char ** argv );
 static int Abc_CommandWriteKfeasibleCuts( Abc_Frame_t * pAbc, int argc, char ** argv );
-// static int Abc_CommandReplaceWithHmetisEqn( Abc_Frame_t * pAbc, int argc, char ** argv );
 static int Abc_CommandReadHmetisEqns( Abc_Frame_t * pAbc, int argc, char ** argv );
 static int Abc_CommandWriteHierBlif( Abc_Frame_t * pAbc, int argc, char **argv );  
   
+static int Abc_CommandExtractCriticalPartition( Abc_Frame_t * pAbc, int argc, char ** argv );  
 // ----------------------------------my function endin---------------------------------
 
 
@@ -1397,6 +1402,9 @@ void Abc_Init( Abc_Frame_t * pAbc )
     Cmd_CommandAdd( pAbc, "Circuit", "read_hmetis_part", Abc_CommandReadHmetisPart, 0 );
     Cmd_CommandAdd( pAbc, "I/O", "read_hmetis_eqns", Abc_CommandReadHmetisEqns, 1 );
     Cmd_CommandAdd( pAbc, "I/O", "write_hier_blif", Abc_CommandWriteHierBlif, 0 );
+
+    Cmd_CommandAdd( pAbc, "Timing", "extract_critical_partition", Abc_CommandExtractCriticalPartition, 0 );
+    
 
     // ---------------------------------------my function endin-------------------------------------------
 
@@ -51957,195 +51965,6 @@ usage:
     return 1;
 }
 
-// Abc_Ntk_t * _MergeSubcircuitsFromEqn( Vec_Ptr_t * vSubNtks )      
-// {      
-//     Abc_Ntk_t * pNtkMerged, * pNtkSub;      
-//     Abc_Obj_t * pObj, * pObjNew, * pObjSub;      
-//     st__table * pNameToObj;  
-//     int i, j;      
-          
-//     pNtkMerged = Abc_NtkAlloc( ABC_NTK_STRASH, ABC_FUNC_AIG, 1 );      
-//     pNtkMerged->pName = Extra_UtilStrsav( "merged" );      
-//     pNameToObj = st__init_table( strcmp, st__strhash );      
-          
-//     Abc_AigConst1(pNtkMerged)->pData = (void *)1;      
-          
-//     // ===== 第一步: 收集并创建所有 PI =====        
-//     Vec_PtrForEachEntry( Abc_Ntk_t *, vSubNtks, pNtkSub, i )        
-//     {        
-//         Abc_NtkForEachPi( pNtkSub, pObj, j )        
-//         {        
-//             char * pName = Abc_ObjName(pObj);        
-//             // 处理带 TPI_ 前缀的原始 PI  
-//             if ( strncmp(pName, "TPI_", 4) == 0 && !st__is_member(pNameToObj, pName) )        
-//             {        
-//                 pObjNew = Abc_NtkCreatePi( pNtkMerged );  
-//                 // 去掉前缀，恢复原名  
-//                 Abc_ObjAssignName( pObjNew, pName + 4, NULL );  
-//                 st__insert( pNameToObj, Extra_UtilStrsav(pName), (char *)pObjNew );        
-//             }        
-//         }        
-//     }        
-            
-          
-//     // ===== 第二步: 创建所有 PO (暂不连接) =====        
-//     Vec_PtrForEachEntry( Abc_Ntk_t *, vSubNtks, pNtkSub, i )        
-//     {        
-//         Abc_NtkForEachPo( pNtkSub, pObj, j )        
-//         {        
-//             char * pName = Abc_ObjName(pObj);        
-//             // 处理带 TPO_ 前缀的原始 PO  
-//             if ( strncmp(pName, "TPO_", 4) == 0 && !st__is_member(pNameToObj, pName) )        
-//             {        
-//                 pObjNew = Abc_NtkCreatePo( pNtkMerged );  
-//                 // 去掉前缀，恢复原名  
-//                 Abc_ObjAssignName( pObjNew, pName + 4, NULL );  
-//                 st__insert( pNameToObj, Extra_UtilStrsav(pName), (char *)pObjNew );        
-//             }        
-//         }        
-//     }
-          
-//     // ===== 第三步: 逐个处理子电路（三遍处理）=====      
-//     // 0. 初始化所有子图节点的 pCopy  
-//     Vec_PtrForEachEntry( Abc_Ntk_t *, vSubNtks, pNtkSub, i )        
-//     {        
-//         Abc_NtkForEachObj( pNtkSub, pObj, j )  
-//         {  
-//             pObj->pCopy = NULL;  
-//         }  
-//     }  
-    
-//     // 第一遍：为所有跨分区信号创建临时占位符  
-//     Vec_PtrForEachEntry( Abc_Ntk_t *, vSubNtks, pNtkSub, i )      
-//     {      
-//         Abc_NtkForEachPo( pNtkSub, pObj, j )      
-//         {      
-//             char * pName = Abc_ObjName(pObj); 
-//             // 跨分区的输出以n开头  
-//             if ( strncmp(pName, "n", 1) == 0 && !st__is_member(pNameToObj, pName) )      
-//             {      
-//                 Abc_Obj_t * pPlaceholder = Abc_NtkCreatePi( pNtkMerged );  // 使用局部变量  
-//                 Abc_ObjAssignName( pPlaceholder, pName, NULL );      
-//                 st__insert( pNameToObj, Extra_UtilStrsav(pName), (char *)pPlaceholder );  
-//                 fprintf( stderr, "Info: Created placeholder for '%s'\n", pName );  
-//             }      
-//         }      
-//     }
-//     // 第二遍：处理所有子电路的内部逻辑    
-//     Vec_PtrForEachEntry( Abc_Ntk_t *, vSubNtks, pNtkSub, i )        
-//     {        
-//         Abc_Obj_t * pConst1Sub = Abc_AigConst1(pNtkSub);  
-//         Abc_Obj_t * pConst1Merged = Abc_AigConst1(pNtkMerged);  
-//         pConst1Sub->pCopy = pConst1Merged;  
-//         // 映射所有输入（包括跨分区信号）    
-//         Abc_NtkForEachPi( pNtkSub, pObj, j )        
-//         {        
-//             char * pName = Abc_ObjName(pObj);        
-//             if ( st__lookup( pNameToObj, pName, (char **)&pObjNew ) )
-//             {
-//                 pObj->pCopy = pObjNew;    
-//             }    
-//             else  
-//             {  
-//                 fprintf( stderr, "Error: Cannot find mapping for PI '%s'\n", pName );  
-//             }  
-//         }        
-//         // 复制内部逻辑    
-//         Abc_AigForEachAnd( pNtkSub, pObjSub, j )        
-//         {        
-//             pObjSub->pCopy = Abc_AigAnd( (Abc_Aig_t *)pNtkMerged->pManFunc,        
-//                                         Abc_ObjChild0Copy(pObjSub),        
-//                                         Abc_ObjChild1Copy(pObjSub) );        
-//         }        
-//     }
-
-//     // 第三遍：替换占位符为实际驱动  
-//     Vec_PtrForEachEntry( Abc_Ntk_t *, vSubNtks, pNtkSub, i )      
-//     {      
-//         Abc_NtkForEachPo( pNtkSub, pObj, j )      
-//         {      
-//             char * pName = Abc_ObjName(pObj);      
-//             // 跨分区的输出以n开头  
-//             if ( strncmp(pName, "n", 1) == 0 )  // 只处理跨分区信号   
-//             {      
-//                 Abc_Obj_t * pDriver = Abc_ObjFanin0(pObj);      
-//                 Abc_Obj_t * pPlaceholder;  
-                
-//                 if ( st__lookup( pNameToObj, pName, (char **)&pPlaceholder ) &&  
-//                     Abc_ObjIsPi(pPlaceholder) )  // 是占位符  
-//                 {  
-//                     // 替换所有使用占位符的地方  
-//                     Abc_Obj_t * pRealDriver = pDriver->pCopy;  
-//                     Abc_Obj_t * pFanout;  
-//                     int k;  
-                    
-//                     Vec_Ptr_t * vFanouts = Vec_PtrAlloc( Abc_ObjFanoutNum(pPlaceholder) );  
-//                     Abc_ObjForEachFanout( pPlaceholder, pFanout, k )  
-//                         Vec_PtrPush( vFanouts, pFanout );  
-                    
-//                     Vec_PtrForEachEntry( Abc_Obj_t *, vFanouts, pFanout, k )  
-//                     {  
-//                         Abc_ObjPatchFanin( pFanout, pPlaceholder, pRealDriver );  
-//                     }  
-                    
-//                     Vec_PtrFree( vFanouts );  
-//                     Abc_NtkDeleteObj( pPlaceholder );  
-                    
-//                     // 更新映射  
-//                     st__insert( pNameToObj, pName, (char *)pRealDriver );  
-//                     fprintf( stderr, "Info: Replaced placeholder '%s' with actual driver\n", pName );  
-//                 }  
-//             }      
-//         }      
-//     }
-        
-//     // ===== 第四步: 连接所有 PO =====    
-//     Vec_PtrForEachEntry( Abc_Ntk_t *, vSubNtks, pNtkSub, i )      
-//     {      
-//         Abc_NtkForEachPo( pNtkSub, pObj, j )      
-//         {      
-//             char * pName = Abc_ObjName(pObj);      
-//             if ( strncmp(pName, "TPO_", 4) == 0 )  
-//             {      
-//                 Abc_Obj_t * pPoInMerged;      
-//                 if ( st__lookup( pNameToObj, pName, (char **)&pPoInMerged ) &&      
-//                     Abc_ObjFaninNum(pPoInMerged) == 0 )      
-//                 {      
-//                     Abc_Obj_t * pDriver = Abc_ObjFanin0(pObj);      
-//                     int fCompl = Abc_ObjFaninC0(pObj);      
-                      
-//                     Abc_Obj_t * pDriverInMerged;    
-//                     if ( Abc_ObjIsPi(pDriver) )      
-//                     {      
-//                         char * pDriverName = Abc_ObjName(pDriver);      
-//                         st__lookup( pNameToObj, pDriverName, (char **)&pDriverInMerged );    
-//                     }      
-//                     else      
-//                     {      
-//                         pDriverInMerged = pDriver->pCopy;      
-//                     }    
-                      
-//                     pDriverInMerged = Abc_ObjNotCond( pDriverInMerged, fCompl );    
-//                     Abc_ObjAddFanin( pPoInMerged, pDriverInMerged );      
-//                 }      
-//             }      
-//         }      
-//     }  
-          
-//     st__free_table( pNameToObj );    
-//     Abc_NtkLevel( pNtkMerged );  // 重新计算所有节点的 level  
-//     Abc_AigRehash( (Abc_Aig_t *)pNtkMerged->pManFunc );  // 重建结构哈希表  
-//     // Abc_AigCleanup( (Abc_Aig_t *)pNtkMerged->pManFunc );      
-          
-//     if ( !Abc_NtkCheck( pNtkMerged ) )      
-//     {      
-//         Abc_NtkDelete( pNtkMerged );      
-//         return NULL;      
-//     }      
-          
-//     return pNtkMerged;      
-// }
-
 Abc_Ntk_t * _MergeSubcircuitsFromEqn( Vec_Ptr_t * vSubNtks )    
 {    
     Abc_Ntk_t * pNtkMerged, * pNtkSub;    
@@ -52868,6 +52687,895 @@ void _CollectCutNodes_rec( Abc_Obj_t * pNode, Vec_Ptr_t * vNodes )
     Vec_PtrPush( vNodes, pNode );    
 }
 // --------------------------------------- KfeasibleCuts endin------------------------------------
+
+// --------------------------------------- KeyTimingPath begin------------------------------------
+static int * Abc_SclGenerateInitialPartition(Abc_Ntk_t * pNtk, int nvtxs);  
+static int * Abc_SclGenerateEdgeWeights(Abc_Ntk_t * pNtk, int nhedges, size_t * eptr, int * eind, int nvtxs);
+static Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(SC_Man * p, int Window, int FaninDepth, int fVerbose);
+static void Abc_SclGenerateHypergraph(Abc_Ntk_t * pNtkAig, int * pnvtxs, int * pnhedges, size_t ** peptr, int ** peind);  
+static void Abc_SclTransferMarksToAig(Abc_Ntk_t * pNtkMapped, Abc_Ntk_t * pNtkAig, Vec_Int_t * vCriticalNodes);  
+static int  Abc_SclCountFaninsInSet(Abc_Obj_t * pNode, Vec_Int_t * vNodeSet);  
+static void Abc_SclWritePartitionedEqns(Abc_Ntk_t * pNtkAig, int * partition, int nParts, char * pOutputDir, int nVertices);
+/**Function*************************************************************  
+  Synopsis    [Extract critical path subgraph and partition using hMETIS]  
+  Description [Complete workflow for timing-driven partitioning]  
+***********************************************************************/  
+int Abc_CommandExtractCriticalPartition( Abc_Frame_t * pAbc, int argc, char ** argv )    
+{    
+    Abc_Ntk_t * pNtk;    
+    SC_Lib * pLib;    
+    SC_Man * p;    
+    Vec_Int_t * vCriticalNodes;    
+    int Window = 15;        // 默认延迟窗口15%  
+    int FaninDepth = 4;     // 默认扇入深度4层  
+    char * pOutputDir = "partitions";  // 默认输出目录  
+    int c;  
+    int fVerbose = 0;  
+      
+    // 参数解析  
+    Extra_UtilGetoptReset();  
+    while ( ( c = Extra_UtilGetopt( argc, argv, "WDovh" ) ) != EOF )  
+    {  
+        switch ( c )  
+        {  
+        case 'W':  
+            if ( globalUtilOptind >= argc )  
+            {  
+                Abc_Print( -1, "Command line switch \"-W\" should be followed by an integer.\n" );  
+                goto usage;  
+            }  
+            Window = atoi(argv[globalUtilOptind]);  
+            globalUtilOptind++;  
+            if ( Window < 1 || Window > 50 )  
+                goto usage;  
+            break;  
+        case 'D':  
+            if ( globalUtilOptind >= argc )  
+            {  
+                Abc_Print( -1, "Command line switch \"-D\" should be followed by an integer.\n" );  
+                goto usage;  
+            }  
+            FaninDepth = atoi(argv[globalUtilOptind]);  
+            globalUtilOptind++;  
+            if ( FaninDepth < 1 || FaninDepth > 10 )  
+                goto usage;  
+            break;  
+        case 'o':  
+            if ( globalUtilOptind >= argc )  
+            {  
+                Abc_Print( -1, "Command line switch \"-o\" should be followed by a directory name.\n" );  
+                goto usage;  
+            }  
+            pOutputDir = argv[globalUtilOptind];  
+            globalUtilOptind++;  
+            break;  
+        case 'v':  
+            fVerbose ^= 1;  
+            break;  
+        case 'h':  
+            goto usage;  
+        default:  
+            goto usage;  
+        }  
+    }  
+      
+    // 检查网络  
+    pNtk = Abc_FrameReadNtk(pAbc);  
+    if ( pNtk == NULL )  
+    {  
+        Abc_Print( -1, "Empty network.\n" );  
+        return 1;  
+    }  
+      
+    if ( !Abc_NtkHasMapping(pNtk) )  
+    {  
+        Abc_Print( -1, "Network must be mapped first. Run \"map\" command.\n" );  
+        return 1;  
+    }  
+      
+    // 检查库  
+    pLib = Abc_FrameReadLibScl();  
+    if ( pLib == NULL )  
+    {  
+        Abc_Print( -1, "Standard cell library is not available. Use \"read_scl\" to load it.\n" );  
+        return 1;  
+    }  
+      
+    if ( fVerbose )  
+    {  
+        Abc_Print( 1, "Extracting critical path subgraph with Window=%d%%, FaninDepth=%d\n",   
+                   Window, FaninDepth );  
+    }  
+      
+    // 创建时序管理器并计算时序    
+    p = Abc_SclManStart( pLib, pNtk, 0, 0, 0, 0 );    
+    Abc_SclTimeNtkRecompute( p, NULL, NULL, 0, 0 );    
+        
+    // 识别并扩展关键路径子图    
+    vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContext( p, Window, FaninDepth, fVerbose);    
+      
+    if ( fVerbose )  
+    {  
+        Abc_Print( 1, "Extracted %d critical nodes\n", Vec_IntSize(vCriticalNodes) );  
+    }  
+        
+    // 时序驱动的划分    
+    Abc_SclTimingDrivenPartition( pNtk, vCriticalNodes, pOutputDir );    
+    if ( fVerbose )  
+    {  
+        Abc_Print( 1, "Partitioned subgraphs written to directory: %s\n", pOutputDir );  
+    }  
+        
+    // 清理    
+    Vec_IntFree( vCriticalNodes );    
+    Abc_SclManFree( p );    
+        
+    return 0;  
+      
+usage:  
+    Abc_Print( -2, "usage: extract_critical_partition [-W <num>] [-D <num>] [-o <dir>] [-vh]\n" );  
+    Abc_Print( -2, "\t         extracts critical path subgraph and performs timing-driven partitioning\n" );  
+    Abc_Print( -2, "\t-W <num> : delay window percentage for critical path identification [default = %d%%]\n", 15 );  
+    Abc_Print( -2, "\t           (valid range: 1-50, larger values include more nodes)\n" );  
+    Abc_Print( -2, "\t-D <num> : fanin depth for context expansion [default = %d]\n", 4 );  
+    Abc_Print( -2, "\t           (valid range: 1-10, larger values include more logic context)\n" );  
+    Abc_Print( -2, "\t-o <dir> : output directory for partitioned subgraphs [default = \"%s\"]\n", "partitions" );  
+    Abc_Print( -2, "\t-v       : toggle printing verbose information [default = %s]\n", fVerbose? "yes": "no" );  
+    Abc_Print( -2, "\t-h       : print the command usage\n");  
+    Abc_Print( -2, "\t\n" );  
+    Abc_Print( -2, "\tNote: The network must be mapped first using \"map\" command.\n" );  
+    Abc_Print( -2, "\t      A standard cell library must be loaded using \"read_scl\" command.\n" );  
+    return 1;  
+}
+
+/**Function*************************************************************  
+  Synopsis    [Extract critical subgraph with fanin context and shared fanouts]  
+***********************************************************************/  
+Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(       
+    SC_Man * p,       
+    int Window,    
+    int FaninDepth,  
+    int fVerbose  
+)      
+{      
+    Vec_Int_t * vPathPos;    
+    Vec_Int_t * vCriticalNodes;    
+    Vec_Int_t * vExpandedNodes;    
+    Abc_Obj_t * pObj;      
+    int i, iObjId, nInitialSize, nAfterFanin, nAfterFanout;    
+          
+    // Step 1: 识别关键输出和节点      
+    vPathPos = Abc_SclFindCriticalCoWindow( p, Window );      
+      
+    if ( fVerbose )    
+    {    
+        Abc_Print( 1, "Step 1: Found %d critical outputs (Window=%d%%)\n",       
+                Vec_IntSize(vPathPos), Window );    
+            
+        // 打印具体的关键输出ID和延迟  
+        Abc_Print( 1, "  Critical output IDs and delays:\n" );    
+        Vec_IntForEachEntry( vPathPos, iObjId, i )    
+        {    
+            pObj = Abc_NtkObj( p->pNtk, iObjId );  
+            SC_Pair * pTime = Abc_SclObjTime( p, pObj );  
+            float fDelay = Abc_SclObjTimeMax( p, pObj );  
+            
+            Abc_Print( 1, "    %d", iObjId );  
+            if ( Abc_ObjIsPo(pObj) )    
+                Abc_Print( 1, "(%s)", Abc_ObjName(pObj) );  
+            Abc_Print( 1, ": %.2f ps (rise=%.2f, fall=%.2f)\n",   
+                    fDelay, pTime->rise, pTime->fall );  
+        }    
+    }
+    vCriticalNodes = Abc_SclFindCriticalNodeWindow( p, vPathPos, Window, 0 );    
+    nInitialSize = Vec_IntSize(vCriticalNodes);    
+      
+    if ( fVerbose )  
+        Abc_Print( 1, "Step 1: Found %d critical nodes\n", nInitialSize );  
+          
+    // Step 2: 扩展到完整的扇入锥      
+    vExpandedNodes = Vec_IntDup( vCriticalNodes );      
+    Abc_NtkIncrementTravId( p->pNtk );      
+          
+    Abc_NtkForEachObjVec( vCriticalNodes, p->pNtk, pObj, i ) {      
+        Abc_SclCollectFaninCone_rec( p, pObj, vExpandedNodes, FaninDepth, 0 );      
+    }    
+    nAfterFanin = Vec_IntSize(vExpandedNodes);    
+      
+    if ( fVerbose )  
+        Abc_Print( 1, "Step 2: After fanin expansion (depth=%d): %d nodes (+%d)\n",    
+                   FaninDepth, nAfterFanin, nAfterFanin - nInitialSize );  
+          
+    // Step 3: 添加共享扇出节点    
+    Abc_SclAddSharedFanouts( p, vExpandedNodes );    
+    nAfterFanout = Vec_IntSize(vExpandedNodes);    
+      
+    if ( fVerbose )  
+    {  
+        Abc_Print( 1, "Step 3: After shared fanout addition: %d nodes (+%d)\n",    
+                   nAfterFanout, nAfterFanout - nAfterFanin );  
+        Abc_Print( 1, "Total expansion: %d -> %d nodes (%.1f%% increase)\n",    
+                   nInitialSize, nAfterFanout,     
+                   100.0 * (nAfterFanout - nInitialSize) / nInitialSize );  
+    }  
+          
+    Vec_IntFree( vPathPos );      
+    Vec_IntFree( vCriticalNodes );      
+          
+    return vExpandedNodes;      
+}
+
+/**Function*************************************************************  
+  Synopsis    [Recursively collect fanin cone with depth limit]  
+***********************************************************************/  
+void Abc_SclCollectFaninCone_rec(   
+    SC_Man * p,   
+    Abc_Obj_t * pObj,   
+    Vec_Int_t * vNodes,   
+    int DepthLimit,  
+    int CurrentDepth   
+)  
+{  
+    Abc_Obj_t * pFanin;  
+    int i;  
+      
+    if ( CurrentDepth >= DepthLimit )  
+        return;  
+    if ( Abc_ObjIsCi(pObj) )  
+        return;  
+    if ( Abc_NodeIsTravIdCurrent(pObj) )  
+        return;  
+          
+    Abc_NodeSetTravIdCurrent( pObj );  
+    Vec_IntPush( vNodes, Abc_ObjId(pObj) );  
+      
+    // 递归收集扇入  
+    Abc_ObjForEachFanin( pObj, pFanin, i ) {  
+        if ( Abc_ObjIsNode(pFanin) ) {  
+            Abc_SclCollectFaninCone_rec( p, pFanin, vNodes, DepthLimit, CurrentDepth + 1 );  
+        }  
+    }  
+}
+
+/**Function*************************************************************  
+  Synopsis    [Add shared fanout nodes to reduce cut edges]  
+***********************************************************************/  
+void Abc_SclAddSharedFanouts( SC_Man * p, Vec_Int_t * vNodes )  
+{  
+    Abc_Obj_t * pObj, * pFanout;  
+    Vec_Int_t * vOriginalNodes;  
+    int i, k, FanoutCount;  
+      
+    // 保存原始节点列表  
+    vOriginalNodes = Vec_IntDup( vNodes );  
+      
+    // 遍历所有关键节点的扇出  
+    Abc_NtkForEachObjVec( vOriginalNodes, p->pNtk, pObj, i ) {  
+        Abc_ObjForEachFanout( pObj, pFanout, k ) {  
+            if ( !Abc_ObjIsNode(pFanout) )  
+                continue;  
+                  
+            // 如果扇出节点的多个扇入都在关键子图中,则添加它  
+            FanoutCount = Abc_SclCountFaninsInSet( pFanout, vOriginalNodes );  
+            if ( FanoutCount >= 3 ) {  // 至少2个扇入在关键子图中  
+                Vec_IntPushUnique( vNodes, Abc_ObjId(pFanout) );  
+            }  
+        }  
+    }  
+      
+    Vec_IntFree( vOriginalNodes );  
+}
+
+/**Function*************************************************************  
+  Synopsis    [Timing-driven binary partitioning using hMETIS]  
+***********************************************************************/  
+void Abc_SclTimingDrivenPartition(   
+    Abc_Ntk_t * pNtk,   // 输入的ABC网络指针,应该是已经技术映射后的网表
+    Vec_Int_t * vCriticalNodes,  // 关键节点ID的向量,包含从时序分析中识别出的关键路径节点
+    char * pOutputDir   
+)  
+{  
+    int * partition; //初始划分数组,为每个节点指定初始分区(0或1)。关键节点被分配到分区0,其他节点到分区1
+    int * edgeWeights; //超边权重数组,关键路径上的边被赋予高权重(×1000),非关键边权重为1
+    int nvtxs; //超图中的顶点(节点)数量,对应电路中的门数量
+    int nhedges; //超图中的超边(hyperedge)数量,对应电路中的网(net)数量
+    int nParts = 2; //划分数量,这里固定为2(二分划分)
+    size_t * eptr; // 超边指针数组,eptr[i]指向第i条超边在eind数组中的起始位置。
+    int * eind; // 超边连接数组,存储每条超边连接的所有节点ID
+    int * hewgts;  
+    int options[9]; //hMETIS配置选项数组
+    int edgecnt;  
+      
+    // Step 1.a: 转回AIG并传递标记  
+    Abc_Ntk_t * pNtkAig = Abc_NtkStrash( pNtk, 0, 0, 0 );  
+    Abc_SclTransferMarksToAig( pNtk, pNtkAig, vCriticalNodes );  
+
+    // Step 1.b: 连接离散的关键节点  
+    Abc_SclConnectCriticalMarksOptimal( pNtkAig, 2 );  // MaxDepth=2  
+
+    // Step 2: 生成超图表示  
+    Abc_SclGenerateHypergraph( pNtkAig, &nvtxs, &nhedges, &eptr, &eind );  
+      
+    // Step 3: 生成初始划分(关键节点→分区0,其他→分区1)  
+    partition = Abc_SclGenerateInitialPartition( pNtkAig, nvtxs );  
+      
+    // Step 4: 生成边权重(关键路径上的边权重×1000)  
+    edgeWeights = Abc_SclGenerateEdgeWeights( pNtkAig, nhedges, eptr, eind, nvtxs);  
+    Abc_NtkCleanMarkA( pNtkAig );
+    Abc_NtkCleanMarkB( pNtkAig );
+    Abc_NtkCleanMarkC( pNtkAig );
+      
+    // Step 5: 配置hMETIS选项  
+    options[0] = 1;   // 使用固定顶点  
+    options[1] = 1;   // 使用边权重  
+    options[2] = 1;   // refinement scheme  
+    options[3] = 1;   // 随机种子  
+    options[4] = 0;  
+    options[5] = 0;  
+    options[6] = 1;   // 启用固定分配  
+    options[7] = 0;  
+    options[8] = 0;  
+      
+    // Step 6: 调用hMETIS with初始解和边权重  
+    KAHYPAR_PartRecursive( nvtxs, nhedges, NULL, eptr, eind,  
+                         edgeWeights, nParts, 100, options,   
+                         partition, &edgecnt );  
+      
+    
+    // Step 7: 根据划分结果输出子电路
+    Abc_SclWritePartitionedEqns( pNtkAig, partition, nParts, pOutputDir, nvtxs );
+    
+    // 清理  
+    ABC_FREE( eptr );  
+    ABC_FREE( eind );  
+    ABC_FREE( edgeWeights );  
+    ABC_FREE( partition );  
+    Abc_NtkDelete( pNtkAig );  
+}
+
+
+/**Function*************************************************************  
+  Synopsis    [Generate initial partition: critical→0, non-critical→1]  
+***********************************************************************/  
+int * Abc_SclGenerateInitialPartition( 
+    Abc_Ntk_t * pNtkAig, 
+    int nvtxs                     // 现在这是 Abc_NtkObjNumMax(pNtkAig)
+) 
+{ 
+    int * partition = ABC_CALLOC( int, nvtxs ); 
+    Abc_Obj_t * pObj; 
+    int i; 
+    
+    // 1. 默认所有节点(包括PIs/POs/Nodes)分配到分区1 (非关键) 
+    for ( i = 0; i < nvtxs; i++ ) 
+        partition[i] = 1; 
+        
+    // 2. 遍历所有对象, 将标记为A (关键) 的节点分配到分区0
+    //    Abc_SclTransferMarksToAig 确保了只有 Node 才会被标记
+    Abc_NtkForEachObj( pNtkAig, pObj, i )
+    {
+        if ( pObj->fMarkA ) // 检查"关键"标记
+        {
+            partition[Abc_ObjId(pObj)] = 0; // 设为关键分区 0
+        }
+    }
+    return partition; 
+}
+
+
+void Abc_SclConnectCriticalMarksOptimal( Abc_Ntk_t * pNtkAig, int MaxDepth )  
+{  
+    Abc_Obj_t * pObj, * pFanin;  
+    Vec_Int_t * vMarked = Vec_IntAlloc(100);  
+    int * pLevels;  
+    int i, k;  
+      
+    // Step 1: 计算所有节点的level  
+    pLevels = ABC_ALLOC( int, Abc_NtkObjNumMax(pNtkAig) );  
+    Abc_NtkForEachObj( pNtkAig, pObj, i )  
+        pLevels[i] = Abc_ObjLevel(pObj);  
+      
+    // Step 2: 收集初始标记的关键节点  
+    Abc_NtkForEachNode( pNtkAig, pObj, i )  
+        if ( pObj->fMarkA )  
+            Vec_IntPush( vMarked, Abc_ObjId(pObj) );  
+      
+    // Step 3: 反向遍历,连接关键节点之间的路径  
+    Abc_NtkForEachObjVec( vMarked, pNtkAig, pObj, i )  
+    {  
+        Abc_ObjForEachFanin( pObj, pFanin, k )  
+        {  
+            if ( !Abc_ObjIsNode(pFanin) || pFanin->fMarkA )  
+                continue;  
+              
+            // 关键条件: level差距在合理范围内(1-MaxDepth)  
+            int levelDiff = pLevels[Abc_ObjId(pObj)] - pLevels[Abc_ObjId(pFanin)];  
+            if ( levelDiff >= 1 && levelDiff <= MaxDepth )  
+            {  
+                pFanin->fMarkA = 1;  
+                Vec_IntPush( vMarked, Abc_ObjId(pFanin) );  // 递归扩展  
+            }  
+        }  
+    }  
+      
+    ABC_FREE( pLevels );  
+    Vec_IntFree( vMarked );  
+}
+
+/**Function*************************************************************  
+  Synopsis    [Generate edge weights: critical edges×1000, others×1]  
+***********************************************************************/  
+// 关键→关键 (10000): 关键路径内部的边,绝对不能切割
+// 关键→非关键 (100): 关键节点的非关键扇出,可以切割但有代价
+// 非关键→关键 (10): 跨分区输入边,鼓励切割(这些会成为子图的PI)
+// 非关键→非关键 (1): 完全非关键边,自由切割
+int * Abc_SclGenerateEdgeWeights(     
+    Abc_Ntk_t * pNtkAig,     
+    int nhedges,    
+    size_t * eptr,    
+    int * eind,  
+    int nvtxs  
+)    
+{   
+    int * weights = ABC_CALLOC( int, nhedges );   
+    Abc_Obj_t * pDriver, * pFanout;  
+    int i, j, driverId, fanoutId;  
+    int driverCritical, fanoutCritical;  
+      
+    for ( i = 0; i < nhedges; i++ )   
+    {   
+        // 获取驱动者(超边的第一个节点)  
+        driverId = eind[eptr[i]];  
+        if ( driverId >= nvtxs ) {  
+            weights[i] = 1;  
+            continue;  
+        }  
+          
+        pDriver = Abc_NtkObj( pNtkAig, driverId );  
+        driverCritical = (Abc_ObjIsNode(pDriver) && pDriver->fMarkA) ? 1 : 0;  
+          
+        // 策略1: 如果驱动者是关键节点,检查扇出  
+        if ( driverCritical ) {  
+            int hasCriticalFanout = 0;  
+              
+            // 检查是否有关键扇出  
+            for ( j = eptr[i] + 1; j < eptr[i+1]; j++ ) {  
+                fanoutId = eind[j];  
+                if ( fanoutId >= nvtxs )  
+                    continue;  
+                      
+                pFanout = Abc_NtkObj( pNtkAig, fanoutId );  
+                if ( Abc_ObjIsNode(pFanout) && pFanout->fMarkA ) {  
+                    hasCriticalFanout = 1;  
+                    break;  
+                }  
+            }  
+              
+            // 分层权重:  
+            // - 关键驱动者 -> 关键扇出: 极高权重(避免切割)  
+            // - 关键驱动者 -> 非关键扇出: 中等权重(允许切割)  
+            weights[i] = hasCriticalFanout ? 10000 : 100;  
+        }  
+        else {  
+            // 策略2: 非关键驱动者,检查是否有关键扇出  
+            int hasCriticalFanout = 0;  
+              
+            for ( j = eptr[i] + 1; j < eptr[i+1]; j++ ) {  
+                fanoutId = eind[j];  
+                if ( fanoutId >= nvtxs )  
+                    continue;  
+                      
+                pFanout = Abc_NtkObj( pNtkAig, fanoutId );  
+                if ( Abc_ObjIsNode(pFanout) && pFanout->fMarkA ) {  
+                    hasCriticalFanout = 1;  
+                    break;  
+                }  
+            }  
+              
+            // 非关键驱动者 -> 关键扇出: 低权重(鼓励切割)  
+            // 非关键驱动者 -> 非关键扇出: 最低权重  
+            weights[i] = hasCriticalFanout ? 10 : 1;  
+        }  
+    }   
+    return weights;   
+}
+
+/**Function*************************************************************  
+  Synopsis    [Transfer critical node marks from mapped network to AIG]  
+  Description [Uses pData pointer to establish node correspondence]  
+***********************************************************************/  
+void Abc_SclTransferMarksToAig(  
+    Abc_Ntk_t * pNtkMapped,  
+    Abc_Ntk_t * pNtkAig,  
+    Vec_Int_t * vCriticalNodes  
+)  
+{  
+    Abc_Obj_t * pObj, * pObjAig;  
+    int i;  
+      
+    // 清除AIG中所有节点的标记  
+    Abc_NtkForEachObj( pNtkAig, pObjAig, i ) {  
+        pObjAig->fMarkA = 0;  
+    }  
+      
+    // 通过pCopy指针建立映射关系  
+    // 在strash过程中,pCopy指向AIG中对应的节点  
+    Abc_NtkForEachObjVec( vCriticalNodes, pNtkMapped, pObj, i ) {  
+        // 获取对应的AIG节点  
+        pObjAig = (Abc_Obj_t *)pObj->pCopy;  
+        if ( pObjAig != NULL && Abc_ObjIsNode(pObjAig) ) {  
+            pObjAig->fMarkA = 1;  
+        }  
+    }  
+}
+
+/**Function*************************************************************  
+  Synopsis    [Count how many fanins of a node are in the given set]  
+  Description [Used to identify shared fanout nodes]  
+***********************************************************************/  
+int Abc_SclCountFaninsInSet(  
+    Abc_Obj_t * pNode,  
+    Vec_Int_t * vNodeSet  
+)  
+{  
+    Abc_Obj_t * pFanin;  
+    int i, count = 0;  
+      
+    // 遍历所有扇入  
+    Abc_ObjForEachFanin( pNode, pFanin, i ) {  
+        // 检查扇入是否在集合中  
+        if ( Vec_IntFind(vNodeSet, Abc_ObjId(pFanin)) != -1 ) {  
+            count++;  
+        }  
+    }  
+      
+    return count;  
+}
+
+/**Function*************************************************************
+  Synopsis    [Write partitioned subcircuits as .eqn files]
+  Description [Re-implementation based on manual AIG construction
+               to support .eqn output and TPI/TPO naming conventions.]
+***********************************************************************/
+void Abc_SclWritePartitionedEqns( 
+    Abc_Ntk_t * pNtkAig,      // 输入的 AIG 网络 (来自 strash)
+    int * partition,          // 节点ID -> 分区ID 的映射数组
+    int nParts,               // 分区数量
+    char * pOutputDir,
+    int nVertices 
+) 
+{
+
+    Abc_Ntk_t * pNtkNew;
+    Abc_Obj_t * pObj, * pFanin, * pFanout;
+    char fileName[256];
+    char pNewName[256];
+    int i, j, k, partId, objPartId;
+
+    // 确保 pNtkAig 具有拓扑级别
+    Abc_NtkLevel( pNtkAig );
+
+    // --- 1. 为原始网络的 PI/PO 添加前缀 --- 
+    Abc_NtkForEachCi( pNtkAig, pObj, i ) 
+    {  
+        char * pOldName = Abc_ObjName(pObj);  
+        char pNewName[256];  
+        sprintf( pNewName, "TPI_%s", pOldName );  
+        
+        // 删除旧名称  
+        if ( Nm_ManFindNameById(pNtkAig->pManName, Abc_ObjId(pObj)) )  
+            Nm_ManDeleteIdName(pNtkAig->pManName, Abc_ObjId(pObj));  
+        
+        // 分配新名称  
+        Abc_ObjAssignName( pObj, pNewName, NULL );  
+    }  
+
+    Abc_NtkForEachCo( pNtkAig, pObj, i ) 
+    {  
+        char * pOldName = Abc_ObjName(pObj);  
+        char pNewName[256];  
+        sprintf( pNewName, "TPO_%s", pOldName );  
+        
+        // 删除旧名称  
+        if ( Nm_ManFindNameById(pNtkAig->pManName, Abc_ObjId(pObj)) )  
+            Nm_ManDeleteIdName(pNtkAig->pManName, Abc_ObjId(pObj));  
+        
+        // 分配新名称  
+        Abc_ObjAssignName( pObj, pNewName, NULL );  
+    }  
+
+    // --- 3. 为每个分区创建子图 (来自 read_hmetis_part 的逻辑) ---
+    for ( partId = 0; partId < nParts; partId++ )
+    {
+        Abc_NtkCleanCopy( pNtkAig );
+
+        pNtkNew = Abc_NtkAlloc( ABC_NTK_STRASH, ABC_FUNC_AIG, 1 );
+        char pNtkName[100];
+        sprintf( pNtkName, "subgraph_%d", partId );
+        pNtkNew->pName = Extra_UtilStrsav( pNtkName );
+        
+        st__table * pInputMap  = st__init_table( st__ptrcmp, st__ptrhash ); 
+        st__table * pOutputMap = st__init_table( st__ptrcmp, st__ptrhash ); 
+        
+        Vec_Ptr_t * vInputs    = Vec_PtrAlloc( 100 ); 
+        Vec_Ptr_t * vOutputs   = Vec_PtrAlloc( 100 ); 
+        Vec_Ptr_t * vTopoNodes = Vec_PtrAlloc( 100 ); 
+
+        Abc_AigConst1(pNtkAig)->pCopy = Abc_AigConst1(pNtkNew);
+
+        // --- Pass 1: 查找所有 I/O 和内部节点 ---
+        Abc_NtkForEachObj( pNtkAig, pObj, i ) 
+        {
+            int objPartId = partition[i];
+            if ( objPartId != partId )  
+                continue;  
+
+            // 1. 添加到拓扑列表  
+            if ( Abc_ObjIsCi(pObj) || Abc_ObjIsNode(pObj) ) 
+                Vec_PtrPush( vTopoNodes, pObj ); 
+
+            // 3. 检查扇入 (Fanins) - 寻找子图输入  
+            Abc_ObjForEachFanin( pObj, pFanin, k ) 
+            {
+                int faninPartId = partition[Abc_ObjId(pFanin)];
+                if(faninPartId != -1 && faninPartId != partId && !st__lookup( pInputMap, (char *)pFanin, NULL)) 
+                { 
+                    st__insert( pInputMap, (char *)pFanin, (char *)1 ); 
+                    Vec_PtrPush( vInputs, pFanin ); 
+                } 
+            } 
+
+            if ( Abc_ObjIsCo(pObj) )
+            {
+                // pObj 是本分区的一个PO
+                // 驱动它的节点 (Abc_ObjFanin0(pObj)) 必须成为一个输出
+                Abc_Obj_t * pDriver = Abc_ObjFanin0(pObj);
+                // 检查pDriver是否已经在pOutputMap中  
+                if ( !st__lookup( pOutputMap, (char *)pDriver, NULL ) )  
+                {  
+                    st__insert( pOutputMap, (char *)pDriver, (char *)1 );  
+                    Vec_PtrPush( vOutputs, pDriver ); 
+                } else {
+                    // 先读取pOutputMap的值，如果是2，则更新为3，否则不变
+                    char * pValue = NULL;
+                    int markValue = 0;
+                    if ( st__lookup( pOutputMap, (char *)pDriver, &pValue ) )
+                        markValue = (int)(ABC_PTRINT_T)pValue;
+                    if (markValue == 2)
+                    {
+                        st__insert( pOutputMap, (char *)pDriver, (char *)3 );
+                    }
+                }
+            }
+
+            // 5. 检查扇出 (Fanouts) - 寻找子图输出
+            Abc_ObjForEachFanout( pObj, pFanout, k )
+            {
+                if ( Abc_ObjIsCi(pObj))  
+                    continue;  
+                    
+                int fanoutPartId =partition[Abc_ObjId(pFanout)];
+                // 扇出到不同分区，pObj 是一个输出
+                if ( fanoutPartId != partId)
+                {
+                    if (!st__lookup( pOutputMap, (char *)pObj, NULL ))
+                    {
+                        st__insert( pOutputMap, (char *)pObj, (char *)2 );
+                        Vec_PtrPush( vOutputs, pObj );
+                    }
+                    else  
+                    {  
+                        // 先读取pOutputMap的值，如果是1，则更新为3，否则不变
+                        char * pValue = NULL;
+                        int markValue = 0;
+                        if ( st__lookup( pOutputMap, (char *)pObj, &pValue ) )
+                            markValue = (int)(ABC_PTRINT_T)pValue;
+                            
+                        if (markValue == 1)
+                        {
+                            st__insert( pOutputMap, (char *)pObj, (char *)3 );
+                        }
+                    }  
+                }
+            }
+
+        } // 结束 Pass 1
+
+        // --- Pass 2: 在新网络中创建 PIs (来自割边) ---
+        Vec_PtrForEachEntry( Abc_Obj_t *, vInputs, pObj, i )
+        {
+            pObj->pCopy = Abc_NtkCreatePi( pNtkNew );
+            Abc_ObjAssignName( pObj->pCopy, Abc_ObjName(pObj), NULL );
+        }
+
+        // --- Pass 3: 复制内部逻辑 (按拓扑顺序) ---
+        Vec_PtrSort( vTopoNodes, (int (*)(void))_Abc_ObjLevelCompare );
+
+        Vec_PtrForEachEntry( Abc_Obj_t *, vTopoNodes, pObj, i )
+        {
+            if ( Abc_ObjIsPi(pObj) )
+            {
+                pObj->pCopy = Abc_NtkCreatePi( pNtkNew );  
+                Abc_ObjAssignName( pObj->pCopy, Abc_ObjName(pObj), NULL );  
+            }
+            else if ( Abc_ObjIsNode(pObj) )
+            {
+                pObj->pCopy = Abc_AigAnd( (Abc_Aig_t *)pNtkNew->pManFunc,
+                                        Abc_ObjChild0Copy(pObj),
+                                        Abc_ObjChild1Copy(pObj) );
+            }
+            else if ( Abc_ObjIsLatch(pObj) )
+            {
+                assert(0 && "Latches are not supported in this implementation.");
+            }
+        }
+
+        // --- Pass 4: 在新网络中创建 POs (来自跨分区输出) ---  
+        Vec_PtrForEachEntry( Abc_Obj_t *, vOutputs, pObj, i )  
+        {    
+            // 获取 pObj 在 pOutputMap 中的标记值  
+            char * pValue = NULL;  
+            int markValue = 0;  
+            if ( st__lookup( pOutputMap, (char *)pObj, &pValue ) )  
+                markValue = (int)(ABC_PTRINT_T)pValue;  
+
+            // 对于原始 PO (markValue == 1 或 3)  
+            if ( markValue == 3 || markValue == 1 )      
+            {      
+                // 遍历所有 CO 扇出，为每个创建一个 PO  
+                Abc_ObjForEachFanout(pObj, pFanout, k)        
+                {        
+                    if (Abc_ObjIsCo(pFanout) && partition[Abc_ObjId(pFanout)] == partId)          
+                    {          
+                        // 为每个 CO 扇出创建一个新的 PO  
+                        Abc_Obj_t * pPoOrig = Abc_NtkCreatePo( pNtkNew );  
+                        Abc_ObjAssignName( pPoOrig, Abc_ObjName(pFanout), NULL );  
+                        
+                        // 获取边的极性并连接  
+                        int fCompl = Abc_ObjFaninC0(pFanout);  
+                        Abc_Obj_t * pDriverInNew = Abc_ObjNotCond( pObj->pCopy, fCompl );  
+                        Abc_ObjAddFanin( pPoOrig, pDriverInNew );  
+                    }      
+                }  
+            }
+
+            // 标记为 2，则创建第二个 PO (跨分区输出)
+            if(markValue == 3 || markValue == 2 )     
+            {
+                // 第二个 PO: 使用节点名称作为跨分区输出  
+                Abc_Obj_t * pPoCross = Abc_NtkCreatePo( pNtkNew );  
+                Abc_ObjAssignName( pPoCross, Abc_ObjName(pObj), NULL );  
+                // Abc_ObjAddFanin( pPoCross, pObj->pCopy );  
+                // 打印边的正负性
+                // printf( "  Adding fanin to PO %s: driver %s (ID %d), isComplement: %d\n",
+                //         Abc_ObjName(pPoCross), Abc_ObjName(pObj), Abc_ObjId(pObj), Abc_ObjIsComplement(pObj) );
+                Abc_Obj_t * pDriverInNew_Cross = Abc_ObjNotCond( pObj->pCopy, Abc_ObjIsComplement(pObj) );
+                Abc_ObjAddFanin( pPoCross, pDriverInNew_Cross );
+                // 打印子图中PO的信息
+                // printf( "  PO %s (ID %d) is an output for partition %d\n",
+                //         Abc_ObjName(pPoCross), Abc_ObjId(pObj), partId );
+
+            }
+        }
+
+        // --- Pass 5: 导出 .eqn 文件 (使用您原来的辅助函数) ---
+        Abc_AigCleanup((Abc_Aig_t *)pNtkNew->pManFunc);
+        _WritePartitionFiles( pNtkNew, pOutputDir, partId, vInputs, vOutputs );
+        
+        printf( "Partition %d: %d nodes, %d CIs, %d COs written to %s/subgraph_%d.eqn\n", 
+                partId, Abc_NtkNodeNum(pNtkNew), Abc_NtkCiNum(pNtkNew), Abc_NtkCoNum(pNtkNew), pOutputDir, partId );
+
+        // --- Pass 6: 清理本轮循环 ---
+        Abc_NtkDelete( pNtkNew );
+        st__free_table( pInputMap );
+        st__free_table( pOutputMap );
+        Vec_PtrFree( vInputs );
+        Vec_PtrFree( vOutputs );
+        Vec_PtrFree( vTopoNodes );
+    } // 结束分区循环
+
+}
+
+
+/**Function*************************************************************
+  Synopsis    [Generate hypergraph representation from AIG network.]
+  Description [FIXED: Uses a standard "net model" where hyperedges connect
+               a driver (PI/Node) to all its fanouts (Nodes/POs).
+               Vertex IDs are the same as Abc_ObjId().]
+***********************************************************************/
+void Abc_SclGenerateHypergraph( 
+    Abc_Ntk_t * pNtkAig, 
+    int * pnvtxs, 
+    int * pnhedges, 
+    size_t ** peptr, 
+    int ** peind 
+) 
+{ 
+    Abc_Obj_t * pObj, * pFanout; 
+    Vec_Int_t * vEdges; 
+    int i, k, nNets, edgeCount;
+    int nVertices;
+    size_t * eptr; 
+    int * eind; 
+
+    assert( Abc_NtkIsStrash(pNtkAig) ); 
+    
+    // --- 1. 顶点 (Vertices) ---
+    // 顶点ID = Abc_ObjId()。
+    // 顶点总数是网络中最大的对象ID。
+    // 这样, 我们可以直接使用 ObjId 作为 partition 数组的索引。
+    nVertices = Abc_NtkObjNumMax(pNtkAig);
+    *pnvtxs = nVertices;
+
+    // --- 2. 超边 (Hyperedges) ---
+    // 一个超边 = 一条 "net"。
+    // 每条 net 由一个 PI 或一个 Node 驱动。
+    // 因此, 超边的数量 = PI的数量 + Node的数量。
+    nNets = Abc_NtkCiNum(pNtkAig) + Abc_NtkNodeNum(pNtkAig);
+    *pnhedges = nNets;
+
+    // --- 3. 分配内存 ---
+    // +1 是为CSR格式的最后一个条目
+    eptr = ABC_ALLOC( size_t, nNets + 1 ); 
+    vEdges = Vec_IntAlloc( Abc_NtkGetFaninMax(pNtkAig) * nNets ); // 估算
+    
+    edgeCount = 0;
+    nNets = 0; // 重置为0, 开始计数
+
+    // 【重要】: 清除 iTemp, 我们不再使用它来映射ID
+    Abc_NtkForEachObj( pNtkAig, pObj, i )
+        pObj->iTemp = 0;
+
+    // --- 4. Pass 1: 为 PIs 创建超边 ---
+    Abc_NtkForEachCi( pNtkAig, pObj, i )
+    {
+        eptr[nNets] = edgeCount;
+        
+        // 超边的第一个元素是驱动者 (PI)
+        Vec_IntPush( vEdges, Abc_ObjId(pObj) );
+        edgeCount++;
+        
+        // 超边的其余元素是所有扇出 (Nodes 或 POs)
+        Abc_ObjForEachFanout( pObj, pFanout, k )
+        {
+            Vec_IntPush( vEdges, Abc_ObjId(pFanout) );
+            edgeCount++;
+        }
+        nNets++;
+    }
+
+    // --- 5. Pass 2: 为 Nodes 创建超边 ---
+    Abc_NtkForEachNode( pNtkAig, pObj, i )
+    {
+        eptr[nNets] = edgeCount;
+        
+        // 超边的第一个元素是驱动者 (Node)
+        Vec_IntPush( vEdges, Abc_ObjId(pObj) );
+        edgeCount++;
+        
+        // 超边的其余元素是所有扇出 (Nodes 或 POs)
+        Abc_ObjForEachFanout( pObj, pFanout, k )
+        {
+            Vec_IntPush( vEdges, Abc_ObjId(pFanout) );
+            edgeCount++;
+        }
+        nNets++;
+    }
+
+    // --- 6. 完成CSR数组 ---
+    eptr[nNets] = edgeCount; // 最后一个条目指向末尾
+    assert( nNets == *pnhedges ); // 确保我们的计数是正确的
+
+    // --- 7. 转换 Vec_Int_t 为 int* ---
+    eind = ABC_ALLOC( int, Vec_IntSize(vEdges) );
+    memcpy( eind, Vec_IntArray(vEdges), Vec_IntSize(vEdges) * sizeof(int) );
+    Vec_IntFree( vEdges );
+
+    // --- 8. 返回结果 ---
+    *peptr = eptr;
+    *peind = eind;
+}
+// --------------------------------------- KeyTimingPath endin------------------------------------
 
 // ----------------------------------------------------------------------------------#
 // ----------------------------- my function endin-----------------------------------#

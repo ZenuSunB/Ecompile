@@ -8,3 +8,5 @@ SRC +=  src/phys/place/place_base.c \
     src/phys/place/place_qpsolver.c \
         src/phys/place/place_io.c \
         src/phys/place/place_inc.c
+        
+SRC += src/phys/place/libkahypar_wrapper.c

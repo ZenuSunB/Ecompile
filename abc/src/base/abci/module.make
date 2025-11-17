@@ -74,5 +74,7 @@ SRC +=    src/base/abci/abc.c \
     src/base/abci/abcUnreach.c \
     src/base/abci/abcVerify.c \
     src/base/abci/abcXsim.c \
-    src/base/abci/abcMffc.c
+    src/base/abci/abcMffc.c \
+    src/phys/place/libkahypar_wrapper.c
+
 

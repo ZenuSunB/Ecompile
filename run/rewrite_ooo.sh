@@ -25,8 +25,8 @@ readonly DC_RESYN_SCRIPT="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/scri
 
 # --- 工作目录 ---
 readonly BASE_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile"
-readonly DUMP_BASE_DIR="${BASE_DIR}/tmp/hmetis"
-readonly DC_WORK_BASE_DIR="${BASE_DIR}/tmp/tmp"
+readonly DUMP_BASE_DIR="${BASE_DIR}/tmp/rewrite"
+readonly DC_WORK_BASE_DIR="${BASE_DIR}/tmp/rewrite_result"
 
 # --- [v4] 日志目录 ---
 readonly LOG_DIR="${DUMP_BASE_DIR}/logs"
@@ -361,12 +361,8 @@ st
 write_verilog ${temp_v_file}
 EOF
 
-    local original_module_name=$(sed -n 's/module \([^ ]*\).*/\1/p' "${temp_v_file}" | head -1)
-    if [ -z "$original_module_name" ]; then
-        echo "❌ 错误: 无法在 ${temp_v_file} 中找到原始模块名 (sed 提取失败)" >&2
-        exit 1
-    fi
-    sed "s#module ${original_module_name}#module test#" "${temp_v_file}" > "$best_netlist_v_path"
+    # \/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/hmetis/rewrite_best , 改为 test
+    sed 's/\/data1\/home\/sunbin\/workspace\/E-Graph-Syn\/Ecompile\/tmp\/hmetis\/rewrite_best/test/g' $temp_v_file > "$best_netlist_v_path"
     
     rm "${temp_v_file}"
 
@@ -444,18 +440,12 @@ st
 write_verilog ${dc_control_input_v_temp}
 EOF
 
-    local original_module_name=$(sed -n 's/module \([^ ]*\).*/\1/p' "${dc_control_input_v_temp}" | head -1)
-    if [ -z "$original_module_name" ]; then
-        echo "❌ 错误: [Control] 无法在 ${dc_control_input_v_temp} 中找到原始模块名" >&2
-        echo "Control flow failed: Verilog module name not found." > "$dc_control_log"
-        return 1
-    fi
-    sed "s#module ${original_module_name}#module test#" "${dc_control_input_v_temp}" > "$dc_control_input_v"
+    sed 's/\/data1\/home\/sunbin\/workspace\/E-Graph-Syn\/Ecompile\/tmp\/hmetis\/ori/test/g' $dc_control_input_v_temp > "$dc_control_input_v"
     rm "${dc_control_input_v_temp}"
 
     if [ ! -s "$dc_control_input_v" ]; then
         echo "❌ 错误: [Control] 未能生成 ABC 映射的 Verilog 文件。" >&2
-        echo "Control flow failed during Verilog generation." > "$dc_control_log"
+        echo "Control flow failed during Verilog generation." >> "$dc_control_log"
         return 1
     fi
 
@@ -468,11 +458,11 @@ EOF
 
     if [ ! -s "$dc_netlist_out" ]; then
         echo "❌ 错误: [Control] DC 未能生成网表文件。" >&2
-        echo "Control flow failed during DC synthesis." > "$dc_control_log"
+        echo "Control flow failed during DC synthesis." >> "$dc_control_log"
         return 1
     fi
 
-    $ABC_EXE <<EOF > "$dc_control_log" 2>&1
+    $ABC_EXE <<EOF >> "$dc_control_log" 2>&1
 read_scl ${LIB_FILE}
 read -m ${dc_netlist_out}
 topo; stime -p
@@ -497,12 +487,9 @@ run_dc_resynthesis() {
     
     cp "$best_rewrite_netlist_path" "$dc_input_netlist_temp"
     
-    local original_module_name=$(sed -n 's/module \([^ ]*\).*/\1/p' "${dc_input_netlist_temp}" | head -1)
-    if [ -z "$original_module_name" ]; then
-        echo "❌ 错误: [DC Resyn] 无法在 ${dc_input_netlist_temp} 中找到原始模块名" >&2
-        return 1
-    fi
-    sed "s#module ${original_module_name}#module test#" "${dc_input_netlist_temp}" > "$dc_input_netlist"
+    # \/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/hmetis/ori, 改为 test
+    sed 's/\/data1\/home\/sunbin\/workspace\/E-Graph-Syn\/Ecompile\/tmp\/hmetis\/ori/test/g' $dc_input_netlist_temp > "$dc_input_netlist"
+
     rm "${dc_input_netlist_temp}"
 
     cp "$best_rewrite_eqn_path" "${DC_WORK_DIR}/rewrite_result_best.eqn"
