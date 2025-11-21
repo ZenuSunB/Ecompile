@@ -382,7 +382,6 @@ Networks are equivalent.
 如有问题或建议，请通过以下方式联系：
 
 - 提交 Issue: [GitHub Issues](https://github.com/ZenuSunB/Ecompile/issues)
-- Email: [项目维护者邮箱]
 
 ## 🔗 相关资源
 
