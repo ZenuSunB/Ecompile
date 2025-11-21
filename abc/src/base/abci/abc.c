@@ -52700,65 +52700,69 @@ static void Abc_SclWritePartitionedEqns(Abc_Ntk_t * pNtkAig, int * partition, in
   Synopsis    [Extract critical path subgraph and partition using hMETIS]  
   Description [Complete workflow for timing-driven partitioning]  
 ***********************************************************************/  
-int Abc_CommandExtractCriticalPartition( Abc_Frame_t * pAbc, int argc, char ** argv )    
-{    
-    Abc_Ntk_t * pNtk;    
-    SC_Lib * pLib;    
-    SC_Man * p;    
-    Vec_Int_t * vCriticalNodes;    
-    int Window = 15;        // 默认延迟窗口15%  
-    int FaninDepth = 4;     // 默认扇入深度4层  
-    char * pOutputDir = "partitions";  // 默认输出目录  
-    int c;  
-    int fVerbose = 0;  
-      
-    // 参数解析  
-    Extra_UtilGetoptReset();  
-    while ( ( c = Extra_UtilGetopt( argc, argv, "WDovh" ) ) != EOF )  
-    {  
-        switch ( c )  
-        {  
-        case 'W':  
-            if ( globalUtilOptind >= argc )  
-            {  
-                Abc_Print( -1, "Command line switch \"-W\" should be followed by an integer.\n" );  
-                goto usage;  
-            }  
-            Window = atoi(argv[globalUtilOptind]);  
-            globalUtilOptind++;  
-            if ( Window < 1 || Window > 50 )  
-                goto usage;  
-            break;  
-        case 'D':  
-            if ( globalUtilOptind >= argc )  
-            {  
-                Abc_Print( -1, "Command line switch \"-D\" should be followed by an integer.\n" );  
-                goto usage;  
-            }  
-            FaninDepth = atoi(argv[globalUtilOptind]);  
-            globalUtilOptind++;  
-            if ( FaninDepth < 1 || FaninDepth > 10 )  
-                goto usage;  
-            break;  
-        case 'o':  
-            if ( globalUtilOptind >= argc )  
-            {  
-                Abc_Print( -1, "Command line switch \"-o\" should be followed by a directory name.\n" );  
-                goto usage;  
-            }  
-            pOutputDir = argv[globalUtilOptind];  
-            globalUtilOptind++;  
-            break;  
-        case 'v':  
-            fVerbose ^= 1;  
-            break;  
-        case 'h':  
-            goto usage;  
-        default:  
-            goto usage;  
-        }  
-    }  
-      
+int Abc_CommandExtractCriticalPartition( Abc_Frame_t * pAbc, int argc, char ** argv )      
+{      
+    Abc_Ntk_t * pNtk;      
+    SC_Lib * pLib;      
+    SC_Man * p;      
+    Vec_Int_t * vCriticalNodes;      
+    int Window = 15;        // 默认延迟窗口15%    
+    int FaninDepth = 4;     // 默认扇入深度4层    
+    char * pOutputDir = "partitions";  // 默认输出目录    
+    int c;    
+    int fVerbose = 0;    
+    int fUseKaHyPar = 0;    // 新增：是否使用 KaHyPar，默认为关  
+        
+    // 参数解析    
+    Extra_UtilGetoptReset();    
+    while ( ( c = Extra_UtilGetopt( argc, argv, "WDokvh" ) ) != EOF )  // 添加 'k'  
+    {    
+        switch ( c )    
+        {    
+        case 'W':    
+            if ( globalUtilOptind >= argc )    
+            {    
+                Abc_Print( -1, "Command line switch \"-W\" should be followed by an integer.\n" );    
+                goto usage;    
+            }    
+            Window = atoi(argv[globalUtilOptind]);    
+            globalUtilOptind++;    
+            if ( Window < 1 || Window > 50 )    
+                goto usage;    
+            break;    
+        case 'D':    
+            if ( globalUtilOptind >= argc )    
+            {    
+                Abc_Print( -1, "Command line switch \"-D\" should be followed by an integer.\n" );    
+                goto usage;    
+            }    
+            FaninDepth = atoi(argv[globalUtilOptind]);    
+            globalUtilOptind++;    
+            if ( FaninDepth < 1 || FaninDepth > 10 )    
+                goto usage;    
+            break;    
+        case 'o':    
+            if ( globalUtilOptind >= argc )    
+            {    
+                Abc_Print( -1, "Command line switch \"-o\" should be followed by a directory name.\n" );    
+                goto usage;    
+            }    
+            pOutputDir = argv[globalUtilOptind];    
+            globalUtilOptind++;    
+            break;    
+        case 'k':  // 新增：切换 KaHyPar 使用  
+            fUseKaHyPar ^= 1;    
+            break;    
+        case 'v':    
+            fVerbose ^= 1;    
+            break;    
+        case 'h':    
+            goto usage;    
+        default:    
+            goto usage;    
+        }    
+    }    
+        
     // 检查网络  
     pNtk = Abc_FrameReadNtk(pAbc);  
     if ( pNtk == NULL )  
@@ -52786,46 +52790,53 @@ int Abc_CommandExtractCriticalPartition( Abc_Frame_t * pAbc, int argc, char ** a
         Abc_Print( 1, "Extracting critical path subgraph with Window=%d%%, FaninDepth=%d\n",   
                    Window, FaninDepth );  
     }  
-      
-    // 创建时序管理器并计算时序    
-    p = Abc_SclManStart( pLib, pNtk, 0, 0, 0, 0 );    
-    Abc_SclTimeNtkRecompute( p, NULL, NULL, 0, 0 );    
         
-    // 识别并扩展关键路径子图    
-    vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContext( p, Window, FaninDepth, fVerbose);    
-      
-    if ( fVerbose )  
-    {  
-        Abc_Print( 1, "Extracted %d critical nodes\n", Vec_IntSize(vCriticalNodes) );  
-    }  
+    if ( fVerbose )    
+    {    
+        Abc_Print( 1, "Extracting critical path subgraph with Window=%d%%, FaninDepth=%d, UseKaHyPar=%s\n",     
+                   Window, FaninDepth, fUseKaHyPar ? "yes" : "no" );    
+    }    
         
-    // 时序驱动的划分    
-    Abc_SclTimingDrivenPartition( pNtk, vCriticalNodes, pOutputDir );    
-    if ( fVerbose )  
-    {  
-        Abc_Print( 1, "Partitioned subgraphs written to directory: %s\n", pOutputDir );  
-    }  
+    // 创建时序管理器并计算时序      
+    p = Abc_SclManStart( pLib, pNtk, 0, 0, 0, 0 );      
+    Abc_SclTimeNtkRecompute( p, NULL, NULL, 0, 0 );      
+          
+    // 识别并扩展关键路径子图      
+    vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContext( p, Window, FaninDepth, fVerbose);      
         
-    // 清理    
-    Vec_IntFree( vCriticalNodes );    
-    Abc_SclManFree( p );    
+    if ( fVerbose )    
+    {    
+        Abc_Print( 1, "Extracted %d critical nodes, Total %d nodes.\n", Vec_IntSize(vCriticalNodes), Abc_NtkObjNum(pNtk) );    
+    }    
+          
+    // 时序驱动的划分（传递 fUseKaHyPar 标志）  
+    Abc_SclTimingDrivenPartition( pNtk, vCriticalNodes, pOutputDir, fUseKaHyPar );      
+    if ( fVerbose )    
+    {    
+        Abc_Print( 1, "Partitioned subgraphs written to directory: %s\n", pOutputDir );    
+    }    
+          
+    // 清理      
+    Vec_IntFree( vCriticalNodes );      
+    Abc_SclManFree( p );      
+          
+    return 0;    
         
-    return 0;  
-      
-usage:  
-    Abc_Print( -2, "usage: extract_critical_partition [-W <num>] [-D <num>] [-o <dir>] [-vh]\n" );  
-    Abc_Print( -2, "\t         extracts critical path subgraph and performs timing-driven partitioning\n" );  
-    Abc_Print( -2, "\t-W <num> : delay window percentage for critical path identification [default = %d%%]\n", 15 );  
-    Abc_Print( -2, "\t           (valid range: 1-50, larger values include more nodes)\n" );  
-    Abc_Print( -2, "\t-D <num> : fanin depth for context expansion [default = %d]\n", 4 );  
-    Abc_Print( -2, "\t           (valid range: 1-10, larger values include more logic context)\n" );  
-    Abc_Print( -2, "\t-o <dir> : output directory for partitioned subgraphs [default = \"%s\"]\n", "partitions" );  
-    Abc_Print( -2, "\t-v       : toggle printing verbose information [default = %s]\n", fVerbose? "yes": "no" );  
-    Abc_Print( -2, "\t-h       : print the command usage\n");  
-    Abc_Print( -2, "\t\n" );  
-    Abc_Print( -2, "\tNote: The network must be mapped first using \"map\" command.\n" );  
-    Abc_Print( -2, "\t      A standard cell library must be loaded using \"read_scl\" command.\n" );  
-    return 1;  
+usage:    
+    Abc_Print( -2, "usage: extract_critical_partition [-W <num>] [-D <num>] [-o <dir>] [-kvh]\n" );    
+    Abc_Print( -2, "\t         extracts critical path subgraph and performs timing-driven partitioning\n" );    
+    Abc_Print( -2, "\t-W <num> : delay window percentage for critical path identification [default = %d%%]\n", 15 );    
+    Abc_Print( -2, "\t           (valid range: 1-50, larger values include more nodes)\n" );    
+    Abc_Print( -2, "\t-D <num> : fanin depth for context expansion [default = %d]\n", 4 );    
+    Abc_Print( -2, "\t           (valid range: 1-10, larger values include more logic context)\n" );    
+    Abc_Print( -2, "\t-o <dir> : output directory for partitioned subgraphs [default = \"%s\"]\n", "partitions" );    
+    Abc_Print( -2, "\t-k       : toggle using KaHyPar for partitioning [default = %s]\n", fUseKaHyPar? "yes": "no" );    
+    Abc_Print( -2, "\t-v       : toggle printing verbose information [default = %s]\n", fVerbose? "yes": "no" );    
+    Abc_Print( -2, "\t-h       : print the command usage\n");    
+    Abc_Print( -2, "\t\n" );    
+    Abc_Print( -2, "\tNote: The network must be mapped first using \"map\" command.\n" );    
+    Abc_Print( -2, "\t      A standard cell library must be loaded using \"read_scl\" command.\n" );    
+    return 1;    
 }
 
 /**Function*************************************************************  
@@ -52969,70 +52980,74 @@ void Abc_SclAddSharedFanouts( SC_Man * p, Vec_Int_t * vNodes )
 /**Function*************************************************************  
   Synopsis    [Timing-driven binary partitioning using hMETIS]  
 ***********************************************************************/  
-void Abc_SclTimingDrivenPartition(   
-    Abc_Ntk_t * pNtk,   // 输入的ABC网络指针,应该是已经技术映射后的网表
-    Vec_Int_t * vCriticalNodes,  // 关键节点ID的向量,包含从时序分析中识别出的关键路径节点
-    char * pOutputDir   
-)  
+void Abc_SclTimingDrivenPartition(     
+    Abc_Ntk_t * pNtk,     
+    Vec_Int_t * vCriticalNodes,    
+    char * pOutputDir,  
+    int fUseKaHyPar   // 新增参数  
+)    
 {  
-    int * partition; //初始划分数组,为每个节点指定初始分区(0或1)。关键节点被分配到分区0,其他节点到分区1
-    int * edgeWeights; //超边权重数组,关键路径上的边被赋予高权重(×1000),非关键边权重为1
-    int nvtxs; //超图中的顶点(节点)数量,对应电路中的门数量
-    int nhedges; //超图中的超边(hyperedge)数量,对应电路中的网(net)数量
-    int nParts = 2; //划分数量,这里固定为2(二分划分)
-    size_t * eptr; // 超边指针数组,eptr[i]指向第i条超边在eind数组中的起始位置。
-    int * eind; // 超边连接数组,存储每条超边连接的所有节点ID
-    int * hewgts;  
-    int options[9]; //hMETIS配置选项数组
+    int * partition;  
+    int * edgeWeights;  
+    int nvtxs;  
+    int nhedges;  
+    int nParts = 2;  
+    size_t * eptr;  
+    int * eind;  
+    int options[9];  
     int edgecnt;  
+        
+    // Step 1.a: 转回AIG并传递标记    
+    Abc_Ntk_t * pNtkAig = Abc_NtkStrash( pNtk, 0, 0, 0 );    
+    Abc_SclTransferMarksToAig( pNtk, pNtkAig, vCriticalNodes );    
+  
+    // Step 1.b: 连接离散的关键节点    
+    Abc_SclConnectCriticalMarksOptimal( pNtkAig, 1 );  
+  
+    // Step 2: 生成超图表示    
+    Abc_SclGenerateHypergraph( pNtkAig, &nvtxs, &nhedges, &eptr, &eind );    
+        
+    // Step 3: 生成初始划分(关键节点→分区0,其他→分区1)    
+    partition = Abc_SclGenerateInitialPartition( pNtkAig, nvtxs );    
+        
+    if ( fUseKaHyPar )  
+    {  
+        // 使用 KaHyPar 进行优化  
+        // Step 4: 生成边权重  
+        edgeWeights = Abc_SclGenerateEdgeWeights( pNtkAig, nhedges, eptr, eind, nvtxs);  
+        Abc_NtkCleanMarkA( pNtkAig );  
+        Abc_NtkCleanMarkB( pNtkAig );  
+        Abc_NtkCleanMarkC( pNtkAig );  
+            
+        // Step 5: 配置hMETIS选项    
+        options[0] = 1;   // 使用固定顶点    
+        options[1] = 1;   // 使用边权重    
+        options[2] = 1;   // refinement scheme    
+        options[3] = 1;   // 随机种子    
+        options[4] = 0;    
+        options[5] = 0;    
+        options[6] = 1;   // 启用固定分配    
+        options[7] = 0;    
+        options[8] = 0;    
+            
+        // Step 6: 调用hMETIS with初始解和边权重    
+        KAHYPAR_PartRecursive( nvtxs, nhedges, NULL, eptr, eind,    
+                             edgeWeights, nParts, 100, options,     
+                             partition, &edgecnt );    
+          
+        ABC_FREE( edgeWeights );  
+    }  
+    // 如果 fUseKaHyPar = 0，直接使用初始划分，不调用 KaHyPar  
       
-    // Step 1.a: 转回AIG并传递标记  
-    Abc_Ntk_t * pNtkAig = Abc_NtkStrash( pNtk, 0, 0, 0 );  
-    Abc_SclTransferMarksToAig( pNtk, pNtkAig, vCriticalNodes );  
-
-    // Step 1.b: 连接离散的关键节点  
-    Abc_SclConnectCriticalMarksOptimal( pNtkAig, 2 );  // MaxDepth=2  
-
-    // Step 2: 生成超图表示  
-    Abc_SclGenerateHypergraph( pNtkAig, &nvtxs, &nhedges, &eptr, &eind );  
+    // Step 7: 根据划分结果输出子电路  
+    Abc_SclWritePartitionedEqns( pNtkAig, partition, nParts, pOutputDir, nvtxs );  
       
-    // Step 3: 生成初始划分(关键节点→分区0,其他→分区1)  
-    partition = Abc_SclGenerateInitialPartition( pNtkAig, nvtxs );  
-      
-    // Step 4: 生成边权重(关键路径上的边权重×1000)  
-    edgeWeights = Abc_SclGenerateEdgeWeights( pNtkAig, nhedges, eptr, eind, nvtxs);  
-    Abc_NtkCleanMarkA( pNtkAig );
-    Abc_NtkCleanMarkB( pNtkAig );
-    Abc_NtkCleanMarkC( pNtkAig );
-      
-    // Step 5: 配置hMETIS选项  
-    options[0] = 1;   // 使用固定顶点  
-    options[1] = 1;   // 使用边权重  
-    options[2] = 1;   // refinement scheme  
-    options[3] = 1;   // 随机种子  
-    options[4] = 0;  
-    options[5] = 0;  
-    options[6] = 1;   // 启用固定分配  
-    options[7] = 0;  
-    options[8] = 0;  
-      
-    // Step 6: 调用hMETIS with初始解和边权重  
-    KAHYPAR_PartRecursive( nvtxs, nhedges, NULL, eptr, eind,  
-                         edgeWeights, nParts, 100, options,   
-                         partition, &edgecnt );  
-      
-    
-    // Step 7: 根据划分结果输出子电路
-    Abc_SclWritePartitionedEqns( pNtkAig, partition, nParts, pOutputDir, nvtxs );
-    
-    // 清理  
-    ABC_FREE( eptr );  
-    ABC_FREE( eind );  
-    ABC_FREE( edgeWeights );  
-    ABC_FREE( partition );  
-    Abc_NtkDelete( pNtkAig );  
+    // 清理    
+    ABC_FREE( eptr );    
+    ABC_FREE( eind );    
+    ABC_FREE( partition );    
+    Abc_NtkDelete( pNtkAig );    
 }
-
 
 /**Function*************************************************************  
   Synopsis    [Generate initial partition: critical→0, non-critical→1]  
@@ -53069,7 +53084,7 @@ void Abc_SclConnectCriticalMarksOptimal( Abc_Ntk_t * pNtkAig, int MaxDepth )
     Vec_Int_t * vMarked = Vec_IntAlloc(100);  
     int * pLevels;  
     int i, k;  
-      
+    
     // Step 1: 计算所有节点的level  
     pLevels = ABC_ALLOC( int, Abc_NtkObjNumMax(pNtkAig) );  
     Abc_NtkForEachObj( pNtkAig, pObj, i )  
@@ -53079,7 +53094,8 @@ void Abc_SclConnectCriticalMarksOptimal( Abc_Ntk_t * pNtkAig, int MaxDepth )
     Abc_NtkForEachNode( pNtkAig, pObj, i )  
         if ( pObj->fMarkA )  
             Vec_IntPush( vMarked, Abc_ObjId(pObj) );  
-      
+    // print扩展前的节点数量
+    Abc_Print( 1, "Connected critical nodes: total %d nodes after expansion.\n", Vec_IntSize(vMarked) );
     // Step 3: 反向遍历,连接关键节点之间的路径  
     Abc_NtkForEachObjVec( vMarked, pNtkAig, pObj, i )  
     {  
@@ -53098,6 +53114,8 @@ void Abc_SclConnectCriticalMarksOptimal( Abc_Ntk_t * pNtkAig, int MaxDepth )
         }  
     }  
       
+    // print扩展的关键节点数
+    Abc_Print( 1, "Connected critical nodes: total %d nodes after expansion.\n", Vec_IntSize(vMarked) );
     ABC_FREE( pLevels );  
     Vec_IntFree( vMarked );  
 }

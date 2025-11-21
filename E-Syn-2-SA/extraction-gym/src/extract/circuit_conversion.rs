@@ -9,7 +9,8 @@ use std::fs::File;
 use std::io::{BufRead, BufReader};
 use rayon::prelude::*;
 use serde_json::json;
-use crate::ExtractionResult;
+use crate::extract::ExtractionResult;
+
 //==================================================
 //Data Structures
 //==================================================
@@ -33,7 +34,7 @@ struct Node {
 // Step 1: Process JSON with Choices
 // ==================================================
 pub fn process_circuit_conversion(
-    extraction_result: &crate::ExtractionResult,
+    extraction_result: &crate::extract::ExtractionResult,
     saturated_graph_json: &str,
     prefix_mapping_path: &str,
     is_large: bool,

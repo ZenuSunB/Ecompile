@@ -7,7 +7,7 @@ use std::io::Write;
 use std::error::Error;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use crate::ExtractionResult;
+use crate::extract::ExtractionResult;
 use crate::extract::circuit_conversion::process_circuit_conversion;
 use crate::extract::circuit_conversion::build_eqns_pipeline;
 use rayon::iter::IntoParallelIterator;
@@ -15,7 +15,7 @@ use rand::distributions::WeightedIndex;
 use rayon::iter::ParallelIterator;
 use rayon::prelude::*;
 use std::sync::atomic::Ordering;
-use crate::faster_bottom_up::VERILOG_COUNTER;   // 路径按你的工程结构修改
+use crate::extract::faster_bottom_up::VERILOG_COUNTER;
 use std::process::Command;
 use std::process::Stdio;
 use rayon::iter::IndexedParallelIterator;
@@ -216,7 +216,7 @@ pub fn calculate_abc_costs_parallel(
             .into_par_iter()
             .zip(pipeline_out.into_par_iter())       // 保证索引一致
             .enumerate()
-            .map(|(idx, (extraction, (final_json, eqn_content)))| {
+            .map(|(idx, (extraction, (final_json, eqn_content))): (usize, (ExtractionResult, (String, String)))| { 
                 // —— dump eqn （可选）——
                 // if dump_to_file {
                 //     let path = format!("src/extract/tmp/output_{idx}.eqn");
@@ -233,6 +233,8 @@ pub fn calculate_abc_costs_parallel(
             })
             .collect();
 
+
+            
     // 3. 过滤失败并按 cost 排序
     let mut valid: Vec<(ExtractionResult, String, f64)> =
         cost_results.into_iter().filter_map(Result::ok).collect();
@@ -271,7 +273,7 @@ pub fn evaluate_candidates_parallel(
     sat_json: &str,
     prefix_path: &str,
     work_dir: PathBuf,  // 新增参数  
-) -> Result<Vec<(ExtractionResult, String, f64, String)>, String> {
+) -> Result<Vec<(ExtractionResult, String, f64, String, String)>, String> {
     let pipeline_out = build_eqns_pipeline(
         results.clone(),
         sat_json,
@@ -297,7 +299,7 @@ pub fn evaluate_candidates_parallel(
     let mut sorted_results = results  
         .into_par_iter()  
         .zip(pipeline_out.into_par_iter())  
-        .map(|(extraction, (final_json, eqn))| {  
+        .map(|(extraction, (final_json, eqn)): (ExtractionResult, (String, String))| { 
             let (delay, v_file) = call_abc_external(&eqn, work_dir.clone())  
                 .map_err(|e| format!("ABC error: {e}"))?;  
             Ok::<_, String>((extraction, final_json, delay as f64, v_file, eqn))  // 添加eqn到返回值  
@@ -306,25 +308,26 @@ pub fn evaluate_candidates_parallel(
       
     sorted_results.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());  
       
-    // 保存最佳候选解的EQN和Verilog  
-    if let Some((_, _, _, v_file, eqn)) = sorted_results.first() {  
-        // 保存EQN文件  
-        let eqn_path = work_dir.join("rewrite_result.eqn");  
-        std::fs::write(&eqn_path, eqn)  
-            .map_err(|e| format!("Failed to save best EQN: {e}"))?;  
-        println!("✓ Best EQN saved to: {}", eqn_path.display());  
+    // // 保存最佳候选解的EQN和Verilog  
+    // if let Some((_, _, _, v_file, eqn)) = sorted_results.first() {  
+    //     // 保存EQN文件  
+    //     let eqn_path = work_dir.join("rewrite_result.eqn");  
+    //     std::fs::write(&eqn_path, eqn)  
+    //         .map_err(|e| format!("Failed to save best EQN: {e}"))?;  
+    //     println!("✓ Best EQN saved to: {}", eqn_path.display());  
           
-        // 保存Verilog网表  
-        let v_path = work_dir.join("rewrite_result.v");  
-        if let Ok(v_content) = std::fs::read_to_string(v_file) {  
-            std::fs::write(&v_path, v_content)  
-                .map_err(|e| format!("Failed to save best Verilog: {e}"))?;  
-            println!("✓ Best Verilog netlist saved to: {}", v_path.display());  
-        }  
-    }  
+    //     // 保存Verilog网表  
+    //     let v_path = work_dir.join("rewrite_result.v");  
+    //     if let Ok(v_content) = std::fs::read_to_string(v_file) {  
+    //         std::fs::write(&v_path, v_content)  
+    //             .map_err(|e| format!("Failed to save best Verilog: {e}"))?;  
+    //         println!("✓ Best Verilog netlist saved to: {}", v_path.display());  
+    //     }  
+    // }  
       
     // 返回原有格式  
-    Ok(sorted_results.into_iter()  
-        .map(|(e, j, d, v, _)| (e, j, d, v))  
-        .collect())  
+    // Ok(sorted_results.into_iter()  
+    //     .map(|(e, j, d, v, _)| (e, j, d, v))  
+    //     .collect())  
+    Ok(sorted_results)
 }

@@ -3,17 +3,23 @@
 // - rustc_hash: Provides the FxHashMap and FxHashSet data structures
 // - rand: Provides random number generation functionality
 // - serde: Provides serialization and deserialization functionality
+use egraph_serialize::{ClassId, Cost, EGraph, Node, NodeId};  
+use std::collections::HashMap;  
+use ordered_float::NotNan;  
 
 use indexmap::IndexMap;
 use rustc_hash::FxHashMap;
 use core::num;
-use std::collections::HashMap;
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::fs;  
+use std::fs::File;  
+use std::io::Write;  // 添加这个导入  
+use serde_json::to_string_pretty;
 
+pub const INFINITY: Cost = unsafe { NotNan::new_unchecked(f64::INFINITY) };  
 pub static VERILOG_COUNTER: AtomicUsize = AtomicUsize::new(0);
 pub use crate::*;
-
 pub mod bottom_up;
 pub mod faster_bottom_up;
 pub mod faster_greedy_dag;
@@ -21,22 +27,17 @@ pub mod global_greedy_dag;
 pub mod greedy_dag;
 pub mod cost_conversion;
 pub mod circuit_conversion;
+
 mod lib;
 mod demo;
-//mod build;
-// pub mod sim_ann_based_bottom_up;
-// pub mod sim_ann_based_faster_bottom_up;
 use rand::Rng;
 use rustc_hash::FxHashSet;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 #[cfg(feature = "ilp-cbc")]
 pub mod ilp_cbc;
-
 use tonic::Request;
 use std::future::Future;
-// use crate::vectorservice::vector_service_client::VectorServiceClient;
-// use crate::vectorservice::CircuitFilesRequest;
 
 // Extractor trait defines the interface for extracting a result from an EGraph
 pub trait Extractor: Sync {
@@ -50,7 +51,7 @@ pub trait Extractor: Sync {
         random_prob: f64,
     ) -> ExtractionResult {
         // 默认实现：退化成 extract_par，num_samples = 1
-        self.extract_par(egraph, roots, cost_function, random_prob, 1, 6)
+        self.extract_par(egraph, roots, cost_function, random_prob, 1, 6, "", "")
     }
 
     fn extract_par(
@@ -61,6 +62,8 @@ pub trait Extractor: Sync {
         random_prob: f64,
         num_samples: u32,
         total_iters: usize,  // 新增参数  
+        sat_json: &str,  // 直接传入，不从文件读取  
+        eqn_path: &str,  // 保留用于 prefix mapping  
     ) -> ExtractionResult {
         // 默认实现：退化成 extract
         self.extract(egraph, roots, cost_function, random_prob)
@@ -149,6 +152,11 @@ pub struct ExtractionResult {
     pub dag_cost_json: Option<String>,
     // #[serde(skip)]
     // pub saturated_json: Option<String>,
+    #[serde(skip)]  
+    pub abc_cost: Option<f64>,  // 新增：可选的 ABC 评估成本  
+    #[serde(skip)]  
+    pub best_eqn: Option<String>,  // 新增：保存最佳 EQN 字符串  
+    
 }
 
 // Cost_extract struct is an empty struct (placeholder)
@@ -279,6 +287,8 @@ impl ExtractionResult {
             choices: IndexMap::new(),
             tree_cost_json: None,
             dag_cost_json: None,
+            abc_cost: None,
+            best_eqn: None,
            // saturated_json: None,
         };
 

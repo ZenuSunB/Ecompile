@@ -87,3 +87,5 @@ extraction-gym/*.v
 *.png
 *.gz
 *.pkl
+egraph-serialize/target/
+iterative_rewrite/target/

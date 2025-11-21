@@ -5,7 +5,11 @@ use egg::*;
 use indexmap::IndexMap;
 use instant::Duration;
 use log::*;
-use serde::__private::fmt::Display;
+// old use serde::__private::fmt::Display;
+use std::fmt::Display;  
+use instant::Instant;  // 添加 Instant  
+use serde::Serialize;  // 添加 Serialize
+
 use serde_json::Value;
 use std::io;
 /** Faciliates running rewrites over an [`EGraph`].

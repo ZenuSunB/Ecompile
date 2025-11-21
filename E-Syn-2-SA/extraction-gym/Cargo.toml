@@ -25,7 +25,7 @@ rustc-hash = "1.1.0"
 serde = "1.0"
 rpds = "1.1.0"
 rayon = "1.9.2"
-egraph-serialize = { path = "src/egraph-serialize/" }
+egraph-serialize = { path = "../egraph-serialize/" }
 #[dependencies.egraph-serialize]
 #git = "https://github.com/egraphs-good/egraph-serialize"
 #rev = "951b829a434f4008c7b45ba4ac0da1037d2da90"
@@ -55,3 +55,7 @@ indicatif = "0.17.3"
 
 [build-dependencies]
 tonic-build = "0.12.1"
+
+[lib]  
+name = "extraction_gym"  
+path = "src/lib.rs"

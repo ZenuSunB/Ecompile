@@ -36,7 +36,7 @@ vectorize = { version = "0.2.0", optional = true }
 serde_json = "1.0"
 saturating = "0.1.0"
 #graphviz-rust = "0.6.2"
-egraph-serialize = { path = "src/egraph-serialize/" }
+egraph-serialize = { path = "../egraph-serialize/" }
 #extraction-gym = { path = "/data/cchen/extraction-gym/" }
 [features]
 # forces the use of indexmaps over hashmaps
@@ -57,3 +57,8 @@ feature3 = []  # Feature 1
 [dependencies.graphviz-rust]
 optional = true
 version = "0.6.2"
+
+
+[lib]  
+name = "e_rewriter"  
+path = "src/lib.rs"

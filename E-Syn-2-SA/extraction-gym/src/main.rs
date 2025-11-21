@@ -205,7 +205,9 @@ fn extract_result_par(
     cost_function: &str,
     random_prob: f64,
     num_samples: u32,
-    total_iters: usize,  // 新增参数 
+    total_iters: usize, 
+    sat_json: &str,  // 直接传入，不从文件读取  
+    eqn_path: &str,  // 保留用于 prefix mapping  
 ) -> ExtractionResult {
     extractor.extract_par(
         egraph,
@@ -213,7 +215,9 @@ fn extract_result_par(
         cost_function,
         random_prob,
         num_samples,
-        total_iters,  // 传递参数  
+        total_iters,  
+        sat_json,
+        eqn_path, 
     ) // 0.0 here prohibits randomness
 }
 // Function to print the DAG cost
@@ -380,6 +384,14 @@ fn main() {
                 work_dir.clone(),
             ));
         let cost_function: Arc<str> = Arc::from(cost_function);
+
+        let sat_path_buf = work_dir.join("input/rewritten_egraph_with_weight_cost_serd.json");
+        let sat_path = sat_path_buf.to_str().unwrap();
+        let sat_json = std::fs::read_to_string(sat_path).expect("read sat graph");
+
+        let eqn_path_buf = work_dir.join("../e-rewriter/circuit0_opt.eqn");
+        let eqn_path = eqn_path_buf.to_str().unwrap();
+
         let tree_cost_extraction_result = extract_result_par(
             &extractor,
             &egraph,
@@ -387,7 +399,9 @@ fn main() {
             &cost_function,
             random_prob,
             num_samples,
-            total_iters,  // 新增参数  
+            total_iters, 
+            &sat_json,
+            eqn_path,
         );
         let us = start_time.elapsed().as_micros();
         // translate best result to .eqn file, and save to work_dir
