@@ -41,7 +41,9 @@ readonly EVAL_SCRIPT_FOR_EQN="st; dch; map; topo; upsize; dnsize;"
 readonly SATURATE_TIMES_LIMIT=10
 readonly PARALLEL_ANN_NUM=16  
 readonly REWRITE_MODE="delay"  
-readonly EXTRACT_MODE="random-sim-ann-based-faster-bottom-up-fast-par"  
+# readonly EXTRACT_MODE="random-sim-ann-based-faster-bottom-up-fast-par"  
+readonly EXTRACT_MODE="faster-bottom-up"  
+
   
 declare -A CONFIG_TEMPLATES  
 CONFIG_TEMPLATES[default]="${SATURATE_TIMES_LIMIT}\n${REWRITE_MODE}\n${EXTRACT_MODE}\n${PARALLEL_ANN_NUM}\n0.8\n"  

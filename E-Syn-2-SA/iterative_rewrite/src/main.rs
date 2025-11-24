@@ -1,11 +1,11 @@
 // src/main.rs  
 use anyhow::Result;  
 use clap::Parser;  
-use log::info;  
+use log::{info, warn};
 use std::path::PathBuf;  
 use std::time::Duration;  
 mod iterative_rewrite;  
-use iterative_rewrite::{IterativeRewriteConfig, run_iterative_rewrite};  
+use iterative_rewrite::{IterativeRewriteConfig, run_iterative_rewrite, run_iterative_rewrite_profile, TopologyDistanceMethod};  
   
 #[derive(Parser, Debug)]  
 #[command(author, version, about = "迭代式 E-Graph 重写-提取工具", long_about = None)]  
@@ -62,7 +62,12 @@ struct Args {
     #[arg(long, default_value = "2")]  
     num_subgraphs: usize,  
       
-    // 移除了 abc_exe、lib_file、synthesis_script、eval_script 参数  
+    /// 启用性能分析和指标收集  
+    #[arg(long)]  
+    profile: bool,  
+
+    #[arg(long, default_value = "structural_hash")]  
+    topo_method: String,
 }  
   
 fn main() -> Result<()> {  
@@ -77,15 +82,15 @@ fn main() -> Result<()> {
         anyhow::bail!("输入文件不存在: {:?}", args.input);  
     }  
   
-    info!("========================================");  
-    info!("启动迭代式重写-提取流程");  
-    info!("========================================");  
-    info!("输入文件: {:?}", args.input);  
-    info!("工作目录: {:?}", args.work_dir);  
-    info!("外层迭代次数: {}", args.outer_iterations);  
-    info!("优化模式: {}", args.rewrite_mode);  
-    info!("提取算法: {}", args.extract_mode);  
-    info!("========================================");  
+    println!("========================================");  
+    println!("启动迭代式重写-提取流程");  
+    println!("========================================");  
+    println!("输入文件: {:?}", args.input);  
+    println!("工作目录: {:?}", args.work_dir);  
+    println!("外层迭代次数: {}", args.outer_iterations);  
+    println!("优化模式: {}", args.rewrite_mode);  
+    println!("提取算法: {}", args.extract_mode);  
+    println!("========================================");  
   
     // 创建工作目录  
     std::fs::create_dir_all(&args.work_dir)?;  
@@ -108,11 +113,24 @@ fn main() -> Result<()> {
     };  
   
     // 运行迭代重写  
-    info!("开始执行迭代重写流程...");  
-    run_iterative_rewrite(config)?;  
+    println!("开始执行迭代重写流程...");  
+
+    if args.profile {  
+        run_iterative_rewrite_profile(config, match args.topo_method.as_str() {  
+            "simple_node_count" => TopologyDistanceMethod::SimpleNodeCount,  
+            "structural_hash" => TopologyDistanceMethod::StructuralHash,  
+            "depth_width" => TopologyDistanceMethod::DepthWidth,  
+            _ => {  
+                warn!("未知的拓扑距离方法: {}，使用默认的 simple_node_count", args.topo_method);  
+                TopologyDistanceMethod::SimpleNodeCount  
+            }  
+        });
+    } else {  
+        run_iterative_rewrite(config);
+    }  
   
-    info!("========================================");  
-    info!("✅ 迭代式重写-提取流程完成");  
-    info!("========================================");  
+    println!("========================================");  
+    println!("✅ 迭代式重写-提取流程完成");  
+    println!("========================================");  
     Ok(())  
 }

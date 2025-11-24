@@ -448,28 +448,28 @@ fn main() {
         );  
 
         // 电路转换
-        // let sat_path = work_dir.join("input/rewritten_egraph_with_weight_cost_serd.json");
-        // let sat_json = std::fs::read_to_string(sat_path).expect("read sat graph");
-        // let prefix_mapping_path_buf = work_dir.join("../e-rewriter/circuit0_opt.eqn");
-        // let prefix_mapping_path = prefix_mapping_path_buf.to_str().expect("Invalid path");
-        // match process_circuit_conversion(
-        //     &tree_cost_extraction_result,
-        //     &sat_json,
-        //     prefix_mapping_path,
-        //     false,
-        // ) {
-        //     Ok(eqn_content) => {
-        //         let output_path = work_dir.join("rewrite_result.eqn");
-        //         if let Err(e) = std::fs::write(&output_path, eqn_content) {
-        //             eprintln!("Failed to write .eqn file: {}", e);
-        //         } else {
-        //             println!("✓ Best .eqn file saved to: {}", output_path.display());
-        //         }
-        //     }
-        //     Err(e) => {
-        //         eprintln!("Failed to generate .eqn content: {}", e);
-        //     }
-        // }
+        let sat_path = work_dir.join("input/rewritten_egraph_with_weight_cost_serd.json");
+        let sat_json = std::fs::read_to_string(sat_path).expect("read sat graph");
+        let prefix_mapping_path_buf = work_dir.join("../e-rewriter/circuit0_opt.eqn");
+        let prefix_mapping_path = prefix_mapping_path_buf.to_str().expect("Invalid path");
+        match process_circuit_conversion(
+            &tree_cost_extraction_result,
+            &sat_json,
+            prefix_mapping_path,
+            false,
+        ) {
+            Ok(eqn_content) => {
+                let output_path = work_dir.join("rewrite_result.eqn");
+                if let Err(e) = std::fs::write(&output_path, eqn_content) {
+                    eprintln!("Failed to write .eqn file: {}", e);
+                } else {
+                    println!("✓ Best .eqn file saved to: {}", output_path.display());
+                }
+            }
+            Err(e) => {
+                eprintln!("Failed to generate .eqn content: {}", e);
+            }
+        }
 
         // 日志记录
         log_result(&filename, &extractor_name, dag_cost, us);

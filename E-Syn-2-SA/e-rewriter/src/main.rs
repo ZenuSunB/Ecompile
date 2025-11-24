@@ -26,7 +26,6 @@ use std::path::PathBuf;
 use utils::{extract_new::*, language::*, preprocess::*};
 
 use log::LevelFilter;
-
 // fn print_usage(program_name: &str) {
 //     println!(
 //         "Usage: {} <input_file_path> <runner_iteration_limit> <extract_pattern>",

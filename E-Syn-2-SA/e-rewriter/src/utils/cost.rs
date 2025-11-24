@@ -55,63 +55,105 @@ use crate::Prop::*;
 //         }
 
 
-impl CostFunction<Prop> for wight_size{        
+// impl CostFunction<Prop> for wight_size{        
+//     type Cost = usize;
+//     fn cost<C>(&mut self, enode: &Prop, mut costs: C) -> Self::Cost
+//     where
+//         C: FnMut(Id) -> Self::Cost,
+//     {   
+//         let op = enode.to_string();
+//         let op_cost   = match op.as_str() {
+//             "!" => 1 ,
+//             "+" => 2,
+//             "*"=> 6,
+//             //"&" => 0.0 as  f32,
+//             _=> 1 
+//         };
+//         //let alpha = generate_random_float();
+//         //let costsize = (enode.fold(1, |sum, id: Id| sum + f64::from(costs(id))));
+//         //let costdepth = enode.fold(op_cost, |sum, id: Id| sum + costs(id));
+//         //let costdepth = 1 + enode.fold(0, |max, id| max.max(costs(id) ));
+//         let costsize =enode.fold(op_cost, |sum, id| sum + costs(id));
+//         //println!("enode{},costdepth{}",enode.to_string(),costdepth);
+//         //let costdepth = op_cost + enode.fold(0, |max, id| max.max_random(costs(id) ));
+//         //let result = 1.2*costsize+(costdepth*5)as f64;
+//         let result =costsize;
+//         //let result =costdepth;
+//         // println!("cost{}", result);
+//         //let result = alpha * costsize + (((1.0-alpha)*costdepth as f64) as f64);
+//         result as usize
+//     }
+    
+// }
+
+// impl CostFunction<Prop> for wight_depth{        
+//     type Cost = usize;
+//     fn cost<C>(&mut self, enode: &Prop, mut costs: C) -> Self::Cost
+//     where
+//         C: FnMut(Id) -> Self::Cost,
+//     {   
+//         // let c = match enode {
+//         //     Not(a) => 1 + enode.fold(op_cost, |max, id| max.max(costs(id))),  // 将常量改为浮点数
+//         //     And([a,b]) => 2  + enode.fold(op_cost, |max, id| max.max(costs(id))),  // 将常量改为浮点数
+//         //     Or([a,b]) => 3  + enode.fold(op_cost, |max, id| max.max(costs(id))),  // 将常量改为浮点数
+//         //     _=>0  + enode.fold(op_cost, |max, id| max.max(costs(id))),  
+
+
+//         // };
+//         let c = match enode {
+//             Not(a) => 2 + enode.fold(0, |max, id| max.max(costs(id))),  // 将常量改为浮点数
+//             And([a,b]) => 4  + enode.fold(0, |max, id| max.max(costs(id))),  // 将常量改为浮点数
+//             Or([a,b]) =>  6 + enode.fold(0, |max, id| max.max(costs(id))),  // 将常量改为浮点数
+//             _=>0  + enode.fold(0, |max, id| max.max(costs(id))),  
+
+
+//         };
+//         c
+       
+//     }
+    
+// }
+
+
+// 1. 面积成本 (Area Cost)
+// 逻辑: Op_Cost + Sum(Children_Costs)
+impl CostFunction<Prop> for wight_size {
     type Cost = usize;
+
     fn cost<C>(&mut self, enode: &Prop, mut costs: C) -> Self::Cost
     where
         C: FnMut(Id) -> Self::Cost,
-    {   
-        let op = enode.to_string();
-        let op_cost   = match op.as_str() {
-            "!" => 1 ,
-            "+" => 2,
-            "*"=> 6,
-            //"&" => 0.0 as  f32,
-            _=> 1 
+    {
+        // 定义算子的单体面积
+        let op_cost = match enode {
+            Not(_) => 1,
+            Or(_) => 2,  // 对应 "+"
+            And(_) => 6, // 对应 "*"
+            _ => 1,
         };
-        //let alpha = generate_random_float();
-        //let costsize = (enode.fold(1, |sum, id: Id| sum + f64::from(costs(id))));
-        //let costdepth = enode.fold(op_cost, |sum, id: Id| sum + costs(id));
-        //let costdepth = 1 + enode.fold(0, |max, id| max.max(costs(id) ));
-        let costsize =enode.fold(op_cost, |sum, id| sum + costs(id));
-        //println!("enode{},costdepth{}",enode.to_string(),costdepth);
-        //let costdepth = op_cost + enode.fold(0, |max, id| max.max_random(costs(id) ));
-        //let result = 1.2*costsize+(costdepth*5)as f64;
-        let result =costsize;
-        //let result =costdepth;
-        // println!("cost{}", result);
-        //let result = alpha * costsize + (((1.0-alpha)*costdepth as f64) as f64);
-        result as usize
+
+        // 累加子节点成本 (Sum)
+        enode.fold(op_cost, |sum, id| sum + costs(id))
     }
-    
 }
 
-impl CostFunction<Prop> for wight_depth{        
+// 2. 深度/时延成本 (Depth/Delay Cost)
+// 逻辑: Op_Delay + Max(Children_Delays)
+impl CostFunction<Prop> for wight_depth {
     type Cost = usize;
+
     fn cost<C>(&mut self, enode: &Prop, mut costs: C) -> Self::Cost
     where
         C: FnMut(Id) -> Self::Cost,
-    {   
-        // let c = match enode {
-        //     Not(a) => 1 + enode.fold(op_cost, |max, id| max.max(costs(id))),  // 将常量改为浮点数
-        //     And([a,b]) => 2  + enode.fold(op_cost, |max, id| max.max(costs(id))),  // 将常量改为浮点数
-        //     Or([a,b]) => 3  + enode.fold(op_cost, |max, id| max.max(costs(id))),  // 将常量改为浮点数
-        //     _=>0  + enode.fold(op_cost, |max, id| max.max(costs(id))),  
-
-
-        // };
-        let c = match enode {
-            Not(a) => 2 + enode.fold(0, |max, id| max.max(costs(id))),  // 将常量改为浮点数
-            And([a,b]) => 4  + enode.fold(0, |max, id| max.max(costs(id))),  // 将常量改为浮点数
-            Or([a,b]) =>  6 + enode.fold(0, |max, id| max.max(costs(id))),  // 将常量改为浮点数
-            _=>0  + enode.fold(0, |max, id| max.max(costs(id))),  
-
-
-        };
-        c
-       
+    {
+        // 定义算子的单体延迟，并加上子节点的最大延迟 (Max)
+        match enode {
+            Not(_) => 2 + enode.fold(0, |max, id| max.max(costs(id))),
+            And(_) => 4 + enode.fold(0, |max, id| max.max(costs(id))),
+            Or(_) => 6 + enode.fold(0, |max, id| max.max(costs(id))),
+            _ => 0 + enode.fold(0, |max, id| max.max(costs(id))),
+        }
     }
-    
 }
 
 

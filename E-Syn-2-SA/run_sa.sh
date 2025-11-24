@@ -123,8 +123,10 @@ extract_dag() {
 
     echo "Running extractor for ${data} with ${ext}"
     if [[ "$pattern" == *"random"* ]]; then
+        echo "Command: ${extraction_gym_cmd} \"${data}\" --cost-function=\"${cost_function}\" --extractor=\"${pattern}\" --out=\"${out_file}\" --num-samples=\"${num_samplings}\" --random-prob=\"${prob_randomization}\" --work-dir=\"${home_dir}\" --total-iters=\"${ann_iter_num}\""
         ${extraction_gym_cmd} "${data}" --cost-function="${cost_function}" --extractor="${pattern}" --out="${out_file}" --num-samples="${num_samplings}" --random-prob="${prob_randomization}" --work-dir="${home_dir}" --total-iters="${ann_iter_num}"
     else
+        echo "Command: ${extraction_gym_cmd} \"${data}\" --cost-function=\"${cost_function}\" --extractor=\"${pattern}\" --out=\"${out_file}\" --work-dir=\"${home_dir}\" --total-iters=\"${ann_iter_num}\""
         ${extraction_gym_cmd} "${data}" --cost-function="${cost_function}" --extractor="${pattern}" --out="${out_file}" --work-dir="${home_dir}" --total-iters="${ann_iter_num}"
     fi
 

@@ -49,7 +49,7 @@ readonly FINAL_SYN_SCRIPT=$OLD_SCRIPT
 readonly EVAL_SCRIPT_FOR_EQN="st; dch; map; topo; upsize; dnsize;"
 
 # --- 重写循环配置 ---
-readonly SATURATE_TIMES_LIMIT=10
+readonly SATURATE_TIMES_LIMIT=20
 readonly PARALLEL_ANN_NUM=16
 readonly REWRITE_MODE="delay"
 readonly EXTRACT_MODE="random-sim-ann-based-faster-bottom-up-fast-par"
@@ -59,40 +59,40 @@ CONFIG_TEMPLATES[default]="${SATURATE_TIMES_LIMIT}\n${REWRITE_MODE}\n${EXTRACT_M
 CONFIG_TEMPLATES[fast]="${SATURATE_TIMES_LIMIT}\n${REWRITE_MODE}\n${EXTRACT_MODE}\n${PARALLEL_ANN_NUM}\n0.8\n"
 CONFIG_TEMPLATES[wide]="${SATURATE_TIMES_LIMIT}\n${REWRITE_MODE}\n${EXTRACT_MODE}\n${PARALLEL_ANN_NUM}\n0.8\n"
 
-# declare -a REWRITE_ROUNDS=(
-#     "1:2:default"   # Round 1
-#     "1:2:default"   # Round 2
-#     "1:2:default"   # Round 3
-#     "1:2:fast"      # Round 4
-#     "1:2:default"   # Round 5
-#     "1:5:default"   # Round 6
-#     "1:2:default"   # Round 7
-#     "1:2:default"   # Round 8
-#     "1:2:default"   # Round 9
-#     "1:2:default"   # Round 10
-#     "1:2:default"   # Round 11
-#     "1:2:default"   # Round 12
-#     "1:2:default"   # Round 13
-#     "1:2:default"   # Round 14
-#     "1:2:default"   # Round 15
-# )
 declare -a REWRITE_ROUNDS=(
-    "1:2:default"   # Round 1: np=1, iter=2
-    "2:2:default"   # Round 2: np=2, iter=2
-    "1:2:default"   # Round 3: np=1, iter=2
-    "4:2:fast"      # Round 4: np=4, iter=2 
-    "1:2:default"   # Round 5: np=1, iter=2
-    "8:5:default"   # Round 6: np=8, iter=5
-    "1:2:default"   # Round 7: np=1, iter=2
-    "16:2:default"   # Round 8: np=16, iter=2
-    "1:2:default"   # Round 9: np=1, iter=2
-    "8:2:default"   # Round 10: np=8, iter=2
-    "1:2:default"   # Round 11: np=1, iter=2
-    "4:2:default"   # Round 12: np=4, iter=2
-    "1:2:default"   # Round 13: np=1, iter=2
-    "2:2:default"   # Round 14: np=2, iter=2
-    "1:2:default"   # Round 15: np=1, iter=2
+    "1:2:default"   # Round 1
+    "1:2:default"   # Round 2
+    "1:2:default"   # Round 3
+    "1:2:fast"      # Round 4
+    "1:2:default"   # Round 5
+    "1:5:default"   # Round 6
+    "1:2:default"   # Round 7
+    "1:2:default"   # Round 8
+    "1:2:default"   # Round 9
+    "1:2:default"   # Round 10
+    "1:2:default"   # Round 11
+    "1:2:default"   # Round 12
+    "1:2:default"   # Round 13
+    "1:2:default"   # Round 14
+    "1:2:default"   # Round 15
 )
+# declare -a REWRITE_ROUNDS=(
+#     "1:2:default"   # Round 1: np=1, iter=2
+#     "2:2:default"   # Round 2: np=2, iter=2
+#     "1:2:default"   # Round 3: np=1, iter=2
+#     "4:2:fast"      # Round 4: np=4, iter=2 
+#     "1:2:default"   # Round 5: np=1, iter=2
+#     "8:5:default"   # Round 6: np=8, iter=5
+#     "1:2:default"   # Round 7: np=1, iter=2
+#     "16:2:default"   # Round 8: np=16, iter=2
+#     "1:2:default"   # Round 9: np=1, iter=2
+#     "8:2:default"   # Round 10: np=8, iter=2
+#     "1:2:default"   # Round 11: np=1, iter=2
+#     "4:2:default"   # Round 12: np=4, iter=2
+#     "1:2:default"   # Round 13: np=1, iter=2
+#     "2:2:default"   # Round 14: np=2, iter=2
+#     "1:2:default"   # Round 15: np=1, iter=2
+# )
 # --- 最佳指标跟踪 ---
 declare BEST_DELAY_SO_FAR=""
 declare BEST_ROUND_SO_FAR=0
