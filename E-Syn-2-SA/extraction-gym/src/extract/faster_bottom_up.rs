@@ -582,7 +582,7 @@ pub fn run_extract_result_parallel(
 ) {
     let pool = ThreadPoolBuilder::new()
         .num_threads(64)
-        .stack_size(1 * 1024 * 1024 * 1024) // 增加到 1GB
+        .stack_size(10 * 1024 * 1024) // 增加到 10MB
         .build()
         .expect("failed to build pool");
 

@@ -14,6 +14,8 @@ use crate::faster_bottom_up::FasterBottomUpExtractorRandom;
 use crate::faster_bottom_up::FasterBottomUpExtractorRandomIncremental;
 use crate::faster_bottom_up::FasterBottomUpFastSimulatedAnnealingExtractorParallel;
 use crate::faster_greedy_dag::FasterGreedyDagExtractor;
+use crate::fastest_delay_greedy::FastestDelayGreedyExtractor;
+
 use anyhow::Context;
 use egraph_serialize::*;
 use im_rc::iter;
@@ -59,6 +61,10 @@ fn get_fast_extractors(work_dir: PathBuf) -> IndexMap<&'static str, Box<dyn Extr
         (
             "faster-bottom-up",
             extract::faster_greedy_dag::FasterGreedyDagExtractor.boxed(),
+        ),
+        (
+            "fastest-greedy-delay",
+            extract::fastest_delay_greedy::FastestDelayGreedyExtractor.boxed(),
         ),
     ]
     .into_iter()
@@ -427,7 +433,7 @@ fn main() {
         //         eprintln!("Failed to generate .eqn content: {}", e);
         //     }
         // }
-    } else if extractor_name == "faster-bottom-up" {
+    } else if extractor_name == "faster-bottom-up" || extractor_name == "fastest-greedy-delay" {
         let mut tree_cost_extraction_result =
             extract_result(extractor, &egraph, &egraph.root_eclasses, &cost_function);
 

@@ -38,11 +38,12 @@ readonly FINAL_SYN_SCRIPT=$OLD_SCRIPT
 readonly EVAL_SCRIPT_FOR_EQN="st; dch; map; topo; upsize; dnsize;"  
   
 # --- 重写循环配置 ---  
-readonly SATURATE_TIMES_LIMIT=10
+readonly SATURATE_TIMES_LIMIT=20
 readonly PARALLEL_ANN_NUM=16  
 readonly REWRITE_MODE="delay"  
+# fastest-greedy-delay faster-bottom-up random-sim-ann-based-faster-bottom-up-fast-par
 # readonly EXTRACT_MODE="random-sim-ann-based-faster-bottom-up-fast-par"  
-readonly EXTRACT_MODE="faster-bottom-up"  
+readonly EXTRACT_MODE="fastest-greedy-delay"  
 
   
 declare -A CONFIG_TEMPLATES  

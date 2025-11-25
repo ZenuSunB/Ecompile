@@ -24,6 +24,7 @@ pub mod bottom_up;
 pub mod faster_bottom_up;
 pub mod faster_greedy_dag;
 pub mod global_greedy_dag;
+pub mod fastest_delay_greedy;
 pub mod greedy_dag;
 pub mod cost_conversion;
 pub mod circuit_conversion;

@@ -30,6 +30,10 @@ struct Args {
     #[arg(long, default_value = "200000000")]  
     node_limit: usize,  
   
+    /// 节点数量限制  
+    #[arg(long, default_value = "10")]  
+    node_limit_ratio: usize,  
+  
     /// 时间限制（秒）  
     #[arg(long, default_value = "60")]  
     time_limit: u64,  
@@ -68,6 +72,10 @@ struct Args {
 
     #[arg(long, default_value = "structural_hash")]  
     topo_method: String,
+
+    // 输入的参考 EQN 文件路径  
+    #[arg(short, long)]  
+    ref_eqn: PathBuf,  
 }  
   
 fn main() -> Result<()> {  
@@ -102,6 +110,7 @@ fn main() -> Result<()> {
         outer_iterations: args.outer_iterations,  
         saturate_times: args.saturate_times,  
         node_limit: args.node_limit,  
+        node_limit_ratio: args.node_limit_ratio,
         time_limit: Duration::from_secs(args.time_limit),  
         rewrite_mode: args.rewrite_mode,  
         extract_mode: args.extract_mode,  
@@ -110,6 +119,17 @@ fn main() -> Result<()> {
         temperature_ratio: args.temperature_ratio,  
         use_subgraph: args.use_subgraph,  
         num_subgraphs: args.num_subgraphs,  
+        profile: args.profile,  
+        topo_method: match args.topo_method.as_str() {  
+            "simple_node_count" => TopologyDistanceMethod::SimpleNodeCount,  
+            "structural_hash" => TopologyDistanceMethod::StructuralHash,  
+            "depth_width" => TopologyDistanceMethod::DepthWidth,  
+            _ => {  
+                warn!("未知的拓扑距离方法: {}，使用默认的 simple_node_count", args.topo_method);  
+                TopologyDistanceMethod::SimpleNodeCount  
+            }  
+        },  
+        ref_eqn: args.ref_eqn,
     };  
   
     // 运行迭代重写  

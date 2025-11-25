@@ -1,10 +1,10 @@
 use egg::*;
-use ::serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize};
 //use crate::{Analysis, EClass, EGraph, Id, Language, RecExpr};
 define_language! {
     #[derive(Serialize, Deserialize)]
     pub enum Prop {
-        
+
         Bool(bool),
         "*" = And([Id; 2]),
         "!" = Not(Id),
@@ -18,7 +18,6 @@ define_language! {
 }
 
 //type EGraph = egg::EGraph<Prop, ConstantFold>;
-
 
 // #[derive(Default)]
 // pub struct ConstantFold;
@@ -74,63 +73,124 @@ define_language! {
 
 //pub fn make_rules() -> Vec<Rewrite<Prop, ConstantFold>> {
 //    let mut rws: Vec<Rewrite<Prop, ConstantFold>> = vec![
-    pub fn make_rules() -> Vec<Rewrite<Prop, ()>> {
-        let mut rws: Vec<Rewrite<Prop, ()>> = vec![
+pub fn make_rules() -> Vec<Rewrite<Prop, ()>> {
+    let mut rws: Vec<Rewrite<Prop, ()>> = vec![
+        // ============================================================
+        // 1. 基础代数 (必须保留)
+        // ============================================================
         rewrite!("null-element1"; "(* ?b 0)" => "0"),
         rewrite!("null-element2"; "(+ ?b 1)" => "1"),
-        rewrite!("complements1"; "(* ?b (! ?b))" => "0"),
-        rewrite!("complements2"; "(+ ?b (! ?b))" => "1"),
-        rewrite!("covering1"; "(* ?b (+ ?b ?c))" => "?b"),
-        rewrite!("covering2"; "(+ ?b (* ?b ?c))" => "?b"),
-
         rewrite!("identity1"; "(* ?b 1)" => "?b"),
-        rewrite!("identity2'"; "(+ ?b 0)" => "?b"),
+        rewrite!("identity2"; "(+ ?b 0)" => "?b"),
         rewrite!("idempotency1"; "(* ?b ?b)" => "?b"),
         rewrite!("idempotency2"; "(+ ?b ?b)" => "?b"),
+        rewrite!("complements1"; "(* ?b (! ?b))" => "0"),
+        rewrite!("complements2"; "(+ ?b (! ?b))" => "1"),
         rewrite!("involution1"; "(! (! ?b))" => "?b"),
-
-
-        rewrite!("combining1"; "(+ (* ?b ?c) (* ?b (! ?c)))" => "?b"),
-        rewrite!("combining2"; "(* (+ ?b ?c) (+ ?b (! ?c)))" => "?b"),
-        
-        rewrite!("consensus1"; "(+ (+ (* ?b ?c) (* (! ?b) ?d)) (* ?c ?d))" => "(+ (* ?b ?c) (* (! ?b) ?d))"),
-        rewrite!("consensus2"; "(* (* (+ ?b ?c) (+ (! ?b) ?d)) (+ ?c ?d))" => "(* (+ ?b ?c) (+ (! ?b) ?d))"),
-        rewrite!("distributivity1"; "(+ (* ?b ?c) (* ?b ?d))" => "(* ?b (+ ?c ?d))"),
-        rewrite!("distributivity2"; "(* (+ ?b ?c) (+ ?b ?d))" => "(+ ?b (* ?c ?d))"),
-        rewrite!("distributivity3"; "(* ?a (+ ?b ?c))" => "(+ (* ?a ?b) (* ?a ?c))"),
+        // ============================================================
+        // 2. 吸收与归结 (优化捷径)
+        // ============================================================
+        // 覆盖律：虽然能推导，但作为捷径非常高效，建议保留
+        rewrite!("covering1"; "(* ?b (+ ?b ?c))" => "?b"),
+        rewrite!("covering2"; "(+ ?b (* ?b ?c))" => "?b"),
+        // [关键新增] 归结律 (Resolution)
+        // 作用：快速消除多余变量，比如 a + !ab -> a + b
+        rewrite!("resolution1"; "(+ ?a (* (! ?a) ?b))" => "(+ ?a ?b)"),
+        rewrite!("resolution_dual"; "(* ?a (+ (! ?a) ?b))" => "(* ?a ?b)"),
+        // ============================================================
+        // 3. 分配律 (核心引擎 - 必须双向)
+        // ============================================================
+        // 方向 1: 提取公因式 (合并节点，变小)
+        rewrite!("dist-factor-1"; "(+ (* ?b ?c) (* ?b ?d))" => "(* ?b (+ ?c ?d))"),
+        rewrite!("dist-factor-2"; "(+ ?b (* ?c ?d))" => "(* (+ ?b ?c) (+ ?b ?d))"), // 较少用，但为了完备性保留
+        // 方向 2: 展开 (增加节点，变大) - [解决 dch 吸收的关键]
+        // 允许 E-Graph 把 b(c+d) 拆开，看拆开后的项能否被其他地方复用
+        rewrite!("dist-expand-1"; "(* ?b (+ ?c ?d))" => "(+ (* ?b ?c) (* ?b ?d))"),
+        // 允许把 b+cd 变成 (b+c)(b+d)，dch 经常做这种操作来寻找共享
+        rewrite!("dist-expand-2"; "(* (+ ?b ?c) (+ ?b ?d))" => "(+ ?b (* ?c ?d))"),
+        // ============================================================
+        // 4. 结构桥梁 (解决拓扑差异)
+        // ============================================================
+        // [关键新增] XOR 桥梁：打通 SOP 和 POS 两种形式
+        // dch 优化后的电路经常在 XOR 的这两种形式间跳跃
+        rewrite!("xor-bridge-sop-to-pos";
+            "(+ (* (! ?a) ?b) (* ?a (! ?b)))" => "(* (+ ?a ?b) (+ (! ?a) (! ?b)))"
+        ),
+        rewrite!("xor-bridge-pos-to-sop";
+            "(* (+ ?a ?b) (+ (! ?a) (! ?b)))" => "(+ (* (! ?a) ?b) (* ?a (! ?b)))"
+        ),
+        // ============================================================
+        // 5. AC 与 De Morgan (规范化)
+        // ============================================================
+        // 交换律
+        rewrite!("comm1"; "(* ?b ?c)" => "(* ?c ?b)"),
+        rewrite!("comm2"; "(+ ?b ?c)" => "(+ ?c ?b)"),
+        // 结合律 (为了搜索空间，通常一个方向够用，但在深度受限时两个方向更灵活)
+        rewrite!("assoc1"; "(*(* ?b ?c) ?d)" => "(* ?b (* ?c ?d))"),
+        rewrite!("assoc2"; "(+(+ ?b ?c) ?d)" => "(+ ?b (+ ?c ?d))"),
+        // De Morgan (双向)
+        // Push In (推入非门)
+        rewrite!("demorgan-push-1"; "(! (* ?b ?c))" => "(+ (! ?b) (! ?c))"),
+        rewrite!("demorgan-push-2"; "(! (+ ?b ?c))" => "(* (! ?b) (! ?c))"),
+        // Pull Out (提出非门)
+        rewrite!("demorgan-pull-1"; "(+ (! ?b) (! ?c))" => "(! (* ?b ?c))"),
+        rewrite!("demorgan-pull-2"; "(* (! ?b) (! ?c))" => "(! (+ ?b ?c))"),
     ];
 
-
-    rws.extend(rewrite!("commutativity1"; "(* ?b ?c)" <=> "(* ?c ?b)"));
-    rws.extend(rewrite!("commutativity2"; "(+ ?b ?c)" <=> "(+ ?c ?b)"));
-    rws.extend(rewrite!("associativity1"; "(*(* ?b ?c) ?d)" <=> "(* ?b (* ?c ?d))"));
-    rws.extend(rewrite!("associativity2"; "(+(+ ?b ?c) ?d)" <=> "(+ ?b (+ ?c ?d))"));
-    rws.extend(rewrite!("de-morgan1"; "(! (* ?b ?c))" <=> "(+ (! ?b) (! ?c))"));
-    rws.extend(rewrite!("de-morgan2"; "(! (+ ?b ?c))" <=> "(* (! ?b) (! ?c))"));
     rws
 }
 
+
+//     pub fn make_rules() -> Vec<Rewrite<Prop, ()>> {
+//         let mut rws: Vec<Rewrite<Prop, ()>> = vec![
+//         rewrite!("null-element1"; "(* ?b 0)" => "0"),
+//         rewrite!("null-element2"; "(+ ?b 1)" => "1"),
+//         rewrite!("complements1"; "(* ?b (! ?b))" => "0"),
+//         rewrite!("complements2"; "(+ ?b (! ?b))" => "1"),
+//         rewrite!("covering1"; "(* ?b (+ ?b ?c))" => "?b"),
+//         rewrite!("covering2"; "(+ ?b (* ?b ?c))" => "?b"),
+
+//         rewrite!("identity1"; "(* ?b 1)" => "?b"),
+//         rewrite!("identity2'"; "(+ ?b 0)" => "?b"),
+//         rewrite!("idempotency1"; "(* ?b ?b)" => "?b"),
+//         rewrite!("idempotency2"; "(+ ?b ?b)" => "?b"),
+//         rewrite!("involution1"; "(! (! ?b))" => "?b"),
+
+//         rewrite!("combining1"; "(+ (* ?b ?c) (* ?b (! ?c)))" => "?b"),
+//         rewrite!("combining2"; "(* (+ ?b ?c) (+ ?b (! ?c)))" => "?b"),
+
+//         rewrite!("consensus1"; "(+ (+ (* ?b ?c) (* (! ?b) ?d)) (* ?c ?d))" => "(+ (* ?b ?c) (* (! ?b) ?d))"),
+//         rewrite!("consensus2"; "(* (* (+ ?b ?c) (+ (! ?b) ?d)) (+ ?c ?d))" => "(* (+ ?b ?c) (+ (! ?b) ?d))"),
+//         rewrite!("distributivity1"; "(+ (* ?b ?c) (* ?b ?d))" => "(* ?b (+ ?c ?d))"),
+//         rewrite!("distributivity2"; "(* (+ ?b ?c) (+ ?b ?d))" => "(+ ?b (* ?c ?d))"),
+//         rewrite!("distributivity3"; "(* ?a (+ ?b ?c))" => "(+ (* ?a ?b) (* ?a ?c))"),
+//     ];
+
+//     rws.extend(rewrite!("commutativity1"; "(* ?b ?c)" <=> "(* ?c ?b)"));
+//     rws.extend(rewrite!("commutativity2"; "(+ ?b ?c)" <=> "(+ ?c ?b)"));
+//     rws.extend(rewrite!("associativity1"; "(*(* ?b ?c) ?d)" <=> "(* ?b (* ?c ?d))"));
+//     rws.extend(rewrite!("associativity2"; "(+(+ ?b ?c) ?d)" <=> "(+ ?b (+ ?c ?d))"));
+//     rws.extend(rewrite!("de-morgan1"; "(! (* ?b ?c))" <=> "(+ (! ?b) (! ?c))"));
+//     rws.extend(rewrite!("de-morgan2"; "(! (+ ?b ?c))" <=> "(* (! ?b) (! ?c))"));
+//     rws
+// }
 
 pub fn make_rules_simplify() -> Vec<Rewrite<Prop, ()>> {
     vec![
         //version 1
         //rewrite!("a"; "(-> ?a ?b)"      =>       "(+ (! ?a) ?b)"          ),
-        rewrite!("q"; "(+ ?a (! ?a))"   =>    "1"                   ) ,
+        rewrite!("q"; "(+ ?a (! ?a))"   =>    "1"                   ),
         rewrite!("null-element1"; "(* ?b 0)" => "0"),
         rewrite!("null-element2"; "(+ ?b 1)" => "1"),
         rewrite!("complements1"; "(* ?b (! ?b))" => "0"),
         rewrite!("identity1"; "(* ?b 1)" => "?b"),
         rewrite!("identity2'"; "(+ ?b 0)" => "?b"),
-
-
         rewrite!("involution1"; "(! (! ?a))"      =>       "?a"                     ),
         rewrite!("associativity2"; "(+ ?a (+ ?b ?c))"=> "(+ (+ ?a ?b) ?c)"       ),
         rewrite!("d"; "(* ?a (+ ?b ?c))"=> "(+ (* ?a ?b) (* ?a ?c))"),
         rewrite!("e"; "(+ ?a (* ?b ?c))"=> "(* (+ ?a ?b) (+ ?a ?c))"),
         rewrite!("f"; "(+ ?a ?b)"       =>        "(+ ?b ?a)"              ),
         rewrite!("r"; "(* ?a ?b)"       =>        "(* ?b ?a)"              ),
-
-
         rewrite!("th1"; "(+ ?x (* ?x ?y))" => "?x"),
         // Theorem 2: X + !X · Y = X + Y
         rewrite!("th2"; "(+ ?x (* (! ?x) ?y))" => "(+ ?x ?y)"),
@@ -146,7 +206,7 @@ pub fn make_rules_simplify() -> Vec<Rewrite<Prop, ()>> {
         rewrite!("th7"; "(* (+ ?x ?y) (+ (! ?x) ?z))" => "(+ (* ?x ?z) (* (! ?x) ?y))"),
         // Theorem 8: (X + Y)(!X + Z)(Y + Z) = (X + Y)(!X + Z)
         rewrite!("th8"; "(* (+ ?x ?y) (* (+ (! ?x) ?z) (+ ?y ?z)))" => "(* (+ ?x ?y) (+ (! ?x) ?z))"),
-]
+    ]
 }
 // pub fn make_rules() -> Vec<Rewrite<Prop, ConstantFold>> {
 //     let mut rws: Vec<Rewrite<Prop, ConstantFold>> = vec![
@@ -200,16 +260,13 @@ pub fn make_rules_simplify() -> Vec<Rewrite<Prop, ()>> {
 //     rws.extend(rewrite!("associativity2"; "(+(+ ?b ?c) ?d)" <=> "(+ ?b (+ ?c ?d))"));
 //     rws.extend(rewrite!("distributivity1"; "(+ (* ?b ?c) (* ?b ?d))" <=> "(* ?b (+ ?c ?d))"));
 //     rws.extend(rewrite!("distributivity2"; "(* (+ ?b ?c) (+ ?b ?d))" <=> "(+ ?b (* ?c ?d))"));
-   
+
 //     rws.extend(rewrite!("consensus1"; "(+ (+ (* ?b ?c) (* (! ?b) ?d)) (* ?c ?d))" <=> "(+ (* ?b ?c) (* (! ?b) ?d))"));
 //     rws.extend(rewrite!("consensus2"; "(* (* (+ ?b ?c) (+ (! ?b) ?d)) (+ ?c ?d))" <=> "(* (+ ?b ?c) (+ (! ?b) ?d))"));
 //     rws.extend(rewrite!("de-morgan1"; "(! (* ?b ?c))" <=> "(+ (! ?b) (! ?c))"));
 //     rws.extend(rewrite!("de-morgan2"; "(! (+ ?b ?c))" <=> "(* (! ?b) (! ?c))"));
 //     rws
 // }
-
-
-
 
 //test_rules_most
 // pub fn make_rules() -> Vec<Rewrite<Prop, ConstantFold>> {
@@ -223,14 +280,12 @@ pub fn make_rules_simplify() -> Vec<Rewrite<Prop, ()>> {
 //         rewrite!("identity1"; "(* ?b 1)" => "?b"),
 //         rewrite!("identity2'"; "(+ ?b 0)" => "?b"),
 
-
 //         rewrite!("involution1"; "(! (! ?a))"      =>       "?a"                     ),
 //         rewrite!("associativity2"; "(+ ?a (+ ?b ?c))"=> "(+ (+ ?a ?b) ?c)"       ),
 //         rewrite!("d"; "(* ?a (+ ?b ?c))"=> "(+ (* ?a ?b) (* ?a ?c))"),
 //         rewrite!("e"; "(+ ?a (* ?b ?c))"=> "(* (+ ?a ?b) (+ ?a ?c))"),
 //         rewrite!("f"; "(+ ?a ?b)"       =>        "(+ ?b ?a)"              ),
 //         rewrite!("r"; "(* ?a ?b)"       =>        "(* ?b ?a)"              ),
-
 
 //         rewrite!("th1"; "(+ ?x (* ?x ?y))" => "?x"),
 //         // Theorem 2: X + !X · Y = X + Y
@@ -274,7 +329,7 @@ pub fn make_rules_simplify() -> Vec<Rewrite<Prop, ()>> {
 //     //     rewrite!("consensus'"; "(* (* (+ ?b ?c) (+ (! ?b) ?d)) (+ ?c ?d))" => "(* (+ ?b ?c) (+ (! ?b) ?d))"),
 //     //     rewrite!("de-morgan"; "(! (* ?b ?c))" => "(+ (! ?b) (! ?c))"),
 //     //     rewrite!("de-morgan'"; "(! (+ ?b ?c))" => "(* (! ?b) (! ?c))"),
-//     //  version3 
+//     //  version3
 //     // rewrite!("a"; "(-> ?a ?b)"      =>       "(+ (! ?a) ?b)"          ),
 //     // rewrite!("b"; "(! (! ?a))"      =>       "?a"                     ),
 //     // rewrite!("c"; "(+ ?a (+ ?b ?c))"=> "(+ (+ ?a ?b) ?c)"       ),
@@ -302,7 +357,6 @@ pub fn make_rules_simplify() -> Vec<Rewrite<Prop, ()>> {
 //     // // Theorem 8: (X + Y)(!X + Z)(Y + Z) = (X + Y)(!X + Z)
 //     // rewrite!("th8"; "(* (+ ?x ?y) (* (+ (! ?x) ?z) (+ ?y ?z)))" => "(* (+ ?x ?y) (+ (! ?x) ?z))")
 
-
 //     ]
-    
+
 // }

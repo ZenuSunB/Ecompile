@@ -28,6 +28,7 @@ use extraction_gym::extract::faster_bottom_up::{
 use extraction_gym::extract::ExtractionResult;
 use extraction_gym::extract::Extractor;
 use extraction_gym::extract::faster_greedy_dag::FasterGreedyDagExtractor;  
+use extraction_gym::extract::fastest_delay_greedy::FastestDelayGreedyExtractor;  
 use extraction_gym::extract::circuit_conversion::build_eqns_pipeline;  
 use extraction_gym::extract::cost_conversion::call_abc_external;
 
@@ -73,6 +74,7 @@ struct IterationMetrics {
     // 时间统计  
     saturation_time: Duration,  
     extraction_time: Duration,  
+    synthesis_time: Duration, 
     iteration_total_time: Duration,  
 }  
   
@@ -239,13 +241,13 @@ fn calculate_egraph_depth(egraph: &egg::EGraph<Prop, ()>, roots: &[Id]) -> usize
             return depth;  
         }  
           
-        // 正确: 通过索引获取 EClass  
+        // 通过索引获取 EClass  
         let class = &egraph[id];  
         let mut min_depth = usize::MAX;  
           
         // 遍历该 E-class 的所有节点  
         for node in &class.nodes {  
-            // 正确: 使用 node.children() 获取子节点  
+            // 使用 node.children() 获取子节点  
             if node.children().is_empty() {  
                 min_depth = min_depth.min(1);  
             } else {  
@@ -305,50 +307,6 @@ fn calculate_topology_distance(
     }  
 }  
   
-// 5. 辅助函数:保存指标到 CSV  
-fn save_metrics_to_csv(metrics: &[IterationMetrics], path: &PathBuf) -> Result<()> {  
-    use std::fs::File;  
-    use std::io::Write;  
-      
-    let mut file = File::create(path)?;  
-      
-    writeln!(file, "iteration,classes_before,nodes_before,classes_after,nodes_after,\
-                    growth_rate,new_classes,new_nodes,complexity_after,\
-                    extracted_cost,extraction_improved,topology_distance,node_type_diff,\
-                    saturation_time_ms,extraction_time_ms,iteration_time_ms")?;  
-      
-    for m in metrics {  
-        writeln!(  
-            file,  
-            "{},{},{},{},{},{:.4},{},{},{:.2},{:.4},{},{},{},{},{},{}",  
-            m.iteration,  
-            m.egraph_classes_before,  
-            m.egraph_nodes_before,  
-            m.egraph_classes_after,  
-            m.egraph_nodes_after,  
-            m.growth_rate,  
-            m.new_classes,  
-            m.new_nodes,  
-            m.complexity_after,  
-            m.extracted_cost,  
-            m.extraction_improved,  
-            m.topology_distance.map_or("".to_string(), |v| format!("{:.4}", v)),  
-            m.node_type_diff.map_or("".to_string(), |v| format!("{:.4}", v)),  
-            m.saturation_time.as_millis(),  
-            m.extraction_time.as_millis(),  
-            m.iteration_total_time.as_millis()  
-        )?;  
-    }  
-      
-    Ok(())  
-}  
-  
-// 6. 辅助函数:保存指标到 JSON  
-fn save_metrics_to_json(metrics: &[IterationMetrics], path: &PathBuf) -> Result<()> {  
-    let file = std::fs::File::create(path)?;  
-    serde_json::to_writer_pretty(file, metrics)?;  
-    Ok(())  
-}  
   
 // 7. 打印迭代过程中的关键指标趋势  
 fn print_metrics_trends(metrics_history: &[IterationMetrics]) {  
@@ -456,15 +414,19 @@ pub fn run_iterative_rewrite_profile(
     let circuit0_opt_path = config.work_dir.join("circuit0_opt.eqn");  
     std::fs::copy(&config.input_eqn, &circuit0_opt_path)  
         .context("复制初始 EQN 文件失败")?;  
-  
     let (mut current_egraph, root_ids) = read_eqn_to_egraph(&circuit0_opt_path)  
         .context("读取 EQN 文件失败")?;  
-      
     let mut current_roots: Vec<Id> = root_ids.iter().map(|&id| Id::from(id)).collect();  
-      
     stats.io_time = io_start.elapsed();  
     println!("初始文件加载耗时: {}", format!("{:?}", stats.io_time).yellow());  
-  
+
+    // 1.1 读取reference电路，并序列化（可选）
+    println!("{} {:?}", "读取参考 EQN 文件:".cyan(), config.ref_eqn);
+    let (ref_egraph, ref_root_ids) = read_eqn_to_egraph(&config.ref_eqn).context("读取参考 EQN 文件失败")?;
+    let ref_roots: Vec<Id> = ref_root_ids.iter().map(|&id| Id::from(id)).collect();
+    let (serialized_ref_egraph, ref_root_eclasses, ref_cost_string, ref_serialize_time) = serialize_egraph_with_costs(&ref_egraph, &ref_roots)?;  
+    println!("参考电路序列化完成，耗时: {}", format!("{:?}", ref_serialize_time).yellow());
+
     // 2. 生成重写规则  
     let rules = make_rules();  
     println!("加载了 {} 条重写规则", rules.len().to_string().yellow());  
@@ -525,6 +487,10 @@ pub fn run_iterative_rewrite_profile(
             complexity_after  
         );  
           
+        // 包含性检查
+        println!("{}", "估算重写距离".cyan());  
+        calculate_graph_overlap(&outer_iter, &config, &saturated.egraph, &saturated.roots, &serialized_ref_egraph, &ref_root_eclasses)?;
+
         // 4.2 提取阶段  
         println!("{}", "开始提取阶段...".cyan());  
         let extraction_start = Instant::now();  
@@ -538,6 +504,7 @@ pub fn run_iterative_rewrite_profile(
         let extraction_time = extraction_start.elapsed();  
         stats.serialize_time += extract_timing.serialize;  
         stats.extract_time += extract_timing.extract;  
+        stats.synthesis_time += extract_timing.synthesis;
         stats.rebuild_time += extract_timing.rebuild;  
           
         println!("提取完成，成本: {}", format!("{:.2}", current_cost).yellow());  
@@ -641,6 +608,7 @@ pub fn run_iterative_rewrite_profile(
             node_type_diff,  
             saturation_time,  
             extraction_time,  
+            synthesis_time: extract_timing.synthesis,
             iteration_total_time,  
         };  
           
@@ -666,31 +634,19 @@ pub fn run_iterative_rewrite_profile(
       
     let total_duration = total_start_time.elapsed();  
       
-    // 6. 保存指标到文件  
-    let csv_path = config.work_dir.join("iteration_metrics.csv");  
-    let json_path = config.work_dir.join("iteration_metrics.json");  
-      
-    save_metrics_to_csv(&metrics_history, &csv_path)  
-        .context("保存 CSV 指标失败")?;  
-    save_metrics_to_json(&metrics_history, &json_path)  
-        .context("保存 JSON 指标失败")?;  
-      
-    println!("指标已保存:");  
-    println!("  CSV:  {:?}", csv_path);  
-    println!("  JSON: {:?}", json_path);  
-      
-    // 7. 打印时间统计汇总表  
-    println!("{}", "\n========== 性能统计汇总 ==========".yellow().bold());  
-    println!("{:<20} | {:<20}", "阶段 (Stage)", "耗时 (Duration)");  
-    println!("{:-<20}-+-{:-<20}", "", "");  
-      
-    println!("{:<20} | {}", "IO & 初始化", format!("{:?}", stats.io_time).cyan());  
-    println!("{:<20} | {}", "逻辑重写 (Rewrite)", format!("{:?}", stats.rewrite_time).cyan());  
-    println!("{:<20} | {}", "序列化 (Serialize)", format!("{:?}", stats.serialize_time).cyan());  
+    // 6. 打印时间统计汇总表    
+    println!("{}", "\n========== 性能统计汇总 ==========".yellow().bold());    
+    println!("{:<20} | {:<20}", "阶段 (Stage)", "耗时 (Duration)");    
+    println!("{:-<20}-+-{:-<20}", "", "");    
+        
+    println!("{:<20} | {}", "IO & 初始化", format!("{:?}", stats.io_time).cyan());    
+    println!("{:<20} | {}", "逻辑重写 (Rewrite)", format!("{:?}", stats.rewrite_time).cyan());    
+    println!("{:<20} | {}", "序列化 (Serialize)", format!("{:?}", stats.serialize_time).cyan());    
     println!("{:<20} | {}", "提取求解 (Extract)", format!("{:?}", stats.extract_time).cyan());  
-    println!("{:<20} | {}", "图重建 (Rebuild)", format!("{:?}", stats.rebuild_time).cyan());  
-    println!("{:-<20}-+-{:-<20}", "", "");  
-    println!("{:<20} | {}", "总运行时间", format!("{:?}", total_duration).green().bold());  
+    println!("{:<20} | {}", "综合 (Synthesis)", format!("{:?}", stats.synthesis_time).cyan());  // 新增这行  
+    println!("{:<20} | {}", "图重建 (Rebuild)", format!("{:?}", stats.rebuild_time).cyan());    
+    println!("{:-<20}-+-{:-<20}", "", "");    
+    println!("{:<20} | {}", "总运行时间", format!("{:?}", total_duration).green().bold());
       
     // 8. 打印关键指标趋势  
     print_metrics_trends(&metrics_history);  
@@ -712,6 +668,7 @@ struct SaturatedResult {
 struct ExtractionTiming {
     serialize: Duration,
     extract: Duration,
+    synthesis: Duration,
     rebuild: Duration,
 }
 
@@ -722,6 +679,7 @@ struct RewriteStats {
     rewrite_time: Duration,
     serialize_time: Duration,
     extract_time: Duration,
+    synthesis_time: Duration,
     rebuild_time: Duration,
 }
 
@@ -769,6 +727,7 @@ pub struct IterativeRewriteConfig {
     pub outer_iterations: usize,
     pub saturate_times: usize,
     pub node_limit: usize,
+    pub node_limit_ratio: usize,
     pub time_limit: Duration,
     pub rewrite_mode: String,
     pub extract_mode: String,
@@ -777,6 +736,9 @@ pub struct IterativeRewriteConfig {
     pub temperature_ratio: f64,
     pub use_subgraph: bool,
     pub num_subgraphs: usize,
+    pub profile: bool,
+    pub topo_method: TopologyDistanceMethod,
+    pub ref_eqn: PathBuf,
 }
 
 // -----------------------------------------------------------------
@@ -788,17 +750,13 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
 
     // 0. 创建并清理工作目录  
     println!("{} {:?}", "准备工作目录:".cyan(), config.work_dir);  
-      
     if config.work_dir.exists() {  
         std::fs::remove_dir_all(&config.work_dir)  
             .context("清理旧工作目录失败")?;  
     }  
-      
     std::fs::create_dir_all(&config.work_dir)  
         .context("创建工作目录失败")?;  
-      
     println!("{} {:?}", "工作目录已准备:".cyan(), config.work_dir);  
-
     println!("{} {:?}", "读取初始 EQN 文件:".cyan(), config.input_eqn);    
         
     // 1. 读取初始电路
@@ -806,12 +764,9 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
     let circuit0_opt_path = config.work_dir.join("circuit0_opt.eqn");
     std::fs::copy(&config.input_eqn, &circuit0_opt_path)
         .context("复制初始 EQN 文件失败")?;
-
     let (mut current_egraph, root_ids) = read_eqn_to_egraph(&circuit0_opt_path)    
         .context("读取 EQN 文件失败")?;    
-    
     let mut current_roots: Vec<Id> = root_ids.iter().map(|&id| Id::from(id)).collect();    
-    
     stats.io_time = io_start.elapsed(); // 记录 IO 时间
     println!("初始文件加载耗时: {}", format!("{:?}", stats.io_time).yellow());
 
@@ -862,6 +817,7 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
         // 累加各个阶段的时间
         stats.serialize_time += extract_timing.serialize;
         stats.extract_time += extract_timing.extract;
+        stats.synthesis_time += extract_timing.synthesis;
         stats.rebuild_time += extract_timing.rebuild;
             
         println!("提取完成，成本: {}", format!("{:.2}", current_cost).yellow());    
@@ -928,16 +884,17 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
     let total_duration = total_start_time.elapsed();
 
     // 6. 打印时间统计汇总表
-    println!("{}", "\n========== 性能统计汇总 ==========".yellow().bold());
-    println!("{:<20} | {:<20}", "阶段 (Stage)", "耗时 (Duration)");
-    println!("{:-<20}-+-{:-<20}", "", ""); // 分隔线
-    
-    println!("{:<20} | {}", "IO & 初始化", format!("{:?}", stats.io_time).cyan());
-    println!("{:<20} | {}", "逻辑重写 (Rewrite)", format!("{:?}", stats.rewrite_time).cyan());
-    println!("{:<20} | {}", "序列化 (Serialize)", format!("{:?}", stats.serialize_time).cyan());
-    println!("{:<20} | {}", "提取求解 (Extract)", format!("{:?}", stats.extract_time).cyan());
-    println!("{:<20} | {}", "图重建 (Rebuild)", format!("{:?}", stats.rebuild_time).cyan());
-    println!("{:-<20}-+-{:-<20}", "", ""); // 分隔线
+    println!("{}", "\n========== 性能统计汇总 ==========".yellow().bold());    
+    println!("{:<20} | {:<20}", "阶段 (Stage)", "耗时 (Duration)");    
+    println!("{:-<20}-+-{:-<20}", "", "");    
+        
+    println!("{:<20} | {}", "IO & 初始化", format!("{:?}", stats.io_time).cyan());    
+    println!("{:<20} | {}", "逻辑重写 (Rewrite)", format!("{:?}", stats.rewrite_time).cyan());    
+    println!("{:<20} | {}", "序列化 (Serialize)", format!("{:?}", stats.serialize_time).cyan());    
+    println!("{:<20} | {}", "提取求解 (Extract)", format!("{:?}", stats.extract_time).cyan());  
+    println!("{:<20} | {}", "综合 (Synthesis)", format!("{:?}", stats.synthesis_time).cyan());  // 新增这行  
+    println!("{:<20} | {}", "图重建 (Rebuild)", format!("{:?}", stats.rebuild_time).cyan());    
+    println!("{:-<20}-+-{:-<20}", "", "");    
     println!("{:<20} | {}", "总运行时间", format!("{:?}", total_duration).green().bold());
 
     println!("{}", "\n迭代式重写-提取流程完成".green());    
@@ -955,12 +912,19 @@ fn saturate_full_circuit(
     rules: &[Rewrite<Prop, ()>],
     config: &IterativeRewriteConfig,
 ) -> Result<(SaturatedResult, Duration)> {
+    // 设置饱和后的节点数量最多为饱和前的config.node_limit 倍 和 node_limit 的最小值
+    let node_number_before = egraph.total_size();
+    let mut real_node_limit = std::cmp::min(
+        node_number_before * config.node_limit_ratio,
+        config.node_limit,
+    );
+
     let mut runner = ModifiedRunner::default()
         .with_explanations_enabled()
         .with_egraph(egraph.clone())
         .with_time_limit(config.time_limit)
         .with_iter_limit(config.saturate_times)
-        .with_node_limit(config.node_limit);
+        .with_node_limit(real_node_limit);
 
     runner.roots = roots.to_vec();
     
@@ -1005,8 +969,8 @@ fn extract_best_circuit(
         serialize_egraph_with_costs(egraph, roots)?;  
       
     // 2. 执行提取  
-    let (extraction_result, extract_time) =  
-        perform_extraction(config, &serialized_egraph, &root_eclasses, &cost_string)?;  
+    let (extraction_result, extract_time, synthesis_time) =    
+        perform_extraction(config, &serialized_egraph, &root_eclasses, &cost_string)?;
       
     // 3. 提取成本  
     let cost = extraction_result.abc_cost.unwrap_or_else(|| {  
@@ -1023,6 +987,7 @@ fn extract_best_circuit(
     let timing = ExtractionTiming {  
         serialize: serialize_time,  
         extract: extract_time,  
+        synthesis: synthesis_time, 
         rebuild: rebuild_time,  
     };  
       
@@ -1068,109 +1033,180 @@ fn perform_extraction(
     serialized_egraph: &egraph_serialize::EGraph,  
     root_eclasses: &[ClassId],  
     cost_string: &str,  
-) -> Result<(ExtractionResult, Duration)> {  
+) -> Result<(ExtractionResult, Duration, Duration)> {  
     let cost_function: Arc<str> = Arc::from(config.rewrite_mode.as_str());  
-    let start = Instant::now();  
-      
     let result = match config.extract_mode.as_str() {  
-        "random-sim-ann-based-faster-bottom-up-fast-par" => {  
-            // 模拟退火提取器  
-            let extractor: Arc<dyn Extractor + Send + Sync> = Arc::new(  
-                FasterBottomUpFastSimulatedAnnealingExtractorParallel::new(  
-                    FasterBottomUpExtractorRandomIncremental,  
-                    config.work_dir.clone(),  
-                )  
-            );  
-              
+        "random-sim-ann-based-faster-bottom-up-fast-par" => {    
+            let extractor: Arc<dyn Extractor + Send + Sync> = Arc::new(    
+                FasterBottomUpFastSimulatedAnnealingExtractorParallel::new(    
+                    FasterBottomUpExtractorRandomIncremental,    
+                    config.work_dir.clone(),    
+                )    
+            );    
+                
             let example_eqn_path = config.work_dir.join("circuit0_opt.eqn");  
-            extract_result_par(  
-                &extractor,  
-                serialized_egraph,  
-                root_eclasses,  
-                &cost_function,  
-                config.temperature_ratio,  
-                config.parallel_ann_num as u32,  
-                config.ann_iterations,  
-                cost_string,  
-                example_eqn_path.to_str().unwrap(),  
-            )  
-        }  
-        "faster-bottom-up" => {  
-            let extractor: Box<dyn Extractor> = Box::new(FasterGreedyDagExtractor);  // 显式类型标注  
-            let mut extraction_result = extract_result(  
-                &extractor,  
-                serialized_egraph,  
-                root_eclasses,  
-                &cost_function,  
+            let start = Instant::now();  
+            let result = extract_result_par(    
+                &extractor,    
+                serialized_egraph,    
+                root_eclasses,    
+                &cost_function,    
+                config.temperature_ratio,    
+                config.parallel_ann_num as u32,    
+                config.ann_iterations,    
+                cost_string,    
+                example_eqn_path.to_str().unwrap(),    
             );  
-
-            // 计算 DAG 成本并设置 dag_cost_json  
-            let (dag_cost, dag_cost_extraction_result) = extraction_result  
-                .calculate_dag_cost_with_extraction_result(serialized_egraph, root_eclasses);  
-            extraction_result.dag_cost_json = Some(  
-                serde_json::to_string_pretty(&dag_cost_extraction_result)  
-                    .map_err(|e| anyhow::anyhow!("Failed to serialize dag_cost_json: {}", e))?  
-            );
+            let duration = start.elapsed();  
             
-            // 保存 EQN 和 Verilog 文件  
-            let example_eqn_path = config.work_dir.join("circuit0_opt.eqn");  
-            let prefix_path = example_eqn_path.to_str().unwrap();  
+            (result, duration, Duration::ZERO)  // 模拟退火不单独统计综合时间  
+        }
+        "faster-bottom-up" => {    
+            let extractor: Box<dyn Extractor> = Box::new(FasterGreedyDagExtractor);  
             
-            match build_eqns_pipeline(  
-                vec![extraction_result.clone()],  
-                cost_string,  
-                prefix_path,  
-                false,  
-                false,  
-            ) {  
-                Ok(pipeline_out) => {  
-                    if let Some((_, eqn_content)) = pipeline_out.first() {  
-                        // 保存 EQN 文件  
-                        let eqn_path = config.work_dir.join("rewrite_result.eqn");  
-                        if let Err(e) = std::fs::write(&eqn_path, eqn_content) {  
-                            eprintln!("❌ Failed to save EQN: {}", e);  
-                        } else {  
-                            println!("✓ Best EQN saved to: {}", eqn_path.display());  
-                        }  
+            // 提取阶段计时  
+            let extract_start = Instant::now();  
+            let mut extraction_result = extract_result(    
+                &extractor,    
+                serialized_egraph,    
+                root_eclasses,    
+                &cost_function,    
+            );    
+            
+            // 计算 DAG 成本并设置 dag_cost_json    
+            let (dag_cost, dag_cost_extraction_result) = extraction_result    
+                .calculate_dag_cost_with_extraction_result(serialized_egraph, root_eclasses);    
+            extraction_result.dag_cost_json = Some(    
+                serde_json::to_string_pretty(&dag_cost_extraction_result)    
+                    .map_err(|e| anyhow::anyhow!("Failed to serialize dag_cost_json: {}", e))?    
+            );  
+            let extract_duration = extract_start.elapsed();  // 提取时间  
+            
+            // 综合阶段计时  
+            let synthesis_start = Instant::now();  
+            let example_eqn_path = config.work_dir.join("circuit0_opt.eqn");    
+            let prefix_path = example_eqn_path.to_str().unwrap();    
+            match build_eqns_pipeline(    
+                vec![extraction_result.clone()],    
+                cost_string,    
+                prefix_path,    
+                false,    
+                false,    
+            ) {    
+                Ok(pipeline_out) => {    
+                    if let Some((_, eqn_content)) = pipeline_out.first() {    
+                        let eqn_path = config.work_dir.join("rewrite_result.eqn");    
+                        if let Err(e) = std::fs::write(&eqn_path, eqn_content) {    
+                            eprintln!("❌ Failed to save EQN: {}", e);    
+                        } else {    
+                            println!("✓ Best EQN saved to: {}", eqn_path.display());    
+                        }    
                         
-                        // 调用 ABC 生成 Verilog  
-                        match call_abc_external(eqn_content, config.work_dir.clone()) {  
-                            Ok((delay, v_file)) => {  
-                                let v_path = config.work_dir.join("rewrite_result.v");  
-                                if let Ok(v_content) = std::fs::read_to_string(&v_file) {  
-                                    if let Err(e) = std::fs::write(&v_path, v_content) {  
-                                        eprintln!("❌ Failed to save Verilog: {}", e);  
-                                    } else {  
-                                        println!("✓ Best Verilog netlist saved to: {}", v_path.display());  
-                                    }  
-                                }  
+                        match call_abc_external(eqn_content, config.work_dir.clone()) {    
+                            Ok((delay, v_file)) => {    
+                                let v_path = config.work_dir.join("rewrite_result.v");    
+                                if let Ok(v_content) = std::fs::read_to_string(&v_file) {    
+                                    if let Err(e) = std::fs::write(&v_path, v_content) {    
+                                        eprintln!("❌ Failed to save Verilog: {}", e);    
+                                    } else {    
+                                        println!("✓ Best Verilog netlist saved to: {}", v_path.display());    
+                                    }    
+                                }    
                                 
-                                // 关键: 设置 abc_cost 和 best_eqn,与模拟退火保持一致  
-                                extraction_result.abc_cost = Some(delay as f64);  
-                                extraction_result.best_eqn = Some(eqn_content.clone());  
-                            }  
-                            Err(e) => {  
-                                eprintln!("⚠️ ABC synthesis failed: {}", e);  
-                            }  
-                        }  
-                    }  
-                }  
-                Err(e) => {  
-                    eprintln!("⚠️ EQN pipeline failed: {}", e);  
-                }  
-            }  
+                                extraction_result.abc_cost = Some(delay as f64);    
+                                extraction_result.best_eqn = Some(eqn_content.clone());    
+                            }    
+                            Err(e) => {    
+                                eprintln!("⚠️ ABC synthesis failed: {}", e);    
+                            }    
+                        }    
+                    }    
+                }    
+                Err(e) => {    
+                    eprintln!("⚠️ EQN pipeline failed: {}", e);    
+                }    
+            }    
+            let synthesis_duration = synthesis_start.elapsed();  // 综合时间  
             
-            extraction_result  
-        } 
+            (extraction_result, extract_duration, synthesis_duration)  
+        }
+        "fastest-greedy-delay" => {    
+            let extractor: Box<dyn Extractor> = Box::new(FastestDelayGreedyExtractor);  
+            
+            // 提取阶段计时  
+            let extract_start = Instant::now();  
+            let mut extraction_result = extract_result(    
+                &extractor,    
+                serialized_egraph,    
+                root_eclasses,    
+                &cost_function,    
+            );    
+            
+            let (dag_cost, dag_cost_extraction_result) = extraction_result    
+                .calculate_dag_cost_with_extraction_result(serialized_egraph, root_eclasses);    
+            extraction_result.dag_cost_json = Some(    
+                serde_json::to_string_pretty(&dag_cost_extraction_result)    
+                    .map_err(|e| anyhow::anyhow!("Failed to serialize dag_cost_json: {}", e))?    
+            );  
+            let extract_duration = extract_start.elapsed();  
+            
+            // 综合阶段计时  
+            let synthesis_start = Instant::now();  
+            let example_eqn_path = config.work_dir.join("circuit0_opt.eqn");    
+            let prefix_path = example_eqn_path.to_str().unwrap();    
+            match build_eqns_pipeline(    
+                vec![extraction_result.clone()],    
+                cost_string,    
+                prefix_path,    
+                false,    
+                false,    
+            ) {    
+                Ok(pipeline_out) => {    
+                    if let Some((_, eqn_content)) = pipeline_out.first() {    
+                        let eqn_path = config.work_dir.join("rewrite_result.eqn");    
+                        if let Err(e) = std::fs::write(&eqn_path, eqn_content) {    
+                            eprintln!("❌ Failed to save EQN: {}", e);    
+                        } else {    
+                            println!("✓ Best EQN saved to: {}", eqn_path.display());    
+                        }    
+                        
+                        match call_abc_external(eqn_content, config.work_dir.clone()) {    
+                            Ok((delay, v_file)) => {    
+                                let v_path = config.work_dir.join("rewrite_result.v");    
+                                if let Ok(v_content) = std::fs::read_to_string(&v_file) {    
+                                    if let Err(e) = std::fs::write(&v_path, v_content) {    
+                                        eprintln!("❌ Failed to save Verilog: {}", e);    
+                                    } else {    
+                                        println!("✓ Best Verilog netlist saved to: {}", v_path.display());    
+                                    }    
+                                }    
+                                
+                                extraction_result.abc_cost = Some(delay as f64);    
+                                extraction_result.best_eqn = Some(eqn_content.clone());    
+                            }    
+                            Err(e) => {    
+                                eprintln!("⚠️ ABC synthesis failed: {}", e);    
+                            }    
+                        }    
+                    }    
+                }    
+                Err(e) => {    
+                    eprintln!("⚠️ EQN pipeline failed: {}", e);    
+                }    
+            }  
+            let synthesis_duration = synthesis_start.elapsed();  
+            
+            (extraction_result, extract_duration, synthesis_duration)  
+        }
         _ => {  
             return Err(anyhow::anyhow!("不支持的提取模式: {}", config.extract_mode));  
         }  
     };  
       
-    let duration = start.elapsed();  
-    println!("  >> [统计] 提取求解耗时: {}", format!("{:?}", duration).yellow());  
-      
-    Ok((result, duration))  
+    let (result, extract_time, synthesis_time) = result;  
+    println!("  >> [统计] 提取求解耗时: {}", format!("{:?}", extract_time).yellow());  
+    println!("  >> [统计] 综合耗时: {}", format!("{:?}", synthesis_time).yellow());  
+    Ok((result, extract_time, synthesis_time))
 }  
 
 /// 从提取结果重建 E-graph  
@@ -1289,3 +1325,247 @@ fn parse_node_to_prop(op: &str, children: &[Id]) -> Result<Prop> {
 }
 
 
+// -----------------------------------------------------------------
+// -                          包含性检查函数                        -
+// -----------------------------------------------------------------
+fn calculate_graph_overlap(  
+    counter: &usize,
+    config: &IterativeRewriteConfig,
+    current_egraph: &egg::EGraph<Prop, ()>,  
+    current_roots: &[Id],  
+    serialized_ref_egraph: &egraph_serialize::EGraph,  
+    ref_root_eclasses: &[ClassId],  
+) -> Result<OverlapResult> {  
+    use std::collections::{HashMap, HashSet};  
+    use egraph_serialize::{ClassId, NodeId};  
+      
+    // 1. 克隆当前 E-graph  
+    let mut test_egraph = current_egraph.clone();  
+
+    // 2. 记录原始图的所有 canonical IDs（在添加参考图之前）  
+    let mut original_canonical_ids: HashSet<Id> = HashSet::new();  
+    for class in test_egraph.classes() {  
+        original_canonical_ids.insert(test_egraph.find(class.id));  
+    }  
+      
+    let nodes_before = test_egraph.total_size();  
+    let classes_before = test_egraph.number_of_classes();  
+      
+    // 3. 建立 ID 映射并添加参考图节点  
+    let mut class_id_map: HashMap<ClassId, Id> = HashMap::new();  
+      
+    // 递归添加节点  
+    fn add_serialized_node(  
+        node_id: &NodeId,  
+        serialized_egraph: &egraph_serialize::EGraph,  
+        target_egraph: &mut egg::EGraph<Prop, ()>,  
+        class_id_map: &mut HashMap<ClassId, Id>,  
+    ) -> Result<Id> {  
+        let node = &serialized_egraph[node_id];  
+        let class_id = &node.eclass;  
+          
+        if let Some(&existing_id) = class_id_map.get(class_id) {  
+            return Ok(existing_id);  
+        }  
+          
+        let mut child_ids = Vec::new();  
+        for child_node_id in &node.children {  
+            let child_id = add_serialized_node(  
+                child_node_id,  
+                serialized_egraph,  
+                target_egraph,  
+                class_id_map,  
+            )?;  
+            child_ids.push(child_id);  
+        }  
+          
+        let prop_node = parse_node_to_prop(&node.op, &child_ids)?;  
+        let new_id = target_egraph.add(prop_node);  
+        class_id_map.insert(class_id.clone(), new_id);  
+          
+        Ok(new_id)  
+    }  
+      
+    // 添加所有参考图的根节点  
+    for root_class_id in ref_root_eclasses {  
+        if let Some(class) = serialized_ref_egraph.classes().get(root_class_id) {  
+            if let Some(first_node_id) = class.nodes.first() {  
+                add_serialized_node(  
+                    first_node_id,  
+                    serialized_ref_egraph,  
+                    &mut test_egraph,  
+                    &mut class_id_map,  
+                )?;  
+            }  
+        }  
+    }  
+      
+    let nodes_after_add = test_egraph.total_size();  
+    let classes_after_add = test_egraph.number_of_classes();  
+      
+    // 4. 调用 rebuild() 触发合并  
+    test_egraph.rebuild();  
+      
+    let nodes_after_rebuild = test_egraph.total_size();  
+    let classes_after_rebuild = test_egraph.number_of_classes();  
+    let merged_classes = classes_after_add.saturating_sub(classes_after_rebuild);  
+      
+    // 5. 统计节点重合情况  
+    let ref_node_ids: HashSet<Id> = class_id_map.values().cloned().collect();  
+    let total_ref_nodes = class_id_map.len();  
+      
+    let mut ref_nodes_merged = 0;  
+    for (ref_class_id, &current_id) in &class_id_map {  
+        let current_canonical = test_egraph.find(current_id);  
+          
+        // 双重检测：检查是否在原始集合中，或者不在参考图节点集合中  
+        if original_canonical_ids.contains(&current_canonical)   
+            || !ref_node_ids.contains(&current_canonical) {  
+            ref_nodes_merged += 1;  
+        }  
+    }  
+      
+    let overlap_percentage = (ref_nodes_merged as f64 / total_ref_nodes as f64) * 100.0;  
+      
+    // 6. 输出详细统计  
+    println!("{}", "图重合分析（仅合并，无迭代重写）".cyan());  
+    println!("  当前图（合并前）: {} 个节点, {} 个等价类",   
+        nodes_before.to_string().purple(),  
+        classes_before.to_string().purple()  
+    );  
+    println!("  参考图: {} 个节点, {} 个等价类",   
+        total_ref_nodes.to_string().yellow(),  
+        serialized_ref_egraph.classes().len().to_string().yellow()  
+    );  
+    println!("  添加参考图后: {} 个节点 (+{}), {} 个等价类",  
+        nodes_after_add.to_string().blue(),  
+        (nodes_after_add - nodes_before).to_string().blue(),  
+        classes_after_add.to_string().blue()  
+    );  
+    println!("  rebuild 后: {} 个节点, {} 个等价类 (-{} 类被合并)",  
+        nodes_after_rebuild.to_string().green(),  
+        classes_after_rebuild.to_string().green(),  
+        merged_classes.to_string().green()  
+    );  
+    println!("  → 参考图节点重合: {}/{} ({:.1}%)",  
+        ref_nodes_merged.to_string().green(),  
+        total_ref_nodes.to_string().yellow(),  
+        overlap_percentage  
+    );  
+    // 7. 输出ref电子图的节点信息（逐个节点打印）  
+    println!("\n{}", "=== 生成参考图可视化 ===".cyan());  
+    
+    // 构建 DOT 格式字符串  
+    let mut dot_output = String::from("digraph ref_graph {\n");  
+    dot_output.push_str("  rankdir=TB;\n");  
+    dot_output.push_str("  node [shape=box, style=filled];\n\n");  
+    
+    // 遍历所有节点，添加节点定义  
+    for (node_id, node) in &serialized_ref_egraph.nodes {  
+        let ref_class_id = &node.eclass;  
+        
+        // 检查这个节点是否被吸收  
+        let is_absorbed = if let Some(&current_id) = class_id_map.get(ref_class_id) {  
+            let canonical = test_egraph.find(current_id);  
+            original_canonical_ids.contains(&canonical) || !ref_node_ids.contains(&canonical)  
+        } else {  
+            false  
+        };  
+        
+        // 根据吸收状态选择颜色  
+        let color = if is_absorbed { "lightgreen" } else { "lightcoral" };  
+        
+        // 添加节点定义  
+        let label = &node.op;  
+        dot_output.push_str(&format!(  
+            "  \"{}\" [label=\"{}\", fillcolor=\"{}\"];\n",  
+            node_id, label, color  
+        ));  
+    }  
+    
+    // 添加边  
+    dot_output.push_str("\n");  
+    for (node_id, node) in &serialized_ref_egraph.nodes {  
+        for child_id in &node.children {  
+            dot_output.push_str(&format!(  
+                "  \"{}\" -> \"{}\";\n",  
+                node_id, child_id  
+            ));  
+        }  
+    }  
+    
+    // 标记根节点  
+    dot_output.push_str("\n  // 根节点用粗边框标记\n");  
+    for root_class_id in ref_root_eclasses {  
+        if let Some(class) = serialized_ref_egraph.classes().get(root_class_id) {  
+            if let Some(first_node_id) = class.nodes.first() {  
+                dot_output.push_str(&format!(  
+                    "  \"{}\" [penwidth=3];\n",  
+                    first_node_id  
+                ));  
+            }  
+        }  
+    }  
+    
+    dot_output.push_str("}\n");  
+    
+    // 保存到文件  
+    let dot_path = config.work_dir.join(format!("ref_graph_overlap_{}.dot", counter));  
+    std::fs::write(&dot_path, &dot_output)?;  
+    println!("  ✓ DOT 文件已保存: {}", dot_path.display());  
+    
+    // 如果安装了 Graphviz，生成 SVG  
+    if let Ok(_) = std::process::Command::new("dot")  
+        .arg("-Tsvg")  
+        .arg(&dot_path)  
+        .arg("-o")  
+        .arg(config.work_dir.join(format!("ref_graph_overlap_{}.svg", counter)))  
+        .status()  
+    {  
+        println!("  ✓ SVG 文件已生成: {}",   
+            config.work_dir.join(format!("ref_graph_overlap_{}.svg", counter)).display()  
+        );  
+    } else {  
+        println!("  ⚠ 未安装 Graphviz，跳过 SVG 生成");  
+    }  
+    
+    // 统计信息  
+    println!("\n=== 节点吸收统计 ===");  
+    let absorbed_count = serialized_ref_egraph.nodes.iter()  
+        .filter(|(node_id, node)| {  
+            let ref_class_id = &node.eclass;  
+            if let Some(&current_id) = class_id_map.get(ref_class_id) {  
+                let canonical = test_egraph.find(current_id);  
+                original_canonical_ids.contains(&canonical) || !ref_node_ids.contains(&canonical)  
+            } else {  
+                false  
+            }  
+        })  
+        .count();  
+    
+    println!("  已被吸收: {}/{} ({:.1}%)",   
+        absorbed_count,   
+        serialized_ref_egraph.nodes.len(),  
+        (absorbed_count as f64 / serialized_ref_egraph.nodes.len() as f64) * 100.0  
+    );  
+    println!("  未被吸收: {}/{} ({:.1}%)",   
+        serialized_ref_egraph.nodes.len() - absorbed_count,  
+        serialized_ref_egraph.nodes.len(),  
+        ((serialized_ref_egraph.nodes.len() - absorbed_count) as f64 / serialized_ref_egraph.nodes.len() as f64) * 100.0  
+    );
+        
+    Ok(OverlapResult {  
+        total_ref_nodes,  
+        merged_ref_nodes: ref_nodes_merged,  
+        overlap_percentage,  
+        merged_classes,  
+    })  
+}  
+  
+#[derive(Debug)]  
+struct OverlapResult {  
+    total_ref_nodes: usize,  
+    merged_ref_nodes: usize,  
+    overlap_percentage: f64,  
+    merged_classes: usize,  
+}
