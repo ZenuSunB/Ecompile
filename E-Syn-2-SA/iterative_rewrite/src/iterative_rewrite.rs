@@ -10,6 +10,7 @@ use anyhow::{Context, Result};
 use colored::*;
 use std::hash::{Hash, Hasher};  
 use std::collections::hash_map::DefaultHasher;  
+use indexmap::IndexMap; 
 
 // 从 e-rewriter 导入
 use e_rewriter::utils::language::make_rules;
@@ -19,6 +20,7 @@ use e_rewriter::utils::preprocess::{
     process_json_prop, process_json_prop_cost,
 };
 use e_rewriter::utils::runner_modified::Runner as ModifiedRunner;
+use e_rewriter::utils::runner_modified::Report as Report;
 
 // 从 extraction-gym 导入
 use extraction_gym::extract::circuit_conversion::extraction_result_to_eqn;
@@ -456,7 +458,7 @@ pub fn run_iterative_rewrite_profile(
         println!("{}", "开始饱和阶段...".cyan());  
         let saturation_start = Instant::now();  
           
-        let (saturated, rewrite_dur) = if config.use_subgraph {  
+        let (saturated, rewrite_dur, rewrite_report) = if config.use_subgraph {  
             saturate_with_subgraph(&current_egraph, &current_roots, &rules, &config)?  
         } else {  
             saturate_full_circuit(&current_egraph, &current_roots, &rules, &config)?  
@@ -647,7 +649,7 @@ pub fn run_iterative_rewrite_profile(
     println!("{:<20} | {}", "图重建 (Rebuild)", format!("{:?}", stats.rebuild_time).cyan());    
     println!("{:-<20}-+-{:-<20}", "", "");    
     println!("{:<20} | {}", "总运行时间", format!("{:?}", total_duration).green().bold());
-      
+
     // 8. 打印关键指标趋势  
     print_metrics_trends(&metrics_history);  
       
@@ -671,9 +673,8 @@ struct ExtractionTiming {
     synthesis: Duration,
     rebuild: Duration,
 }
-
 /// 用于全局统计的总时间
-#[derive(Default, Debug)]
+#[derive(Default, Debug, Serialize)]
 struct RewriteStats {
     io_time: Duration,
     rewrite_time: Duration,
@@ -681,6 +682,71 @@ struct RewriteStats {
     extract_time: Duration,
     synthesis_time: Duration,
     rebuild_time: Duration,
+}
+/// 用于profile存储csv的结构体
+#[derive(Debug, Serialize)]
+struct RewriteProfileRecord {
+    pub sat_egraph_nodes: usize,
+    pub sat_egraph_classes: usize,
+    pub saturation_iteration: usize,
+    pub saturation_search_time_ms: u128,
+    pub saturation_apply_time_ms: u128,
+    pub saturation_rebuild_time_ms: u128,
+    pub saturation_time_ms: u128,
+    // saturation_rules记录了一个饱和过程中的各个规则的应用时间，是一个字典
+    pub saturation_rules: IndexMap<Symbol, f64>,
+
+    pub eqn_depth: f64,
+    pub extracted_cost: f64,
+    pub ori_egraph_nodes: usize,
+    pub ori_egraph_classes: usize,
+    pub ext_egraph_nodes: usize,
+    pub ext_egraph_classes: usize,
+
+    
+    pub extraction_time_ms: u128,
+    pub synthesis_time_ms: u128,
+    pub rebuild_time_ms: u128,
+}
+impl Default for RewriteProfileRecord {
+    fn default() -> Self {
+        RewriteProfileRecord {
+            sat_egraph_nodes: 0,
+            sat_egraph_classes: 0,
+            saturation_iteration: 0,
+            saturation_search_time_ms: 0,
+            saturation_apply_time_ms: 0,
+            saturation_rebuild_time_ms: 0,
+            saturation_time_ms: 0,
+            saturation_rules: IndexMap::new(),
+            eqn_depth: 0.0,
+            extracted_cost: 0.0,
+            ori_egraph_nodes: 0,
+            ori_egraph_classes: 0,
+            ext_egraph_nodes: 0,
+            ext_egraph_classes: 0,
+            extraction_time_ms: 0,
+            synthesis_time_ms: 0,
+            rebuild_time_ms: 0,
+        }
+    }
+}
+
+impl RewriteProfileRecord {
+    // 定义一个方法，从report中提取数据更新RewriteProfileRecord
+    pub fn update_from_report(
+        &mut self,
+        report: &Report,
+    ) {
+        self.saturation_iteration = report.iterations;
+        self.saturation_search_time_ms = report.search_time as u128;
+        self.saturation_apply_time_ms = report.apply_time as u128;
+        self.saturation_rebuild_time_ms = report.rebuild_time as u128;
+        self.saturation_time_ms = report.total_time as u128;
+        self.saturation_rules = report.rule_search_times.clone();
+        self.sat_egraph_nodes = report.egraph_nodes;
+        self.sat_egraph_classes = report.egraph_classes;
+    }
 }
 
 /// 辅助函数：调用提取器  
@@ -778,9 +844,13 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
     let mut best_cost = f64::MAX;    
     let mut best_egraph = current_egraph.clone();    
     let mut best_roots = current_roots.clone();    
-        
+    let mut best_depth = f64::MAX;  
+    let mut profile_records = Vec::<RewriteProfileRecord>::new();
+
     // 4. 迭代循环    
     for outer_iter in 0..config.outer_iterations {    
+        profile_records.push(RewriteProfileRecord::default()); // 为每轮迭代初始化一个记录
+
         let iter_start_time = Instant::now();
         let header = format!("\n========== 外层迭代 {}/{} ==========", outer_iter + 1, config.outer_iterations);
         println!("{}", header.blue().bold());    
@@ -788,13 +858,13 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
         // 4.1 饱和阶段    
         println!("{}", "开始饱和阶段...".cyan());    
         
-        // 注意：这里 saturate 函数现在返回 (SaturatedResult, Duration)
-        let (saturated, rewrite_dur) = if config.use_subgraph {    
+        // 注意：这里 saturate 函数现在返回 (SaturatedResult, Duration, Report)
+        let (saturated, rewrite_dur, rewrite_report) = if config.use_subgraph {    
             saturate_with_subgraph(&current_egraph, &current_roots, &rules, &config)?    
         } else {    
             saturate_full_circuit(&current_egraph, &current_roots, &rules, &config)?    
         };    
-        
+
         stats.rewrite_time += rewrite_dur; // 累加重写时间
 
         println!("饱和完成:\n  饱和前: {} 个节点, {} 个等价类\n  饱和后: {} 个节点, {} 个等价类",      
@@ -803,7 +873,7 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
             saturated.egraph.total_size().to_string().purple(),      
             saturated.egraph.number_of_classes().to_string().purple()    
         );    
-            
+        
         // 4.2 提取阶段 
         println!("{}", "开始提取阶段...".cyan());    
         
@@ -819,7 +889,20 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
         stats.extract_time += extract_timing.extract;
         stats.synthesis_time += extract_timing.synthesis;
         stats.rebuild_time += extract_timing.rebuild;
-            
+
+        // 更新profile记录
+        profile_records[outer_iter].update_from_report(&rewrite_report); // 更新当前轮次的
+        profile_records[outer_iter].eqn_depth = calculate_egraph_depth(&extracted_egraph, &extracted_roots) as f64;
+        profile_records[outer_iter].extracted_cost = current_cost;
+        profile_records[outer_iter].ori_egraph_nodes = current_egraph.total_size();
+        profile_records[outer_iter].ori_egraph_classes = current_egraph.number_of_classes();
+        profile_records[outer_iter].ext_egraph_nodes = extracted_egraph.total_size();
+        profile_records[outer_iter].ext_egraph_classes = extracted_egraph.number_of_classes();
+        profile_records[outer_iter].extraction_time_ms = extract_timing.extract.as_millis();
+        profile_records[outer_iter].synthesis_time_ms = extract_timing.synthesis.as_millis();
+        profile_records[outer_iter].rebuild_time_ms = extract_timing.rebuild.as_millis();
+
+
         println!("提取完成，成本: {}", format!("{:.2}", current_cost).yellow());    
             
         // 4.3 检查是否改进    
@@ -855,7 +938,8 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
             best_cost = current_cost;  
             best_egraph = extracted_egraph.clone();  
             best_roots = extracted_roots.clone();  
-
+            best_depth = calculate_egraph_depth(&extracted_egraph, &extracted_roots) as f64;
+            
             current_egraph = extracted_egraph;  
             current_roots = extracted_roots;  
             
@@ -880,14 +964,12 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
     // 5. 保存最终结果    
     println!("{}", "\n========== 保存最终结果 ==========".blue().bold());    
     println!("最佳成本: {}", format!("{:.2}", best_cost).green().bold());
-    
     let total_duration = total_start_time.elapsed();
 
     // 6. 打印时间统计汇总表
     println!("{}", "\n========== 性能统计汇总 ==========".yellow().bold());    
     println!("{:<20} | {:<20}", "阶段 (Stage)", "耗时 (Duration)");    
     println!("{:-<20}-+-{:-<20}", "", "");    
-        
     println!("{:<20} | {}", "IO & 初始化", format!("{:?}", stats.io_time).cyan());    
     println!("{:<20} | {}", "逻辑重写 (Rewrite)", format!("{:?}", stats.rewrite_time).cyan());    
     println!("{:<20} | {}", "序列化 (Serialize)", format!("{:?}", stats.serialize_time).cyan());    
@@ -896,9 +978,86 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
     println!("{:<20} | {}", "图重建 (Rebuild)", format!("{:?}", stats.rebuild_time).cyan());    
     println!("{:-<20}-+-{:-<20}", "", "");    
     println!("{:<20} | {}", "总运行时间", format!("{:?}", total_duration).green().bold());
+    // 6.1 将stats保存为csv文件，使用时间戳命名
+    save_profile_records(&profile_records, &config.work_dir).context("保存 Profile 记录失败")?;
 
     println!("{}", "\n迭代式重写-提取流程完成".green());    
     Ok(())    
+}
+
+fn save_profile_records(  
+    records: &Vec<RewriteProfileRecord>,  
+    work_dir: &PathBuf,  
+) -> Result<()> {  
+    let profile_csv_path = work_dir.join(format!("../runtime_csv/rewrite_profile_{}.csv", chrono::Local::now().format("%Y%m%d_%H%M%S")));  
+    let mut wtr = csv::WriterBuilder::new()  
+        .delimiter(b',')  
+        .from_path(&profile_csv_path)  
+        .context("创建 Profile CSV 文件失败")?;  
+    
+    // 收集规则名称以构建表头
+    let mut rule_names: Vec<Symbol> = Vec::new();  
+    for record in records {  
+        for rule in record.saturation_rules.keys() {  
+            if !rule_names.contains(rule) {  
+                rule_names.push(*rule);  
+            }  
+        }  
+    }
+    // 写入表头  
+    let mut header: Vec<String> = vec![
+        "eqn_depth".to_string(),
+        "extracted_cost".to_string(),
+        "saturation_iteration".to_string(),
+        "ori_egraph_nodes".to_string(),
+        "ori_egraph_classes".to_string(),
+        "sat_egraph_nodes".to_string(),
+        "sat_egraph_classes".to_string(),
+        "ext_egraph_nodes".to_string(),
+        "ext_egraph_classes".to_string(),
+        "saturation_time_ms".to_string(),
+        "extraction_time_ms".to_string(),
+        "synthesis_time_ms".to_string(),
+        "rebuild_time_ms".to_string(),
+        "saturation_search_time_ms".to_string(),
+        "saturation_apply_time_ms".to_string(),
+        "saturation_rebuild_time_ms".to_string(),
+    ];
+    for rule in &rule_names {
+        header.push(format!("rule_{}_time_ms", rule)); 
+    }
+
+    wtr.write_record(&header).context("写入 Profile CSV 表头失败")?;
+    
+    // 写入数据记录  
+    for record in records {  
+        let mut row: Vec<String> = vec![  
+            format!("{:.2}", record.eqn_depth),  
+            format!("{:.2}", record.extracted_cost), 
+            record.saturation_iteration.to_string(),  
+            record.ori_egraph_nodes.to_string(),  
+            record.ori_egraph_classes.to_string(),  
+            record.sat_egraph_nodes.to_string(),  
+            record.sat_egraph_classes.to_string(),  
+            record.ext_egraph_nodes.to_string(),  
+            record.ext_egraph_classes.to_string(), 
+            record.saturation_time_ms.to_string(),  
+            record.extraction_time_ms.to_string(),  
+            record.synthesis_time_ms.to_string(),  
+            record.rebuild_time_ms.to_string(),  
+            record.saturation_search_time_ms.to_string(),  
+            record.saturation_apply_time_ms.to_string(),  
+            record.saturation_rebuild_time_ms.to_string(),  
+        ];  
+        for rule in &rule_names {  
+            let time = record.saturation_rules.get(rule).unwrap_or(&0.0);  
+            row.push(format!("{:.4}", time));  
+        }  
+        wtr.write_record(&row).context("写入 Profile CSV 记录失败")?;  
+    }
+    wtr.flush().context("刷新 Profile CSV 文件失败")?;  
+    println!("Profile 数据已保存到: {:?}", profile_csv_path);  
+    Ok(())  
 }
 
 // -----------------------------------------------------------------
@@ -911,7 +1070,7 @@ fn saturate_full_circuit(
     roots: &[Id],
     rules: &[Rewrite<Prop, ()>],
     config: &IterativeRewriteConfig,
-) -> Result<(SaturatedResult, Duration)> {
+) -> Result<(SaturatedResult, Duration, Report)> {
     // 设置饱和后的节点数量最多为饱和前的config.node_limit 倍 和 node_limit 的最小值
     let node_number_before = egraph.total_size();
     let mut real_node_limit = std::cmp::min(
@@ -927,7 +1086,6 @@ fn saturate_full_circuit(
         .with_node_limit(real_node_limit);
 
     runner.roots = roots.to_vec();
-    
     // [统计] 重写时间
     let rewrite_start = Instant::now();
     let runner_result = runner.run(rules);
@@ -937,11 +1095,11 @@ fn saturate_full_circuit(
 
     let stop_reason = format!("{:?}", runner_result.stop_reason);
     println!("  >> 重写停止原因: {}", stop_reason.dimmed());
-
+    let report = runner_result.report();  
     Ok((SaturatedResult {
         egraph: runner_result.egraph,
         roots: runner_result.roots,
-    }, rewrite_time))
+    }, rewrite_time, report))
 }
 
 fn saturate_with_subgraph(
@@ -949,7 +1107,7 @@ fn saturate_with_subgraph(
     roots: &[Id],
     rules: &[Rewrite<Prop, ()>],
     config: &IterativeRewriteConfig,
-) -> Result<(SaturatedResult, Duration)> {
+) -> Result<(SaturatedResult, Duration, Report)> {
     warn!("{}", "子图模式暂未实现，回退到全图模式".yellow());
     saturate_full_circuit(egraph, roots, rules, config)
 }

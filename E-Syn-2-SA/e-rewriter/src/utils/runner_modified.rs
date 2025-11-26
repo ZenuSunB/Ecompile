@@ -617,8 +617,8 @@ where
                 .try_for_each(|hook| hook(self).map_err(StopReason::Other))
         });
         self.hooks = hooks;
-        let hook_time = hook_time.elapsed().as_secs_f64();
-
+        let hook_time = hook_time.elapsed().as_millis() as f64;
+        
         let egraph_nodes_after_hooks = self.egraph.total_size();
         let egraph_classes_after_hooks = self.egraph.number_of_classes();
 
@@ -635,17 +635,17 @@ where
             rules.iter().try_for_each(|rw| {
                 let rule_start = Instant::now();
                 let ms = self.scheduler.search_rewrite(i, &self.egraph, rw);
-                let rule_time = rule_start.elapsed().as_secs_f64();
+                let rule_time = rule_start.elapsed().as_millis() as f64;
 
                 // 记录到 map 中而不是直接打印
-                // rule_search_times.insert(rw.name.clone(), rule_time);
+                rule_search_times.insert(rw.name.clone(), rule_time);
 
                 matches.push(ms);
                 self.check_limits()
             })
         });
 
-        let search_time = start_time.elapsed().as_secs_f64();
+        let search_time = start_time.elapsed().as_millis() as f64;
         info!("Search time: {}", search_time);
 
         let apply_time = Instant::now();
@@ -668,13 +668,13 @@ where
             })
         });
 
-        let apply_time = apply_time.elapsed().as_secs_f64();
+        let apply_time = apply_time.elapsed().as_millis() as f64;
         info!("Apply time: {}", apply_time);
 
         let rebuild_time = Instant::now();
         let n_rebuilds = self.egraph.rebuild();
 
-        let rebuild_time = rebuild_time.elapsed().as_secs_f64();
+        let rebuild_time = rebuild_time.elapsed().as_millis() as f64;
         info!("Rebuild time: {}", rebuild_time);
         info!(
             "Size: n={}, e={}",
@@ -706,7 +706,7 @@ where
             rebuild_time,
             n_rebuilds,
             data: IterData::make(self),
-            total_time: start_time.elapsed().as_secs_f64(),
+            total_time: start_time.elapsed().as_millis() as f64,
             stop_reason: result.err(),
             rule_search_times, // 新增
         }
@@ -719,7 +719,7 @@ where
     fn check_limits(&self) -> RunnerResult<()> {
         let elapsed = self.start_time.unwrap().elapsed();
         if elapsed > self.time_limit {
-            return Err(StopReason::TimeLimit(elapsed.as_secs_f64()));
+            return Err(StopReason::TimeLimit(elapsed.as_millis() as f64));
         }
 
         let size = self.egraph.total_size();
