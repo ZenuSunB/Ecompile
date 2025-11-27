@@ -155,6 +155,72 @@ where
     out
 }
 
+pub fn egg_to_serialized_egraph_opt<L, A>(egraph: &egg::EGraph<L, A>) -> egraph_serialize::EGraph
+where
+    L: Language + Display + Sync + Send,
+    A: Analysis<L>,
+    A::Data: Sync + Send,
+{
+    use egraph_serialize::*;
+
+    let mut out = EGraph::default();
+    
+    // 1. 【关键优化】预分配内存
+    // egraph.total_number_of_nodes() 获取的是精确的节点总数
+    let total_nodes = egraph.total_number_of_nodes();
+    out.nodes.reserve(total_nodes); 
+
+    // 2. 【关键优化】先收集引用到 Vec，避免 par_bridge 的锁竞争
+    // 收集 &EClass 指针非常快，内存开销极小
+    let classes: Vec<&egg::EClass<L, A::Data>> = egraph.classes().collect();
+
+    // 3. 并行生成节点
+    let all_nodes: Vec<(NodeId, Node)> = classes
+        .par_iter() // 使用 par_iter (分治)，比 par_bridge (抢锁) 快得多
+        .flat_map_iter(|class| {
+            let class_id_str = class.id.to_string(); 
+            let class_id_obj = ClassId::from(class_id_str.clone());
+
+            // 内部串行遍历
+            class.nodes.iter().enumerate().map(move |(i, node)| {
+                // 优化字符串构造 1: "{class_id}.{i}"
+                // 手动拼接通常比 format! 快
+                let mut node_key_str = class_id_str.clone();
+                node_key_str.push('.');
+                node_key_str.push_str(&i.to_string());
+                let node_key = NodeId::from(node_key_str);
+
+                let children: Vec<NodeId> = node.children()
+                    .iter()
+                    .map(|child_id| {
+                        // 优化字符串构造 2: "{child_id}.0"
+                        // 这是一个极其高频的操作 (Millions calls)
+                        let mut s = child_id.to_string();
+                        s.push_str(".0");
+                        NodeId::from(s)
+                    })
+                    .collect();
+
+                let serialized_node = Node {
+                    op: node.to_string(), 
+                    children,
+                    eclass: class_id_obj.clone(),
+                    cost: Cost::new(1.0).unwrap(), 
+                };
+
+                (node_key, serialized_node)
+            })
+        })
+        .collect();
+
+    // 4. 批量插入 (由于预分配了 reserve，这里纯粹是指针移动，极快)
+    for (key, value) in all_nodes {
+        out.nodes.insert(key, value);
+    }
+
+    out
+}
+
 pub fn process_json_prop_cost(json_str: &str) -> String {
     let mut data: Value = serde_json::from_str(&json_str).unwrap();
 

@@ -222,7 +222,6 @@ fn extract_result_par(
         random_prob,
         num_samples,
         total_iters,  
-        sat_json,
         eqn_path, 
     ) // 0.0 here prohibits randomness
 }

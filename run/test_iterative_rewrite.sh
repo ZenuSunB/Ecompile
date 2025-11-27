@@ -13,7 +13,7 @@ abc -c "read_scl ${LIB_FILE};read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/E
 # cp /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/ori.eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/ref.eqn
 
 # node-limit-ratio 从1,2,3,4,5,....,50遍历测试
-for saturate_time in {1..500}; do
+for saturate_time in {1..400}; do
     /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
         --input /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/ori.eqn \
         --saturate-times $saturate_time \

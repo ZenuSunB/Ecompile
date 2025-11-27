@@ -52,7 +52,7 @@ pub trait Extractor: Sync {
         random_prob: f64,
     ) -> ExtractionResult {
         // 默认实现：退化成 extract_par，num_samples = 1
-        self.extract_par(egraph, roots, cost_function, random_prob, 1, 6, "", "")
+        self.extract_par(egraph, roots, cost_function, random_prob, 1, 6, "")
     }
 
     fn extract_par(
@@ -63,7 +63,6 @@ pub trait Extractor: Sync {
         random_prob: f64,
         num_samples: u32,
         total_iters: usize,  // 新增参数  
-        sat_json: &str,  // 直接传入，不从文件读取  
         eqn_path: &str,  // 保留用于 prefix mapping  
     ) -> ExtractionResult {
         // 默认实现：退化成 extract

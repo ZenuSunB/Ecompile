@@ -4,13 +4,14 @@ use std::collections::{HashMap, HashSet};
 use std::error::Error as StdError;
 use rustc_hash::FxHashMap;
 use std::hash::{Hash, Hasher};
+use std::time::{Duration, Instant}; 
 use std::collections::hash_map::DefaultHasher;
 use std::fs::File;
 use std::io::{BufRead, BufReader};
 use rayon::prelude::*;
 use serde_json::json;
 use crate::extract::ExtractionResult;
-
+use indexmap::IndexMap; 
 //==================================================
 //Data Structures
 //==================================================
@@ -272,6 +273,129 @@ pub fn build_eqns_pipeline(
         .collect::<Result<_, _>>()?;
 
     Ok(pairs) // 与输入顺序一致
+}
+
+
+pub fn build_eqns_pipeline_light(      
+    extractions: Vec<ExtractionResult>,      
+    saturated_graph: &egraph_serialize::EGraph,  // 接收结构化数据  
+    prefix_mapping_path: &str,      
+    is_large: bool,      
+    dump_intermediate: bool,      
+) -> Result<Vec<(String, String)>, String> {      
+        
+    // ===== 直接使用结构化数据，无需解析 =====    
+    let nodes = &saturated_graph.nodes; 
+    let root_eclasses = &saturated_graph.root_eclasses;  
+    
+    // -------- 阶段 1：准备 DAG JSON ---------------------------------    
+    let p0: Vec<&str> = extractions    
+        .iter()    
+        .enumerate()    
+        .map(|(idx, e)| {    
+            e.dag_cost_json    
+                .as_deref()    
+                .ok_or_else(|| format!("[{idx}] missing dag_cost_json"))    
+        })    
+        .collect::<Result<_, _>>()?;    
+    
+    // -------- 阶段 2：并行 choices（使用预解析数据）----------------    
+    let p1: Vec<String> = p0    
+        .par_iter()    
+        .map(|dag_json| {    
+            stage1_choices_optimized(dag_json, &nodes, &root_eclasses)    
+                .map_err(|e: Box<dyn StdError>| e.to_string())    
+        })    
+        .collect::<Vec<_>>()    
+        .into_iter()    
+        .collect::<Result<_, _>>()?;    
+
+    
+    // -------- 阶段 3：并行 simplify（不变）-------------------------    
+    let p2: Vec<String> = p1    
+        .par_iter()    
+        .map(|j1| stage2_simplify(j1).map_err(|e| e.to_string()))    
+        .collect::<Vec<_>>()    
+        .into_iter()    
+        .collect::<Result<_, _>>()?;    
+    
+    // -------- 阶段 4：并行 add roots（使用预解析数据）--------------    
+    let p3: Vec<String> = p2    
+        .par_iter()    
+        .map(|j2| stage3_add_roots_optimized(&root_eclasses, j2)    
+            .map_err(|e| e.to_string()))    
+        .collect::<Vec<_>>()    
+        .into_iter()    
+        .collect::<Result<_, _>>()?;    
+    
+    // -------- 阶段 5：并行 to .eqn（不变）-------------------------    
+    let pairs: Vec<(String, String)> = p3    
+        .par_iter()    
+        .map(|j3| {    
+            stage4_to_eqn(j3, prefix_mapping_path, is_large)    
+                .map(|eqn| (j3.clone(), eqn))    
+                .map_err(|e| e.to_string())    
+        })    
+        .collect::<Vec<_>>()    
+        .into_iter()    
+        .collect::<Result<_, _>>()?;    
+      
+    Ok(pairs)    
+}
+// 优化后的阶段函数，直接使用预解析的数据  
+#[derive(Deserialize)]
+struct ChoicesOnly {
+    choices: HashMap<String, String>,
+}
+
+fn stage1_choices_optimized(
+    dag_json: &str,
+    nodes: &IndexMap<egraph_serialize::NodeId, egraph_serialize::Node>,
+    _root_eclasses: &[egraph_serialize::ClassId], // 这个参数目前没用到，可以忽略
+) -> Result<String, Box<dyn StdError>> {
+    // 1. 快速解析：只提取 choices 字段
+    // 使用结构体反序列化比 serde_json::Value 更快
+    let parsed: ChoicesOnly = serde_json::from_str(dag_json)?;
+    // 2. 精准查找：只处理 choices 中涉及的节点
+    // 使用 HashMap 收集结果，Key 是 String，Value 是 &Node (引用，避免克隆节点数据)
+    let mut filtered_nodes = HashMap::with_capacity(parsed.choices.len());
+    for node_id_str in parsed.choices.values() {
+        // 注意：这里假设 egraph_serialize::NodeId 可以从 String 构建
+        // 如果你的 NodeId 是其他类型，可能需要调整 key 的构建方式
+        let key = egraph_serialize::NodeId::from(node_id_str.clone());
+        // 直接在 IndexMap 中查找 (O(1) 复杂度)
+        if let Some(node) = nodes.get(&key) {
+            // 直接存入引用，直到最后一步才序列化
+            filtered_nodes.insert(node_id_str, node);
+        } else {
+            // 可选：处理找不到节点的情况（通常不应发生）
+            // eprintln!("Warning: Node {} found in choices but not in saturated graph", node_id_str);
+        }
+    }
+    // 3. 构造最终 JSON
+    // 使用 serde_json::json! 宏直接构建结构，serde 会自动处理 &Node 的序列化
+    let result = serde_json::json!({
+        "nodes": filtered_nodes,
+    });
+    // 4. 生成字符串
+    Ok(serde_json::to_string_pretty(&result)?)
+}
+  
+fn stage3_add_roots_optimized(    
+    root_eclasses: &[egraph_serialize::ClassId],  // 修改类型  
+    input_json: &str,    
+) -> Result<String, Box<dyn StdError>> {    
+    let mut data: serde_json::Value = serde_json::from_str(input_json)?;    
+        
+    // 将 Vec<ClassId> 转换为 Vec<String>  
+    let root_eclasses_str: Vec<String> = root_eclasses  
+        .iter()  
+        .map(|class_id| class_id.to_string())  
+        .collect();  
+        
+    data["root_eclasses"] = serde_json::to_value(root_eclasses_str)?;    
+        
+    Ok(serde_json::to_string_pretty(&data)?)    
 }
 // ===================================================
 // Helper functions for JSON to Equation Conversion

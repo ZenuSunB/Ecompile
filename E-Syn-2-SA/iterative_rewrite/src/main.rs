@@ -6,7 +6,14 @@ use std::path::PathBuf;
 use std::time::Duration;  
 mod iterative_rewrite;  
 use iterative_rewrite::{IterativeRewriteConfig, run_iterative_rewrite, run_iterative_rewrite_profile, TopologyDistanceMethod};  
-  
+
+#[cfg(not(target_env = "msvc"))]
+use jemallocator::Jemalloc;
+
+#[cfg(not(target_env = "msvc"))]
+#[global_allocator]
+
+static GLOBAL: Jemalloc = Jemalloc;
 #[derive(Parser, Debug)]  
 #[command(author, version, about = "迭代式 E-Graph 重写-提取工具", long_about = None)]  
 struct Args {  
@@ -35,7 +42,7 @@ struct Args {
     node_limit_ratio: usize,  
   
     /// 时间限制（秒）  
-    #[arg(long, default_value = "60")]  
+    #[arg(long, default_value = "600000")]  
     time_limit: u64,  
   
     /// 优化模式：node_depth_cost 或 node_sum_cost  

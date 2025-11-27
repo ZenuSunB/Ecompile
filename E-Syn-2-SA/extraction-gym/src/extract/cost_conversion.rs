@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex};
 use crate::extract::ExtractionResult;
 use crate::extract::circuit_conversion::process_circuit_conversion;
 use crate::extract::circuit_conversion::build_eqns_pipeline;
+use crate::extract::circuit_conversion::build_eqns_pipeline_light;
+
 use rayon::iter::IntoParallelIterator;
 use rand::distributions::WeightedIndex;
 use rayon::iter::ParallelIterator;
@@ -42,7 +44,7 @@ pub fn call_abc_external(
       
     // 3. ABC 脚本需要包含 write 命令  
     let script = format!(    
-        "read_eqn {p}; read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; strash;dch; map; topo; upsize; dnsize; stime; write {v}",  
+        "read_eqn {p}; read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; strash; dch; map; topo; upsize; dnsize; stime; write {v}",  
         p = path.display(),  
         v = vout.display(),  // 输出到 /dev/shm  
     );  
@@ -268,66 +270,61 @@ pub fn calculate_abc_costs_parallel(
 }
 
 
-pub fn evaluate_candidates_parallel(
-    results: Vec<ExtractionResult>,
-    sat_json: &str,
-    prefix_path: &str,
-    work_dir: PathBuf,  // 新增参数  
-) -> Result<Vec<(ExtractionResult, String, f64, String, String)>, String> {
-    let pipeline_out = build_eqns_pipeline(
-        results.clone(),
-        sat_json,
-        prefix_path,
-        false,
-        false,
-    )?;
+// pub fn evaluate_candidates_parallel(
+//     results: Vec<ExtractionResult>,
+//     sat_json: &str,
+//     prefix_path: &str,
+//     work_dir: PathBuf,  // 新增参数  
+// ) -> Result<Vec<(ExtractionResult, String, f64, String, String)>, String> {
+//     let pipeline_out = build_eqns_pipeline(
+//         results.clone(),
+//         sat_json,
+//         prefix_path,
+//         false,
+//         false,
+//     )?;
 
-    // results
-    //     .into_par_iter()
-    //     .zip(pipeline_out.into_par_iter())
-    //     .map(|(extraction, (final_json, eqn))| {
-    //         let (delay, v_file) = call_abc_external(&eqn, work_dir.clone())
-    //             .map_err(|e| format!("ABC error: {e}"))?;
-    //         Ok::<_, String>((extraction, final_json, delay as f64, v_file))
-    //     })
-    //     .collect::<Result<Vec<(ExtractionResult, String, f64, String)>, String>>() 
-    //     .map(|mut v| {
-    //         v.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
-    //         v
-    //     })
+//     let mut sorted_results = results  
+//         .into_par_iter()  
+//         .zip(pipeline_out.into_par_iter())  
+//         .map(|(extraction, (final_json, eqn)): (ExtractionResult, (String, String))| { 
+//             let (delay, v_file) = call_abc_external(&eqn, work_dir.clone())  
+//                 .map_err(|e| format!("ABC error: {e}"))?;  
+//             Ok::<_, String>((extraction, final_json, delay as f64, v_file, eqn))  // 添加eqn到返回值  
+//         })  
+//         .collect::<Result<Vec<_>, String>>()?;  
+      
+//     sorted_results.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());  
+      
+//     Ok(sorted_results)
+// }
 
-    let mut sorted_results = results  
-        .into_par_iter()  
-        .zip(pipeline_out.into_par_iter())  
-        .map(|(extraction, (final_json, eqn)): (ExtractionResult, (String, String))| { 
-            let (delay, v_file) = call_abc_external(&eqn, work_dir.clone())  
-                .map_err(|e| format!("ABC error: {e}"))?;  
-            Ok::<_, String>((extraction, final_json, delay as f64, v_file, eqn))  // 添加eqn到返回值  
-        })  
-        .collect::<Result<Vec<_>, String>>()?;  
-      
-    sorted_results.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());  
-      
-    // // 保存最佳候选解的EQN和Verilog  
-    // if let Some((_, _, _, v_file, eqn)) = sorted_results.first() {  
-    //     // 保存EQN文件  
-    //     let eqn_path = work_dir.join("rewrite_result.eqn");  
-    //     std::fs::write(&eqn_path, eqn)  
-    //         .map_err(|e| format!("Failed to save best EQN: {e}"))?;  
-    //     println!("✓ Best EQN saved to: {}", eqn_path.display());  
-          
-    //     // 保存Verilog网表  
-    //     let v_path = work_dir.join("rewrite_result.v");  
-    //     if let Ok(v_content) = std::fs::read_to_string(v_file) {  
-    //         std::fs::write(&v_path, v_content)  
-    //             .map_err(|e| format!("Failed to save best Verilog: {e}"))?;  
-    //         println!("✓ Best Verilog netlist saved to: {}", v_path.display());  
-    //     }  
-    // }  
-      
-    // 返回原有格式  
-    // Ok(sorted_results.into_iter()  
-    //     .map(|(e, j, d, v, _)| (e, j, d, v))  
-    //     .collect())  
-    Ok(sorted_results)
+pub fn evaluate_candidates_parallel(  
+    results: Vec<ExtractionResult>,  
+    saturated_graph: &egraph_serialize::EGraph,  // 修改参数类型  
+    prefix_path: &str,  
+    work_dir: PathBuf,  
+) -> Result<Vec<(ExtractionResult, String, f64, String, String)>, String> {  
+    // 调用优化后的管线函数  
+    let pipeline_out = build_eqns_pipeline_light(  
+        results.clone(),  
+        saturated_graph,  // 传递结构化数据  
+        prefix_path,  
+        false,  
+        false,  
+    )?;  
+  
+    // 其余逻辑保持不变  
+    let mut sorted_results = results    
+        .into_par_iter()    
+        .zip(pipeline_out.into_par_iter())    
+        .map(|(extraction, (final_json, eqn)): (ExtractionResult, (String, String))| {   
+            let (delay, v_file) = call_abc_external(&eqn, work_dir.clone())    
+                .map_err(|e| format!("ABC error: {e}"))?;    
+            Ok::<_, String>((extraction, final_json, delay as f64, v_file, eqn))    
+        })    
+        .collect::<Result<Vec<_>, String>>()?;    
+        
+    sorted_results.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());    
+    Ok(sorted_results)  
 }

@@ -11,12 +11,13 @@ use colored::*;
 use std::hash::{Hash, Hasher};  
 use std::collections::hash_map::DefaultHasher;  
 use indexmap::IndexMap; 
-
+use rayon::prelude::*;
+use simd_json::serde::to_string;
 // 从 e-rewriter 导入
 use e_rewriter::utils::language::make_rules;
 use e_rewriter::utils::language::Prop;
 use e_rewriter::utils::preprocess::{
-    egg_to_serialized_egraph, preprocess_file_concat, preprocess_file_order, process_file,
+    egg_to_serialized_egraph, egg_to_serialized_egraph_opt, preprocess_file_concat, preprocess_file_order, process_file,
     process_json_prop, process_json_prop_cost,
 };
 use e_rewriter::utils::runner_modified::Runner as ModifiedRunner;
@@ -32,6 +33,7 @@ use extraction_gym::extract::Extractor;
 use extraction_gym::extract::faster_greedy_dag::FasterGreedyDagExtractor;  
 use extraction_gym::extract::fastest_delay_greedy::FastestDelayGreedyExtractor;  
 use extraction_gym::extract::circuit_conversion::build_eqns_pipeline;  
+use extraction_gym::extract::circuit_conversion::build_eqns_pipeline_light;  
 use extraction_gym::extract::cost_conversion::call_abc_external;
 
 // 从 egraph_serialize 导入
@@ -426,7 +428,7 @@ pub fn run_iterative_rewrite_profile(
     println!("{} {:?}", "读取参考 EQN 文件:".cyan(), config.ref_eqn);
     let (ref_egraph, ref_root_ids) = read_eqn_to_egraph(&config.ref_eqn).context("读取参考 EQN 文件失败")?;
     let ref_roots: Vec<Id> = ref_root_ids.iter().map(|&id| Id::from(id)).collect();
-    let (serialized_ref_egraph, ref_root_eclasses, ref_cost_string, ref_serialize_time) = serialize_egraph_with_costs(&ref_egraph, &ref_roots)?;  
+    let (serialized_ref_egraph, ref_root_eclasses, ref_serialize_time) = serialize_egraph_with_costs_fast_json(&ref_egraph, &ref_roots)?; 
     println!("参考电路序列化完成，耗时: {}", format!("{:?}", ref_serialize_time).yellow());
 
     // 2. 生成重写规则  
@@ -758,7 +760,6 @@ fn extract_result_par(
     random_prob: f64,
     num_samples: u32,
     total_iters: usize, 
-    sat_json: &str,  
     eqn_path: &str,  
 ) -> ExtractionResult {
     extractor.extract_par(
@@ -768,7 +769,6 @@ fn extract_result_par(
         random_prob,
         num_samples,
         total_iters,  
-        sat_json,
         eqn_path, 
     ) 
 }
@@ -877,7 +877,6 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
         // 4.2 提取阶段 
         println!("{}", "开始提取阶段...".cyan());    
         
-        // 注意：这里 extract 函数现在返回 (EGraph, Vec<Id>, f64, ExtractionTiming)
         let (extracted_egraph, extracted_roots, current_cost, extract_timing) = extract_best_circuit(    
             &saturated.egraph,    
             &saturated.roots,    
@@ -901,7 +900,6 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
         profile_records[outer_iter].extraction_time_ms = extract_timing.extract.as_millis();
         profile_records[outer_iter].synthesis_time_ms = extract_timing.synthesis.as_millis();
         profile_records[outer_iter].rebuild_time_ms = extract_timing.rebuild.as_millis();
-
 
         println!("提取完成，成本: {}", format!("{:.2}", current_cost).yellow());    
             
@@ -932,7 +930,6 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
                  std::fs::copy(&rewrite_eqn_path, &best_eqn_path)
                 .context("复制 rewrite_result.eqn 到 best.eqn 失败")?;
             }
-
 
             // 更新最佳结果
             best_cost = current_cost;  
@@ -1123,12 +1120,12 @@ fn extract_best_circuit(
     info!("开始提取阶段，使用算法: {}", config.extract_mode);  
       
     // 1. 序列化 E-graph  
-    let (serialized_egraph, root_eclasses, cost_string, serialize_time) =  
-        serialize_egraph_with_costs(egraph, roots)?;  
-      
+    let (serialized_egraph, root_eclasses, serialize_time) =  
+        serialize_egraph_with_costs_fast_json(egraph, roots)?;  
+    
     // 2. 执行提取  
     let (extraction_result, extract_time, synthesis_time) =    
-        perform_extraction(config, &serialized_egraph, &root_eclasses, &cost_string)?;
+        perform_extraction(config, &serialized_egraph, &root_eclasses)?;
       
     // 3. 提取成本  
     let cost = extraction_result.abc_cost.unwrap_or_else(|| {  
@@ -1152,222 +1149,270 @@ fn extract_best_circuit(
     Ok((extracted_egraph, extracted_roots, cost, timing))  
 }
 
-/// 将 E-graph 序列化并设置节点成本  
-fn serialize_egraph_with_costs(  
-    egraph: &egg::EGraph<Prop, ()>,  
-    roots: &[Id],  
-) -> Result<(egraph_serialize::EGraph, Vec<ClassId>, String, Duration)> {  
-    let start = Instant::now();  
-      
-    let root_eclasses: Vec<ClassId> = roots  
-        .iter()  
-        .map(|id| ClassId::from(format!("{}", id)))  
-        .collect();  
-      
-    let mut serialized_egraph = egg_to_serialized_egraph(egraph);  
-    serialized_egraph.root_eclasses = root_eclasses.clone();  
-      
-    // 设置节点成本  
-    for node in serialized_egraph.nodes.values_mut() {  
-        node.cost = match node.op.as_str() {  
-            "+" => Cost::new(3.0).unwrap(),  
-            "!" => Cost::new(2.0).unwrap(),  
-            "*" => Cost::new(4.0).unwrap(),  
-            _ => node.cost,  
-        };  
-    }  
-      
-    let cost_string = serde_json::to_string(&serialized_egraph)?;  
-    let duration = start.elapsed();  
-      
-    println!("  >> [统计] 序列化转化耗时: {}", format!("{:?}", duration).yellow());  
-      
-    Ok((serialized_egraph, root_eclasses, cost_string, duration))  
+// fn serialize_egraph_with_costs_fast_json(
+//     egraph: &egg::EGraph<Prop, ()>,
+//     roots: &[Id],
+// ) -> Result<(egraph_serialize::EGraph, Vec<ClassId>, Duration)> {
+//     let start = Instant::now();
+    
+//     // 1. 修正：ID 规范化
+//     let root_eclasses: Vec<ClassId> = roots
+//         .iter()
+//         .map(|id| ClassId::from(format!("{}", egraph.find(*id))))
+//         .collect();
+        
+//     let mut serialized_egraph = egg_to_serialized_egraph_opt(egraph);
+//     serialized_egraph.root_eclasses = root_eclasses.clone();
+    
+//     // 2. 修正：并行修改 Cost
+//     serialized_egraph.nodes
+//         .values_mut()      // 获取标准迭代器
+//         .par_bridge()      // 桥接到 Rayon
+//         .for_each(|node| {
+//             let new_cost = match node.op.as_str() {
+//                 "+" => 3.0,
+//                 "!" => 2.0,
+//                 "*" => 4.0,
+//                 _ => return, 
+//             };
+            
+//             if let Ok(c) = Cost::new(new_cost) {
+//                 node.cost = c;
+//             }
+//         });
+    
+//     let duration = start.elapsed();
+//     Ok((serialized_egraph, root_eclasses, duration))
+// }
+
+fn serialize_egraph_with_costs_fast_json(
+    egraph: &egg::EGraph<Prop, ()>,
+    roots: &[Id],
+) -> Result<(egraph_serialize::EGraph, Vec<ClassId>, Duration)> {
+    let start_total = Instant::now();
+    use egraph_serialize::*;
+    // --- 阶段 1: ID 规范化 (Roots Normalization) ---
+    // 这部分极快 (1µs)，保持原样
+    let root_eclasses: Vec<ClassId> = roots
+        .iter()
+        .map(|id| ClassId::from(format!("{}", egraph.find(*id))))
+        .collect();
+    // --- 阶段 2 & 3 融合: 生成图的同时计算 Cost ---
+    let mut out = EGraph::default();
+    // 1. 预分配内存 (防止 Map 扩容)
+    let total_nodes = egraph.total_number_of_nodes();
+    out.nodes.reserve(total_nodes); 
+    // 2. 收集 Class 引用，避免 par_bridge 锁竞争
+    let classes: Vec<&egg::EClass<Prop, ()>> = egraph.classes().collect();
+    // 3. 并行生成节点 + 计算 Cost
+    let all_nodes: Vec<(NodeId, Node)> = classes
+        .par_iter() // 使用 par_iter (分治)，无锁竞争，极快
+        .flat_map_iter(|class| {
+            let class_id_str = class.id.to_string(); 
+            let class_id_obj = ClassId::from(class_id_str.clone());
+
+            class.nodes.iter().enumerate().map(move |(i, node)| {
+                // key = "{class_id}.{i}"
+                let mut node_key_str = class_id_str.clone();
+                node_key_str.push('.');
+                node_key_str.push_str(&i.to_string());
+                let node_key = NodeId::from(node_key_str);
+
+                // children = "{child_id}.0"
+                let children: Vec<NodeId> = node.children()
+                    .iter()
+                    .map(|child_id| {
+                        let mut s = child_id.to_string();
+                        s.push_str(".0");
+                        NodeId::from(s)
+                    })
+                    .collect();
+
+                // op string
+                let op_str = node.to_string();
+
+                // 【关键优化点】在此处直接计算 Cost！
+                // 利用已经生成的 op_str，不需要再次 match 或遍历
+                let cost_val = match op_str.as_str() {
+                    "+" => 3.0,
+                    "!" => 2.0,
+                    "*" => 4.0,
+                    _ => 1.0, // 默认值 (你可以改为 node.cost 如果 egg node 有 cost)
+                };
+
+                let serialized_node = Node {
+                    op: op_str, 
+                    children,
+                    eclass: class_id_obj.clone(),
+                    cost: Cost::new(cost_val).unwrap(), // 直接写入正确 Cost
+                };
+
+                (node_key, serialized_node)
+            })
+        })
+        .collect();
+
+    // 4. 批量插入
+    for (key, value) in all_nodes {
+        out.nodes.insert(key, value);
+    }
+
+    // 设置 roots
+    out.root_eclasses = root_eclasses.clone();
+    let total_duration = start_total.elapsed();
+    println!(">> [统计] 序列化耗时: {:?}", total_duration);
+    Ok((out, root_eclasses, total_duration))
 }
 
 /// 根据配置选择并执行提取算法  
-fn perform_extraction(  
-    config: &IterativeRewriteConfig,  
-    serialized_egraph: &egraph_serialize::EGraph,  
-    root_eclasses: &[ClassId],  
-    cost_string: &str,  
+fn perform_extraction(    
+    config: &IterativeRewriteConfig,    
+    serialized_egraph: &egraph_serialize::EGraph,    
+    root_eclasses: &[ClassId]  
 ) -> Result<(ExtractionResult, Duration, Duration)> {  
-    let cost_function: Arc<str> = Arc::from(config.rewrite_mode.as_str());  
-    let result = match config.extract_mode.as_str() {  
-        "random-sim-ann-based-faster-bottom-up-fast-par" => {    
-            let extractor: Arc<dyn Extractor + Send + Sync> = Arc::new(    
-                FasterBottomUpFastSimulatedAnnealingExtractorParallel::new(    
-                    FasterBottomUpExtractorRandomIncremental,    
-                    config.work_dir.clone(),    
-                )    
-            );    
-                
-            let example_eqn_path = config.work_dir.join("circuit0_opt.eqn");  
-            let start = Instant::now();  
-            let result = extract_result_par(    
-                &extractor,    
-                serialized_egraph,    
-                root_eclasses,    
-                &cost_function,    
-                config.temperature_ratio,    
-                config.parallel_ann_num as u32,    
-                config.ann_iterations,    
-                cost_string,    
-                example_eqn_path.to_str().unwrap(),    
-            );  
-            let duration = start.elapsed();  
-            
-            (result, duration, Duration::ZERO)  // 模拟退火不单独统计综合时间  
-        }
-        "faster-bottom-up" => {    
-            let extractor: Box<dyn Extractor> = Box::new(FasterGreedyDagExtractor);  
-            
-            // 提取阶段计时  
-            let extract_start = Instant::now();  
-            let mut extraction_result = extract_result(    
-                &extractor,    
-                serialized_egraph,    
-                root_eclasses,    
-                &cost_function,    
-            );    
-            
-            // 计算 DAG 成本并设置 dag_cost_json    
-            let (dag_cost, dag_cost_extraction_result) = extraction_result    
-                .calculate_dag_cost_with_extraction_result(serialized_egraph, root_eclasses);    
-            extraction_result.dag_cost_json = Some(    
-                serde_json::to_string_pretty(&dag_cost_extraction_result)    
-                    .map_err(|e| anyhow::anyhow!("Failed to serialize dag_cost_json: {}", e))?    
-            );  
-            let extract_duration = extract_start.elapsed();  // 提取时间  
-            
-            // 综合阶段计时  
-            let synthesis_start = Instant::now();  
+    let cost_function: Arc<str> = Arc::from(config.rewrite_mode.as_str());    
+    let (result, extract_time, synthesis_time) = match config.extract_mode.as_str() {    
+        "random-sim-ann-based-faster-bottom-up-fast-par" => {      
+            let extractor: Arc<dyn Extractor + Send + Sync> = Arc::new(      
+                FasterBottomUpFastSimulatedAnnealingExtractorParallel::new(      
+                    FasterBottomUpExtractorRandomIncremental,      
+                    config.work_dir.clone(),      
+                )      
+            );      
+                  
             let example_eqn_path = config.work_dir.join("circuit0_opt.eqn");    
-            let prefix_path = example_eqn_path.to_str().unwrap();    
-            match build_eqns_pipeline(    
-                vec![extraction_result.clone()],    
-                cost_string,    
-                prefix_path,    
-                false,    
-                false,    
-            ) {    
-                Ok(pipeline_out) => {    
-                    if let Some((_, eqn_content)) = pipeline_out.first() {    
-                        let eqn_path = config.work_dir.join("rewrite_result.eqn");    
-                        if let Err(e) = std::fs::write(&eqn_path, eqn_content) {    
-                            eprintln!("❌ Failed to save EQN: {}", e);    
-                        } else {    
-                            println!("✓ Best EQN saved to: {}", eqn_path.display());    
-                        }    
-                        
-                        match call_abc_external(eqn_content, config.work_dir.clone()) {    
-                            Ok((delay, v_file)) => {    
-                                let v_path = config.work_dir.join("rewrite_result.v");    
-                                if let Ok(v_content) = std::fs::read_to_string(&v_file) {    
-                                    if let Err(e) = std::fs::write(&v_path, v_content) {    
-                                        eprintln!("❌ Failed to save Verilog: {}", e);    
-                                    } else {    
-                                        println!("✓ Best Verilog netlist saved to: {}", v_path.display());    
-                                    }    
-                                }    
-                                
-                                extraction_result.abc_cost = Some(delay as f64);    
-                                extraction_result.best_eqn = Some(eqn_content.clone());    
-                            }    
-                            Err(e) => {    
-                                eprintln!("⚠️ ABC synthesis failed: {}", e);    
-                            }    
-                        }    
-                    }    
-                }    
-                Err(e) => {    
-                    eprintln!("⚠️ EQN pipeline failed: {}", e);    
-                }    
-            }    
-            let synthesis_duration = synthesis_start.elapsed();  // 综合时间  
-            
-            (extraction_result, extract_duration, synthesis_duration)  
-        }
-        "fastest-greedy-delay" => {    
-            let extractor: Box<dyn Extractor> = Box::new(FastestDelayGreedyExtractor);  
-            
-            // 提取阶段计时  
-            let extract_start = Instant::now();  
-            let mut extraction_result = extract_result(    
-                &extractor,    
-                serialized_egraph,    
-                root_eclasses,    
-                &cost_function,    
+            let start = Instant::now();    
+            let result = extract_result_par(      
+                &extractor,      
+                serialized_egraph,      
+                root_eclasses,      
+                &cost_function,      
+                config.temperature_ratio,      
+                config.parallel_ann_num as u32,      
+                config.ann_iterations,      
+                example_eqn_path.to_str().unwrap(),      
             );    
-            
-            let (dag_cost, dag_cost_extraction_result) = extraction_result    
-                .calculate_dag_cost_with_extraction_result(serialized_egraph, root_eclasses);    
-            extraction_result.dag_cost_json = Some(    
-                serde_json::to_string_pretty(&dag_cost_extraction_result)    
-                    .map_err(|e| anyhow::anyhow!("Failed to serialize dag_cost_json: {}", e))?    
-            );  
-            let extract_duration = extract_start.elapsed();  
-            
-            // 综合阶段计时  
-            let synthesis_start = Instant::now();  
-            let example_eqn_path = config.work_dir.join("circuit0_opt.eqn");    
-            let prefix_path = example_eqn_path.to_str().unwrap();    
-            match build_eqns_pipeline(    
-                vec![extraction_result.clone()],    
-                cost_string,    
-                prefix_path,    
-                false,    
-                false,    
-            ) {    
-                Ok(pipeline_out) => {    
-                    if let Some((_, eqn_content)) = pipeline_out.first() {    
-                        let eqn_path = config.work_dir.join("rewrite_result.eqn");    
-                        if let Err(e) = std::fs::write(&eqn_path, eqn_content) {    
-                            eprintln!("❌ Failed to save EQN: {}", e);    
-                        } else {    
-                            println!("✓ Best EQN saved to: {}", eqn_path.display());    
-                        }    
-                        
-                        match call_abc_external(eqn_content, config.work_dir.clone()) {    
-                            Ok((delay, v_file)) => {    
-                                let v_path = config.work_dir.join("rewrite_result.v");    
-                                if let Ok(v_content) = std::fs::read_to_string(&v_file) {    
-                                    if let Err(e) = std::fs::write(&v_path, v_content) {    
-                                        eprintln!("❌ Failed to save Verilog: {}", e);    
-                                    } else {    
-                                        println!("✓ Best Verilog netlist saved to: {}", v_path.display());    
-                                    }    
-                                }    
-                                
-                                extraction_result.abc_cost = Some(delay as f64);    
-                                extraction_result.best_eqn = Some(eqn_content.clone());    
-                            }    
-                            Err(e) => {    
-                                eprintln!("⚠️ ABC synthesis failed: {}", e);    
-                            }    
-                        }    
-                    }    
-                }    
-                Err(e) => {    
-                    eprintln!("⚠️ EQN pipeline failed: {}", e);    
-                }    
-            }  
-            let synthesis_duration = synthesis_start.elapsed();  
-            
-            (extraction_result, extract_duration, synthesis_duration)  
-        }
-        _ => {  
-            return Err(anyhow::anyhow!("不支持的提取模式: {}", config.extract_mode));  
+            let duration = start.elapsed();    
+              
+            (result, duration, Duration::ZERO)    
         }  
-    };  
+        "faster-bottom-up" => {      
+            let extractor: Box<dyn Extractor> = Box::new(FasterGreedyDagExtractor);    
+              
+            let extract_start = Instant::now();    
+            let mut extraction_result = extract_result(      
+                &extractor,      
+                serialized_egraph,      
+                root_eclasses,      
+                &cost_function,      
+            );      
+              
+            let (dag_cost, dag_cost_extraction_result) = extraction_result      
+                .calculate_dag_cost_with_extraction_result(serialized_egraph, root_eclasses);      
+            extraction_result.dag_cost_json = Some(      
+                serde_json::to_string_pretty(&dag_cost_extraction_result)      
+                    .map_err(|e| anyhow::anyhow!("Failed to serialize dag_cost_json: {}", e))?      
+            );    
+            let extract_duration = extract_start.elapsed();    
+              
+            // 直接传递结构化数据  
+            let synthesis_duration = perform_synthesis_task(  
+                &mut extraction_result,   
+                config,   
+                serialized_egraph  // 传递结构化数据而非字符串  
+            )?;  
+  
+            (extraction_result, extract_duration, synthesis_duration)    
+        }  
+        "fastest-greedy-delay" => {      
+            // 同上修改  
+            let extractor: Box<dyn Extractor> = Box::new(FastestDelayGreedyExtractor);    
+              
+            let extract_start = Instant::now();    
+            let mut extraction_result = extract_result(      
+                &extractor,      
+                serialized_egraph,      
+                root_eclasses,      
+                &cost_function,      
+            );      
+              
+            let (dag_cost, dag_cost_extraction_result) = extraction_result      
+                .calculate_dag_cost_with_extraction_result(serialized_egraph, root_eclasses);      
+            extraction_result.dag_cost_json = Some(      
+                serde_json::to_string_pretty(&dag_cost_extraction_result)      
+                    .map_err(|e| anyhow::anyhow!("Failed to serialize dag_cost_json: {}", e))?      
+            );    
+            let extract_duration = extract_start.elapsed();    
+              
+            let synthesis_duration = perform_synthesis_task(  
+                &mut extraction_result,   
+                config,   
+                serialized_egraph  // 传递结构化数据  
+            )?;  
+  
+            (extraction_result, extract_duration, synthesis_duration)    
+        }  
+        _ => {    
+            return Err(anyhow::anyhow!("不支持的提取模式: {}", config.extract_mode));    
+        }    
+    };    
       
-    let (result, extract_time, synthesis_time) = result;  
-    println!("  >> [统计] 提取求解耗时: {}", format!("{:?}", extract_time).yellow());  
-    println!("  >> [统计] 综合耗时: {}", format!("{:?}", synthesis_time).yellow());  
-    Ok((result, extract_time, synthesis_time))
-}  
+    Ok((result, extract_time, synthesis_time))  
+}
 
-/// 从提取结果重建 E-graph  
+fn perform_synthesis_task(  
+    extraction_result: &mut ExtractionResult,   
+    config: &IterativeRewriteConfig,                         
+    serialized_egraph: &egraph_serialize::EGraph,  // 接收结构化数据  
+) -> Result<Duration> {  
+    let synthesis_start = Instant::now();  
+  
+    let example_eqn_path = config.work_dir.join("circuit0_opt.eqn");  
+    let prefix_path = example_eqn_path  
+        .to_str()  
+        .ok_or_else(|| anyhow::anyhow!("Invalid path for circuit0_opt.eqn"))?;  
+  
+    let pipeline_out = build_eqns_pipeline_light(  
+        vec![extraction_result.clone()],  
+        serialized_egraph,  // 传递结构化数据  
+        prefix_path,  
+        false,  
+        false,  
+    ).map_err(|e| anyhow::anyhow!(e))?;  
+  
+    let (_, eqn_content) = pipeline_out  
+            .first()  
+            .ok_or_else(|| anyhow::anyhow!("Pipeline output is empty"))?;  
+  
+    let example_eqn_path = config.work_dir.join("rewrite_result.eqn");  
+    let _ = std::fs::write(&example_eqn_path, eqn_content);  
+  
+  
+    if let Ok((delay, v_file)) = call_abc_external(&eqn_content, config.work_dir.clone()) {  
+        let v_path = config.work_dir.join("rewrite_result.v");  
+        // 复制路径为v_file文件内容到 rewrite_result.v  
+        std::fs::copy(&v_file, &v_path)?;
+        extraction_result.abc_cost = Some(delay as f64);  
+        extraction_result.best_eqn = Some(eqn_content.clone());  
+    }  
+  
+    Ok(synthesis_start.elapsed())  
+}
+
+fn read_eqn_to_egraph(eqn_path: &PathBuf) -> Result<(egg::EGraph<Prop, ()>, Vec<usize>)> {  
+    preprocess_file_concat(&eqn_path.to_string_lossy())?;  
+    preprocess_file_order(&eqn_path.to_string_lossy())?;  
+    let (root_id, _input_vec_id, _input_vec_symbol) = process_file(&eqn_path.to_string_lossy());  
+    let json_file = eqn_path.with_extension("eqn.json");  
+    let modified_json_file = process_json_prop(&json_file);  
+    let converted_json_data = std::fs::read_to_string(&modified_json_file)?;  
+    let mut egraph: egg::EGraph<Prop, ()> = serde_json::from_str(&converted_json_data)?;  
+    egraph.rebuild();  
+    let root_ids = vec![root_id.into()];  
+    Ok((egraph, root_ids))  
+}
+
+/// 从提取结果重建 E-graph, 以便下一轮改写
 fn rebuild_egraph(  
     extraction_result: &ExtractionResult,  
     serialized_egraph: &egraph_serialize::EGraph,  
@@ -1391,19 +1436,6 @@ fn rebuild_egraph(
     );  
       
     Ok((extracted_egraph, extracted_roots, duration))  
-}
-
-fn read_eqn_to_egraph(eqn_path: &PathBuf) -> Result<(egg::EGraph<Prop, ()>, Vec<usize>)> {  
-    preprocess_file_concat(&eqn_path.to_string_lossy())?;  
-    preprocess_file_order(&eqn_path.to_string_lossy())?;  
-    let (root_id, _input_vec_id, _input_vec_symbol) = process_file(&eqn_path.to_string_lossy());  
-    let json_file = eqn_path.with_extension("eqn.json");  
-    let modified_json_file = process_json_prop(&json_file);  
-    let converted_json_data = std::fs::read_to_string(&modified_json_file)?;  
-    let mut egraph: egg::EGraph<Prop, ()> = serde_json::from_str(&converted_json_data)?;  
-    egraph.rebuild();  
-    let root_ids = vec![root_id.into()];  
-    Ok((egraph, root_ids))  
 }
 
 fn rebuild_egraph_from_extraction(  
@@ -1481,7 +1513,6 @@ fn parse_node_to_prop(op: &str, children: &[Id]) -> Result<Prop> {
         _ => Err(anyhow::anyhow!("Unknown operator: {} with {} children", op, children.len())),  
     }  
 }
-
 
 // -----------------------------------------------------------------
 // -                          包含性检查函数                        -

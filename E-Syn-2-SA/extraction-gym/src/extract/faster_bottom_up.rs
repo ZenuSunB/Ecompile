@@ -232,7 +232,6 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
         random_prob: f64,  
         num_samples: u32,  
         total_iters: usize,  
-        sat_json: &str,  // 直接传入，不从文件读取  
         eqn_path: &str,  // 保留用于 prefix mapping  
     ) -> ExtractionResult {  
         // 不再从文件读取 sat_json，直接使用传入的参数  
@@ -252,7 +251,7 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
         );  
 
         let mut cand =  
-            evaluate_candidates_parallel(init_vec, sat_json, eqn_path, self.work_dir.clone())  
+            evaluate_candidates_parallel(init_vec, egraph, eqn_path, self.work_dir.clone())  
                 .expect("ABC failed on init");  
   
         let mid_idx = cand.len() / 2;  
@@ -292,7 +291,7 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
             );  
   
             let cand_list =  
-                evaluate_candidates_parallel(neigh_vec, sat_json, eqn_path, self.work_dir.clone())  
+                evaluate_candidates_parallel(neigh_vec, egraph, eqn_path, self.work_dir.clone())  
                     .expect("ABC failed");  
   
             let (sel_res, _sel_json, sel_cost, sel_v, sel_eqn) = if iter < high_temp_iters {  
