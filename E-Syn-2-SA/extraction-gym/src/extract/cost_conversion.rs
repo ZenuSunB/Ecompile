@@ -11,7 +11,7 @@ use crate::extract::ExtractionResult;
 use crate::extract::circuit_conversion::process_circuit_conversion;
 use crate::extract::circuit_conversion::build_eqns_pipeline;
 use crate::extract::circuit_conversion::build_eqns_pipeline_light;
-
+use regex::Regex;  
 use rayon::iter::IntoParallelIterator;
 use rand::distributions::WeightedIndex;
 use rayon::iter::ParallelIterator;
@@ -26,13 +26,6 @@ pub fn call_abc_external(
     eqn: &str,  
     work_dir: PathBuf,  // 新增参数  
 ) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {  
-      
-    /* 1. 写临时 .eqn 文件 --------------------------------------------------- */  
-    // NamedTempFile已经在系统临时目录,不需要修改  
-    // let mut file = NamedTempFile::new()?;  
-    // file.write_all(eqn.as_bytes())?;  
-    // let path = file.path();  
-    
     // 1. EQN 文件写入 /dev/shm  
     let mut file = NamedTempFile::new_in("/dev/shm")?;      
     file.write_all(eqn.as_bytes())?;      
@@ -64,6 +57,44 @@ pub fn call_abc_external(
     match parse_delay_external(&stdout) {  
         Some(ps) => Ok((ps, vout.to_string_lossy().to_string())),  // 返回完整路径  
         None => Err("failed to parse delay".into()),  
+    }  
+}
+
+pub fn call_abc_external_area(  
+    eqn: &str,  
+    work_dir: PathBuf,  // 新增参数  
+) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {  
+    // 1. EQN 文件写入 /dev/shm  
+    let mut file = NamedTempFile::new_in("/dev/shm")?;      
+    file.write_all(eqn.as_bytes())?;      
+    let path = file.path();  
+      
+    // 2. Verilog 文件也写入 /dev/shm (修改这里)  
+    let idx = VERILOG_COUNTER.fetch_add(1, Ordering::SeqCst);    
+    let vout = PathBuf::from("/dev/shm").join(format!("tmp_{idx}.v"));  // 改为 /dev/shm  
+      
+    // 3. ABC 脚本需要包含 write 命令  
+    let script = format!(    
+        "read_eqn {p}; read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; strash; dch; map; topo; upsize; dnsize; stime; write {v}",  
+        p = path.display(),  
+        v = vout.display(),
+    );  
+      
+    /* 3-4. 运行abc和解析延迟 (保持不变) ------------------------------------ */  
+    let out = Command::new("abc")  
+        .args(["-c", &script])  
+        .stdout(Stdio::piped())  
+        .stderr(Stdio::piped())  
+        .output()?;  
+      
+    let stdout = String::from_utf8_lossy(&out.stdout);  
+    if !out.status.success() {  
+        return Err(format!("abc exited with {}", out.status).into());  
+    }
+      
+    match parse_area_external(&stdout) {  
+        Some(area) => Ok((area, vout.to_string_lossy().to_string())),  // 返回完整路径  
+        None => Err("failed to parse area".into()),  
     }  
 }
 
@@ -136,6 +167,18 @@ pub fn parse_delay_external(text: &str) -> Option<f32> {
     }
     None
 }
+
+pub fn parse_area_external(text: &str) -> Option<f32> {  
+    let re = Regex::new(r"Area\s*=\s*([0-9,.]+)").ok()?;  
+    if let Some(caps) = re.captures(text) {  
+        if let Some(num_str) = caps.get(1) {  
+            let cleaned = num_str.as_str().replace(',', ".");  
+            return cleaned.parse::<f32>().ok();  
+        }  
+    }  
+    None  
+}
+
 
 pub fn call_abc_ml(eqn_content: &str) -> Result<(), Box<dyn Error>> {
     let mut temp_file = NamedTempFile::new()?;
@@ -301,8 +344,9 @@ pub fn calculate_abc_costs_parallel(
 
 pub fn evaluate_candidates_parallel(  
     results: Vec<ExtractionResult>,  
-    saturated_graph: &egraph_serialize::EGraph,  // 修改参数类型  
-    prefix_path: &str,  
+    saturated_graph: &egraph_serialize::EGraph,  // 修改参数类型 
+    cost_function: &str,
+    prefix_path: &str, 
     work_dir: PathBuf,  
 ) -> Result<Vec<(ExtractionResult, String, f64, String, String)>, String> {  
     // 调用优化后的管线函数  
@@ -314,12 +358,17 @@ pub fn evaluate_candidates_parallel(
         false,  
     )?;  
   
-    // 其余逻辑保持不变  
+    let call_abc_func = if cost_function == "node_sum_cost" {
+        call_abc_external_area
+    } else {
+        call_abc_external
+    };
+
     let mut sorted_results = results    
         .into_par_iter()    
         .zip(pipeline_out.into_par_iter())    
         .map(|(extraction, (final_json, eqn)): (ExtractionResult, (String, String))| {   
-            let (delay, v_file) = call_abc_external(&eqn, work_dir.clone())    
+            let (delay, v_file) = call_abc_func(&eqn, work_dir.clone())    
                 .map_err(|e| format!("ABC error: {e}"))?;    
             Ok::<_, String>((extraction, final_json, delay as f64, v_file, eqn))    
         })    

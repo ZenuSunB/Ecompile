@@ -53,6 +53,9 @@ tempfile = "3.10.1"
 lazy_static = "1.4.0"
 indicatif = "0.17.3"
 
+
+regex = "1.10.6"
+
 [build-dependencies]
 tonic-build = "0.12.1"
 

@@ -81,7 +81,7 @@ struct Args {
     topo_method: String,
 
     // 输入的参考 EQN 文件路径  
-    #[arg(short, long)]  
+    #[arg(long, default_value = "")]  
     ref_eqn: PathBuf,  
 }  
   

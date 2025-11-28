@@ -641,6 +641,7 @@ dependencies = [
  "prost",
  "rand",
  "rayon",
+ "regex",
  "rpds",
  "rustc-hash",
  "serde",

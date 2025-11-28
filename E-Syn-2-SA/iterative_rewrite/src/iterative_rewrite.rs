@@ -35,6 +35,7 @@ use extraction_gym::extract::fastest_delay_greedy::FastestDelayGreedyExtractor;
 use extraction_gym::extract::circuit_conversion::build_eqns_pipeline;  
 use extraction_gym::extract::circuit_conversion::build_eqns_pipeline_light;  
 use extraction_gym::extract::cost_conversion::call_abc_external;
+use extraction_gym::extract::cost_conversion::call_abc_external_area;
 
 // 从 egraph_serialize 导入
 use egraph_serialize::*;
@@ -1260,7 +1261,7 @@ fn serialize_egraph_with_costs_fast_json(
     // 设置 roots
     out.root_eclasses = root_eclasses.clone();
     let total_duration = start_total.elapsed();
-    println!(">> [统计] 序列化耗时: {:?}", total_duration);
+    println!("  >> [统计] 序列化耗时: {:?}", total_duration);
     Ok((out, root_eclasses, total_duration))
 }
 
@@ -1386,15 +1387,20 @@ fn perform_synthesis_task(
   
     let example_eqn_path = config.work_dir.join("rewrite_result.eqn");  
     let _ = std::fs::write(&example_eqn_path, eqn_content);  
-  
-  
-    if let Ok((delay, v_file)) = call_abc_external(&eqn_content, config.work_dir.clone()) {  
+    // 根据 rewrite_mode 调用不同的 ABC 外部函数
+    let call_abc_func = if config.rewrite_mode == "node_sum_cost" {
+        call_abc_external_area
+    } else {
+        call_abc_external
+    };
+    if let Ok((abc_metric, v_file)) = call_abc_func(&eqn_content, config.work_dir.clone()) {  
         let v_path = config.work_dir.join("rewrite_result.v");  
         // 复制路径为v_file文件内容到 rewrite_result.v  
         std::fs::copy(&v_file, &v_path)?;
-        extraction_result.abc_cost = Some(delay as f64);  
+        extraction_result.abc_cost = Some(abc_metric as f64);  
         extraction_result.best_eqn = Some(eqn_content.clone());  
     }  
+
   
     Ok(synthesis_start.elapsed())  
 }

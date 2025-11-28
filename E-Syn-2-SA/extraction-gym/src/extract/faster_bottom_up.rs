@@ -234,7 +234,6 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
         total_iters: usize,  
         eqn_path: &str,  // 保留用于 prefix mapping  
     ) -> ExtractionResult {  
-        // 不再从文件读取 sat_json，直接使用传入的参数  
         let cost_fn_arc: Arc<str> = Arc::from(cost_function);  
   
         let init_extractor: Arc<dyn Extractor + Send + Sync> =  
@@ -251,7 +250,7 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
         );  
 
         let mut cand =  
-            evaluate_candidates_parallel(init_vec, egraph, eqn_path, self.work_dir.clone())  
+            evaluate_candidates_parallel(init_vec, egraph, cost_function, eqn_path, self.work_dir.clone())  
                 .expect("ABC failed on init");  
   
         let mid_idx = cand.len() / 2;  
@@ -291,7 +290,7 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
             );  
   
             let cand_list =  
-                evaluate_candidates_parallel(neigh_vec, egraph, eqn_path, self.work_dir.clone())  
+                evaluate_candidates_parallel(neigh_vec, egraph, cost_function, eqn_path, self.work_dir.clone())  
                     .expect("ABC failed");  
   
             let (sel_res, _sel_json, sel_cost, sel_v, sel_eqn) = if iter < high_temp_iters {  

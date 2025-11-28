@@ -367,7 +367,7 @@ pub fn process_file(file_name: &str) -> (egg::Id, Vec<Id>, i32) {
         one_out_sig = 1;
         let id: Id = id2concat.pop().unwrap().into();
         vars.insert(out.keys().next().unwrap().to_string(), id.into());
-        println!("one_out_id: {}", id);
+        // println!("one_out_id: {}", id);
         id
         //print id
     };
