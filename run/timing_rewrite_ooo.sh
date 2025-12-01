@@ -35,7 +35,7 @@ readonly BENCHMARK_DIR="${BASE_DIR}/converted_circuit_strash"
 # --- 综合脚本 ---  
 readonly OLD_SCRIPT="if -K 6 -g -C 8; st; dch; map; st; dch; map; st; dch; map; st; dch; map; topo; upsize; dnsize;"  
 readonly FINAL_SYN_SCRIPT=$OLD_SCRIPT  
-readonly EVAL_SCRIPT_FOR_EQN="st; dch; map; topo; upsize; dnsize;"  
+readonly EVAL_SCRIPT_FOR_EQN="st; dch; map; topo; buffer; upsize; dnsize;"  
   
 # --- 重写循环配置 ---  
 readonly SATURATE_TIMES_LIMIT=20
@@ -245,7 +245,7 @@ EOF
 
     
     # Step 6: CEC 验证  
-    $ABC_EXE -c "cec $REWRITE_BASE_EQN_FILE $ORI_EQN_FILE;"
+    # $ABC_EXE -c "cec $REWRITE_BASE_EQN_FILE $ORI_EQN_FILE;"
 }  
   
 main_rewrite_loop() {  

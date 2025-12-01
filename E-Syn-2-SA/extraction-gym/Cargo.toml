@@ -55,6 +55,7 @@ indicatif = "0.17.3"
 
 
 regex = "1.10.6"
+smallvec = "1.11"
 
 [build-dependencies]
 tonic-build = "0.12.1"

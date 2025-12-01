@@ -1,11 +1,13 @@
 // src/main.rs  
 use anyhow::Result;  
 use clap::Parser;  
-use log::{info, warn};
+use log::warn;
 use std::path::PathBuf;  
 use std::time::Duration;  
 mod iterative_rewrite;  
-use iterative_rewrite::{IterativeRewriteConfig, run_iterative_rewrite, run_iterative_rewrite_profile, TopologyDistanceMethod};  
+mod profile;
+use iterative_rewrite::{IterativeRewriteConfig, run_iterative_rewrite, TopologyDistanceMethod};  
+use profile::{run_iterative_rewrite_profile};
 
 #[cfg(not(target_env = "msvc"))]
 use jemallocator::Jemalloc;

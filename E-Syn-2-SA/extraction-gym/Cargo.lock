@@ -531,6 +531,7 @@ dependencies = [
  "rustc-hash",
  "serde",
  "serde_json",
+ "smallvec",
  "tempfile",
  "tokio",
  "tonic",
