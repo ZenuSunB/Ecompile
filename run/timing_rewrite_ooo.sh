@@ -155,9 +155,10 @@ extract_critical_path_from_current_best() {
     local best_netlist="${DUMP_BASE_DIR}/best_netlist.v"  
 
     $ABC_EXE <<EOF >> "$MAIN_RUN_LOG" 2>&1  
-read_scl ${LIB_FILE}  
-read -m ${best_netlist}  
-extract_critical_partition -W 5 -D 5 -o ${sub_eqns_dir} -v  
+read_scl ${LIB_FILE};
+read -m ${best_netlist};
+topo;
+extract_critical_partition -W 5 -D 5 -o ${sub_eqns_dir} -v;
 EOF
   
     if [ ! -f "${sub_eqns_dir}/subgraph_0.eqn" ] || [ ! -f "${sub_eqns_dir}/subgraph_1.eqn" ]; then  

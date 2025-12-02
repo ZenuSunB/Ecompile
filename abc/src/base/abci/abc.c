@@ -614,7 +614,8 @@ static int Abc_CommandWriteHierBlif( Abc_Frame_t * pAbc, int argc, char **argv )
   
 static int Abc_CommandExtractCriticalPartition( Abc_Frame_t * pAbc, int argc, char ** argv ); 
 static int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, char ** argv ); 
-
+static int Abc_CommandReadMergedNetlists( Abc_Frame_t * pAbc, int argc, char ** argv );
+extern int glo_fMapped;
 // ----------------------------------my function endin---------------------------------
 
 
@@ -1407,7 +1408,7 @@ void Abc_Init( Abc_Frame_t * pAbc )
 
     Cmd_CommandAdd( pAbc, "Timing", "extract_critical_partition", Abc_CommandExtractCriticalPartition, 0 );
     Cmd_CommandAdd( pAbc, "Timing", "extract_critical_partition_netlist", Abc_CommandExtractCriticalPartition_Netlist, 0 );
-    
+    Cmd_CommandAdd( pAbc, "I/O", "read_merged_netlists", Abc_CommandReadMergedNetlists, 0 );
 
     // ---------------------------------------my function endin-------------------------------------------
 
@@ -52134,6 +52135,7 @@ Abc_Ntk_t * _MergeSubcircuitsFromEqn( Vec_Ptr_t * vSubNtks )
     return pNtkMerged;    
 }
 
+
 int Abc_CommandReadHmetisEqns( Abc_Frame_t * pAbc, int argc, char ** argv )  
 {  
     Abc_Ntk_t * pNtkMerged, * pNtkSub;  
@@ -52692,14 +52694,19 @@ void _CollectCutNodes_rec( Abc_Obj_t * pNode, Vec_Ptr_t * vNodes )
 // --------------------------------------- KfeasibleCuts endin------------------------------------
 
 // --------------------------------------- KeyTimingPath begin------------------------------------
+static Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(SC_Man * p, int Window, int FaninDepth, int fVerbose);
 static int * Abc_SclGenerateInitialPartition(Abc_Ntk_t * pNtk, int nvtxs);  
 static int * Abc_SclGenerateEdgeWeights(Abc_Ntk_t * pNtk, int nhedges, size_t * eptr, int * eind, int nvtxs);
-static Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(SC_Man * p, int Window, int FaninDepth, int fVerbose);
 static void Abc_SclGenerateHypergraph(Abc_Ntk_t * pNtkAig, int * pnvtxs, int * pnhedges, size_t ** peptr, int ** peind);  
 static void Abc_SclTransferMarksToAig(Abc_Ntk_t * pNtkMapped, Abc_Ntk_t * pNtkAig, Vec_Int_t * vCriticalNodes);  
 static int  Abc_SclCountFaninsInSet(Abc_Obj_t * pNode, Vec_Int_t * vNodeSet);  
 static void Abc_SclWritePartitionedEqns(Abc_Ntk_t * pNtkAig, int * partition, int nParts, char * pOutputDir, int nVertices);
-
+static Abc_Ntk_t * Abc_NtkMergeMappedNetlists(Abc_Ntk_t * pNtk1, Abc_Ntk_t * pNtk2);
+// --------------------------------------netlist partition begin
+/**Function*************************************************************  
+  Synopsis    [Extract critical path subgraph and partition (netlist version)]  
+  Description [Complete workflow for timing-driven partitioning (netlist version)]  
+***********************************************************************/  
 int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, char ** argv )  
 {  
     Abc_Ntk_t * pNtk, * pCriticalNtk = NULL, * pNonCriticalNtk = NULL;  
@@ -52776,7 +52783,7 @@ int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, c
         return 1;  
     }  
       
-    if ( !Abc_NtkIsMappedNetlist(pNtk) && !Abc_NtkIsMappedLogic(pNtk) )  
+    if (!Abc_NtkIsMappedLogic(pNtk) )  
     {  
         Abc_Print( -1, "The network must be mapped first using \"map\" command.\n" );  
         return 1;  
@@ -52807,10 +52814,12 @@ int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, c
     sprintf(FileName, "mkdir -p %s", pOutputDir);  
     system(FileName);  
       
-    // 标记所有节点（0=非关键，1=关键）  
+    // 标记所有节点（1=非关键，0=关键）  
     vNodeMarks = Vec_IntStart(Abc_NtkObjNumMax(pNtk));  
+    // 初始化vNodeMarks为全1
+    Vec_IntFill(vNodeMarks, Abc_NtkObjNumMax(pNtk), 1);
     Abc_NtkForEachObjVec(vCriticalNodes, pNtk, pObj, i) {  
-        Vec_IntWriteEntry(vNodeMarks, Abc_ObjId(pObj), 1);  
+        Vec_IntWriteEntry(vNodeMarks, Abc_ObjId(pObj), 0);  
     }  
       
     // 创建输出目录  
@@ -52840,9 +52849,6 @@ int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, c
             int objPartId = Vec_IntEntry(vNodeMarks, Abc_ObjId(pObj));  
             if (objPartId != partId)  
                 continue;  
-            // 打印obj的名称和objPartId以及类型
-            Abc_Print(-1, "Obj: %s, PartId: %d, Type: %s\n", Abc_ObjName(pObj), objPartId, 
-                      Abc_ObjIsCi(pObj) ? "CI" : (Abc_ObjIsCo(pObj) ? "CO" : "Node"));
             // 添加到拓扑列表  
             if (Abc_ObjIsCi(pObj) || Abc_ObjIsNode(pObj))  
                 Vec_PtrPush(vTopoNodes, pObj);  
@@ -52988,7 +52994,7 @@ int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, c
             }  
         }
         // 保存分区网络  
-        if (partId == 1) {  
+        if (partId == 0) {  
             pCriticalNtk = pNtkNew;  
         } else {  
             pNonCriticalNtk = pNtkNew;  
@@ -53047,6 +53053,608 @@ usage:
     Abc_Print( -2, "\t      Output files are Verilog netlists, not AIG or equation format.\n" );  
     return 1;  
 }
+
+/**Function*************************************************************  
+ * Synopsis    [Read and merge two mapped netlists.]  
+ * Description [This command reads two mapped netlists from Verilog files,
+ *              merges them into a single mapped netlist, and outputs the result.]  
+ ***********************************************************************/
+int Abc_CommandReadMergedNetlists( Abc_Frame_t * pAbc, int argc, char ** argv )  
+{  
+    Abc_Ntk_t * pNtk1, * pNtk2, * pMergedNtk = NULL;  
+    char * pFile1 = NULL, * pFile2 = NULL;  
+    int c;  
+    int fVerbose = 0;
+    // 参数解析  
+    Extra_UtilGetoptReset();  
+    while ( ( c = Extra_UtilGetopt( argc, argv, "vh" ) ) != EOF )  
+    {  
+        switch ( c )  
+        {  
+        case 'v':  
+            fVerbose = 1;
+            break;  
+        case 'h':  
+            goto usage;  
+        default:  
+            goto usage;  
+        }  
+    }  
+      
+    // 检查文件参数  
+    if ( globalUtilOptind + 1 >= argc )  
+    {  
+        Abc_Print( -1, "Two input files should be given.\n" );  
+        goto usage;  
+    }  
+      
+    pFile1 = argv[globalUtilOptind];  
+    pFile2 = argv[globalUtilOptind + 1];  
+    // 打印网表路径
+    printf("Merging netlists:\n  %s\n  %s\n", pFile1, pFile2);
+    // 读取两个网表 - 需要设置映射标志  
+    glo_fMapped = 1;  // 设置映射标志  
+    pNtk1 = Io_ReadVerilog( pFile1, 0 );  
+    pNtk2 = Io_ReadVerilog( pFile2, 0 ); 
+    glo_fMapped = 0;  // 重置标志
+    printf("Finished reading netlists.\n");
+
+    if ( pNtk1 == NULL || pNtk2 == NULL )  
+    {  
+        Abc_Print( -1, "Failed to read input files.\n" );  
+        return 1;  
+    }  
+    
+    // 确保是Abc_NtkIsMappedLogic  
+    if ( !Abc_NtkIsMappedLogic(pNtk1) || !Abc_NtkIsMappedLogic(pNtk2) )  
+    {  
+        // 转换为MappedLogic
+        if ( Abc_NtkIsMappedNetlist(pNtk1) ) {
+            Abc_Ntk_t * pTemp = Abc_NtkToLogic( pNtk1 );
+            Abc_NtkDelete( pNtk1 );
+            pNtk1 = pTemp;
+        }
+        if ( Abc_NtkIsMappedNetlist(pNtk2) ) {
+            Abc_Ntk_t * pTemp = Abc_NtkToLogic( pNtk2 );
+            Abc_NtkDelete( pNtk2 );
+            pNtk2 = pTemp;
+        }
+    }
+
+    // 打印合并前网表基本信息，包括分别打印boundary_开头的输入输出数量，和普通的输入输出数量
+    if (fVerbose) {
+        Abc_Obj_t * pObj;
+        int i;
+        int nBoundaryPIs1 = 0, nBoundaryPOs1 = 0;
+        int nNormalPIs1 = 0, nNormalPOs1 = 0;
+        Abc_NtkForEachPi( pNtk1, pObj, i ) {
+            if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) == 0 )
+                nBoundaryPIs1++;
+            else
+                nNormalPIs1++;
+        }
+        Abc_NtkForEachPo( pNtk1, pObj, i ) {
+            if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) == 0 )
+                nBoundaryPOs1++;
+            else
+                nNormalPOs1++;
+        }
+        Abc_Print( 1, "Netlist 1: %d nodes, %d normal PIs, %d normal POs, %d boundary PIs, %d boundary POs\n",
+                   Abc_NtkNodeNum(pNtk1), nNormalPIs1, nNormalPOs1, nBoundaryPIs1, nBoundaryPOs1 );
+
+        int nBoundaryPIs2 = 0, nBoundaryPOs2 = 0;
+        int nNormalPIs2 = 0, nNormalPOs2 = 0;
+        Abc_NtkForEachPi( pNtk2, pObj, i ) {
+            if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) == 0 )
+                nBoundaryPIs2++;
+            else
+                nNormalPIs2++;
+        }
+        Abc_NtkForEachPo( pNtk2, pObj, i ) {
+            if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) == 0 )
+                nBoundaryPOs2++;
+            else
+                nNormalPOs2++;
+        }
+        Abc_Print( 1, "Netlist 2: %d nodes, %d normal PIs, %d normal POs, %d boundary PIs, %d boundary POs\n",
+                   Abc_NtkNodeNum(pNtk2), nNormalPIs2, nNormalPOs2, nBoundaryPIs2, nBoundaryPOs2 );
+    }
+
+    // 合并网表  
+    printf("Merging the two netlists...\n");
+    pMergedNtk = Abc_NtkMergeMappedNetlists( pNtk1, pNtk2 );  
+      
+    if ( pMergedNtk == NULL )  
+    {  
+        Abc_Print( -1, "Failed to merge netlists.\n" );  
+        return 1;  
+    }  
+      
+    // 替换当前网络  
+    Abc_FrameReplaceCurrentNetwork( pAbc, pMergedNtk );  
+      
+    // 清理  
+    Abc_NtkDelete( pNtk1 );  
+    Abc_NtkDelete( pNtk2 );  
+      
+    return 0;  
+      
+usage:  
+    Abc_Print( -2, "usage: read_merged_netlists <file1.v> <file2.v> [-vh]\n" );  
+    Abc_Print( -2, "\t         merges two mapped Verilog netlists into a single netlist\n" );  
+    Abc_Print( -2, "\tfile1.v : first input Verilog netlist file (typically critical partition)\n" );  
+    Abc_Print( -2, "\tfile2.v : second input Verilog netlist file (typically non-critical partition)\n" );  
+    Abc_Print( -2, "\t-v       : toggle printing verbose information [default = %s]\n", fVerbose? "yes": "no" );  
+    Abc_Print( -2, "\t-h       : print the command usage\n");  
+    Abc_Print( -2, "\t\n" );  
+    Abc_Print( -2, "\tNote: Both input files must be mapped Verilog netlists.\n" );  
+    Abc_Print( -2, "\t      The files should be generated by extract_critical_partition_netlist.\n" );  
+    Abc_Print( -2, "\t      Boundary signals with 'boundary_' prefix are automatically connected.\n" );  
+    Abc_Print( -2, "\t      A standard cell library must be loaded before using this command.\n" );  
+    Abc_Print( -2, "\t\n" );  
+    Abc_Print( -2, "\tExample usage:\n" );  
+    Abc_Print( -2, "\t  read_merged_netlists partitions/subgraph_0.v partitions/subgraph_1.v\n" );  
+    Abc_Print( -2, "\t  # This merges the critical and non-critical partitions back together\n" );  
+    return 1;
+}
+
+// 内部函数：检查节点是否可以被映射  
+static int CanMapNode( Abc_Obj_t * pNode, st__table * pBoundaryMap, st__table * pProcessedMap )  
+{  
+    Abc_Obj_t * pFanin;  
+    int i;  
+        
+    if ( st__lookup( pProcessedMap, (char *)pNode, NULL ) )  
+        return 0;  
+        
+    Abc_ObjForEachFanin( pNode, pFanin, i ) {  
+        if ( pFanin->pCopy == NULL ) {  
+            if ( strncmp( Abc_ObjName(pFanin), "boundary_", 9 ) == 0 ) {  
+                Abc_Obj_t * pMappedFanin;  
+                if ( !st__lookup( pBoundaryMap, (char *)pFanin, (char **)&pMappedFanin ) )  
+                    return 0;  
+                if ( pMappedFanin->pCopy == NULL )  
+                    return 0;  
+            } else {  
+                return 0;  
+            }  
+        }  
+    }  
+    return 1;  
+}  
+    
+// 内部函数：将节点映射到合并网络  
+static void MapNodeToMerged( Abc_Ntk_t * pMergedNtk, Abc_Obj_t * pNode, st__table * pBoundaryMap )  
+{  
+    Abc_Obj_t * pFanin, * pMappedFanin;  
+    int i;  
+        
+    pNode->pCopy = Abc_NtkDupObj( pMergedNtk, pNode, 0 );  
+        
+    Abc_ObjForEachFanin( pNode, pFanin, i ) {  
+        if ( pFanin->pCopy ) {  
+            Abc_ObjAddFanin( pNode->pCopy, pFanin->pCopy );  
+        } else if ( strncmp( Abc_ObjName(pFanin), "boundary_", 9 ) == 0 ) {  
+            if ( st__lookup( pBoundaryMap, (char *)pFanin, (char **)&pMappedFanin ) ) {  
+                if ( pMappedFanin->pCopy ) {  
+                    Abc_ObjAddFanin( pNode->pCopy, pMappedFanin->pCopy );  
+                }  
+            }  
+        }  
+    }  
+}  
+
+/**Function*************************************************************  
+ * Synopsis    [Merge two mapped netlists into a single mapped netlist.]  
+ * Description [This function merges two mapped netlists by connecting boundary signals.]  
+ ***********************************************************************/
+// Abc_Ntk_t * Abc_NtkMergeMappedNetlists( Abc_Ntk_t * pNtk1, Abc_Ntk_t * pNtk2 )  
+// {  
+//     Abc_Ntk_t * pMergedNtk = NULL;  
+//     Vec_Ptr_t * vNodesToProcess = NULL;  
+//     Abc_Obj_t * pObj, * pFanin;  
+//     int i, k, nIter, nNodesPrev;  
+//     st__table * pBoundaryMap = NULL;  
+//     st__table * pProcessedMap = NULL;  
+      
+//     // 创建合并后的网络  
+//     pMergedNtk = Abc_NtkAlloc( ABC_NTK_LOGIC, ABC_FUNC_MAP, 1 );  
+//     pMergedNtk->pName = Extra_UtilStrsav( "merged_netlist" );  
+//     pMergedNtk->pManFunc = pNtk1->pManFunc;  
+      
+//     // 初始化映射表  
+//     pBoundaryMap = st__init_table(st__ptrcmp, st__ptrhash);  
+//     pProcessedMap = st__init_table(st__ptrcmp, st__ptrhash);  
+//     vNodesToProcess = Vec_PtrAlloc( 100 );  
+      
+//     // 第一阶段：创建所有 PI（处理重复名称）  
+//     Abc_NtkForEachPi( pNtk1, pObj, i ) {  
+//         if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) != 0 ) {  
+//             pObj->pCopy = Abc_NtkCreatePi( pMergedNtk );  
+//             Abc_ObjAssignName( pObj->pCopy, Abc_ObjName(pObj), NULL );  
+//         }  
+//     }  
+      
+//     // 对于 pNtk2，检查是否已存在同名 PI  
+//     Abc_NtkForEachPi( pNtk2, pObj, i ) {  
+//         if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) != 0 ) {  
+//             Abc_Obj_t * pExistingPi = Abc_NtkFindCi( pMergedNtk, Abc_ObjName(pObj) );  
+//             if ( pExistingPi ) {  
+//                 pObj->pCopy = pExistingPi;  
+//             } else {  
+//                 pObj->pCopy = Abc_NtkCreatePi( pMergedNtk );  
+//                 Abc_ObjAssignName( pObj->pCopy, Abc_ObjName(pObj), NULL );  
+//             }  
+//         }  
+//     }  
+      
+//     // 第二阶段：创建 PO 占位符（但不连接）  
+//     Abc_NtkForEachPo( pNtk1, pObj, i ) {  
+//         if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) != 0 ) {  
+//             pObj->pCopy = Abc_NtkCreatePo( pMergedNtk );  
+//             Abc_ObjAssignName( pObj->pCopy, Abc_ObjName(pObj), NULL );  
+//         }  
+//     }  
+      
+//     Abc_NtkForEachPo( pNtk2, pObj, i ) {  
+//         if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) != 0 ) {  
+//             Abc_Obj_t * pExistingPo = Abc_NtkFindCo( pMergedNtk, Abc_ObjName(pObj) );  
+//             if ( pExistingPo ) {  
+//                 pObj->pCopy = pExistingPo;  
+//             } else {  
+//                 pObj->pCopy = Abc_NtkCreatePo( pMergedNtk );  
+//                 Abc_ObjAssignName( pObj->pCopy, Abc_ObjName(pObj), NULL );  
+//             }  
+//         }  
+//     }  
+      
+//     // 建立边界信号映射  
+//     Abc_NtkForEachPo( pNtk1, pObj, i ) {  
+//         if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) == 0 ) {  
+//             char * pSignalName = Abc_ObjName(pObj) + 9;  
+//             Abc_NtkForEachPi( pNtk2, pFanin, k ) {  
+//                 if ( strncmp( Abc_ObjName(pFanin), "boundary_", 9 ) == 0 &&  
+//                      strcmp( Abc_ObjName(pFanin) + 9, pSignalName ) == 0 ) {  
+//                     st__insert( pBoundaryMap, (char *)pFanin, (char *)Abc_ObjFanin0(pObj) );  
+//                     break;  
+//                 }  
+//             }  
+//         }  
+//     }  
+      
+//     Abc_NtkForEachPo( pNtk2, pObj, i ) {  
+//         if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) == 0 ) {  
+//             char * pSignalName = Abc_ObjName(pObj) + 9;  
+//             Abc_NtkForEachPi( pNtk1, pFanin, k ) {  
+//                 if ( strncmp( Abc_ObjName(pFanin), "boundary_", 9 ) == 0 &&  
+//                      strcmp( Abc_ObjName(pFanin) + 9, pSignalName ) == 0 ) {  
+//                     st__insert( pBoundaryMap, (char *)pFanin, (char *)Abc_ObjFanin0(pObj) );  
+//                     break;  
+//                 }  
+//             }  
+//         }  
+//     }  
+
+//     // 第三阶段：多遍处理直到所有节点映射完成  
+//     for ( nIter = 0; nIter < 100000; nIter++ ) { 
+//         printf("Merging iteration %d...\n", nIter + 1); 
+//         nNodesPrev = Abc_NtkNodeNum(pMergedNtk);  
+          
+//         Vec_PtrClear( vNodesToProcess );  
+          
+//         // 收集可处理的节点  
+//         Abc_NtkForEachNode( pNtk1, pObj, i ) {  
+//             if ( pObj->pCopy == NULL && CanMapNode( pObj, pBoundaryMap, pProcessedMap ) ) {  
+//                 Vec_PtrPush( vNodesToProcess, pObj );  
+//             }  
+//         }  
+          
+//         Abc_NtkForEachNode( pNtk2, pObj, i ) {  
+//             if ( pObj->pCopy == NULL && CanMapNode( pObj, pBoundaryMap, pProcessedMap ) ) {  
+//                 Vec_PtrPush( vNodesToProcess, pObj );  
+//             }  
+//         }  
+          
+//         if ( Vec_PtrSize(vNodesToProcess) == 0 )  
+//             break;  
+              
+//         Vec_PtrForEachEntry( Abc_Obj_t *, vNodesToProcess, pObj, i ) {  
+//             MapNodeToMerged( pMergedNtk, pObj, pBoundaryMap );  
+//             st__insert( pProcessedMap, (char *)pObj, (char *)1 );  
+//         }  
+          
+//         // 尝试连接 PO  
+//         Abc_NtkForEachPo( pNtk1, pObj, i ) {  
+//             if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) != 0 ) {  
+//                 if ( Abc_ObjFanin0(pObj)->pCopy && !Abc_ObjFaninNum(pObj->pCopy) ) {  
+//                     Abc_ObjAddFanin( pObj->pCopy, Abc_ObjFanin0(pObj)->pCopy );  
+//                 }  
+//             }  
+//         }  
+          
+//         Abc_NtkForEachPo( pNtk2, pObj, i ) {  
+//             if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) != 0 ) {  
+//                 if ( Abc_ObjFanin0(pObj)->pCopy && !Abc_ObjFaninNum(pObj->pCopy) ) {  
+//                     Abc_ObjAddFanin( pObj->pCopy, Abc_ObjFanin0(pObj)->pCopy );  
+//                 }  
+//             }  
+//         }  
+          
+//         if ( Abc_NtkNodeNum(pMergedNtk) == nNodesPrev )  
+//             break;  
+//     }  
+      
+//     // 第四阶段：最终网络检查  
+//     if ( !Abc_NtkCheck( pMergedNtk ) )  
+//     {  
+//         printf("Network check failed after merging\n");  
+//         Abc_NtkDelete( pMergedNtk );  
+//         pMergedNtk = NULL;  
+//     }  
+      
+//     // 清理  
+//     st__free_table( pBoundaryMap );  
+//     st__free_table( pProcessedMap );  
+//     Vec_PtrFree( vNodesToProcess );  
+      
+//     return pMergedNtk;  
+// }  
+
+// ===========================================================================
+// 辅助函数声明
+// ===========================================================================
+static void Abc_MergeBuildBoundaryMap( Abc_Ntk_t * pNtk1, Abc_Ntk_t * pNtk2, st__table * pBoundaryMap );
+static void Abc_MergeGlobalDfs_rec( Abc_Obj_t * pObj, Vec_Ptr_t * vSortedNodes, st__table * pBoundaryMap );
+static int  Abc_MergeIsBoundary( Abc_Obj_t * pObj );
+static char* Abc_MergeGetBoundaryName( Abc_Obj_t * pObj );
+// ===========================================================================
+// 主函数
+// ===========================================================================
+
+Abc_Ntk_t * Abc_NtkMergeMappedNetlists( Abc_Ntk_t * pNtk1, Abc_Ntk_t * pNtk2 )
+{
+    Abc_Ntk_t * pMergedNtk = NULL;
+    Vec_Ptr_t * vSortedNodes = NULL;
+    st__table * pBoundaryMap = NULL; 
+    Abc_Obj_t * pObj, * pFanin, * pNewObj;
+    int i, k;
+
+    if ( pNtk1 == NULL || pNtk2 == NULL ) return NULL;
+    
+    // 基础检查：确保是 Logic Mapped 网表
+    if ( !Abc_NtkIsMappedLogic(pNtk1) || !Abc_NtkIsMappedLogic(pNtk2) ) {
+        printf( "Error: Both networks must be mapped (logic).\n" );
+        return NULL;
+    }
+    // 检查库一致性
+    if ( pNtk1->pManFunc != pNtk2->pManFunc ) {
+        printf( "Error: Networks use different technology libraries. Cannot merge.\n" );
+        return NULL;
+    }
+
+    // 清理环境
+    Abc_NtkCleanCopy( pNtk1 );
+    Abc_NtkCleanCopy( pNtk2 );
+
+    // 1. 初始化
+    pBoundaryMap = st__init_table( st__ptrcmp, st__ptrhash );
+    vSortedNodes = Vec_PtrAlloc( 1000 );
+
+    pMergedNtk = Abc_NtkAlloc( ABC_NTK_LOGIC, ABC_FUNC_MAP, 1 );
+    pMergedNtk->pName = Extra_UtilStrsav( "merged_netlist" );
+    pMergedNtk->pManFunc = pNtk1->pManFunc; 
+
+    // 2. 建立边界映射 (关键步骤)
+    // 这一步会将 Netlist 2 的 PI 映射到 Netlist 1 的 Driver
+    Abc_MergeBuildBoundaryMap( pNtk1, pNtk2, pBoundaryMap );
+
+    // 3. 全局拓扑排序 (Global DFS)
+    Abc_NtkIncrementTravId( pNtk1 );
+    Abc_NtkIncrementTravId( pNtk2 );
+
+    // 从两个网表的所有"真实"输出(非边界PO)开始遍历
+    Abc_NtkForEachPo( pNtk1, pObj, i ) {
+        if ( !Abc_MergeIsBoundary(pObj) ) 
+            Abc_MergeGlobalDfs_rec( Abc_ObjFanin0(pObj), vSortedNodes, pBoundaryMap );
+    }
+    Abc_NtkForEachPo( pNtk2, pObj, i ) {
+        if ( !Abc_MergeIsBoundary(pObj) ) 
+            Abc_MergeGlobalDfs_rec( Abc_ObjFanin0(pObj), vSortedNodes, pBoundaryMap );
+    }
+
+    // 4. 构建合并网表
+
+    // 4.1 创建真实 PI (跳过 boundary_ 开头的 PI)
+    Abc_NtkForEachPi( pNtk1, pObj, i ) {
+        if ( !Abc_MergeIsBoundary(pObj) ) {
+            pNewObj = Abc_NtkCreatePi( pMergedNtk );
+            Abc_ObjAssignName( pNewObj, Abc_ObjName(pObj), NULL );
+            pObj->pCopy = pNewObj;
+        }
+    }
+    Abc_NtkForEachPi( pNtk2, pObj, i ) {
+        if ( !Abc_MergeIsBoundary(pObj) ) {
+            // 处理重复 PI 名 (如 clk, reset)
+            Abc_Obj_t * pExistingPi = Abc_NtkFindCi( pMergedNtk, Abc_ObjName(pObj) );
+            if ( pExistingPi ) {
+                pObj->pCopy = pExistingPi;
+            } else {
+                pNewObj = Abc_NtkCreatePi( pMergedNtk );
+                Abc_ObjAssignName( pNewObj, Abc_ObjName(pObj), NULL );
+                pObj->pCopy = pNewObj;
+            }
+        }
+    }
+
+    // 4.2 复制逻辑节点并连接
+    Vec_PtrForEachEntry( Abc_Obj_t *, vSortedNodes, pObj, i ) {
+        // 复制节点本体
+        pObj->pCopy = Abc_NtkDupObj( pMergedNtk, pObj, 0 );
+        
+        // 连接扇入
+        Abc_ObjForEachFanin( pObj, pFanin, k ) {
+            Abc_Obj_t * pFaninCopy = NULL;
+            
+            // [修正的核心逻辑]
+            // 只有当扇入是 PI 且是边界信号时，才需要查表替换。
+            // 如果扇入是内部节点（如 Netlist 1 中的 g0），即使名字叫 boundary_，
+            // 也是直接逻辑连接，不需要查表。
+            if ( Abc_ObjIsPi(pFanin) && Abc_MergeIsBoundary(pFanin) ) {
+                Abc_Obj_t * pDriverInOtherNtk;
+                if ( st__lookup( pBoundaryMap, (char *)pFanin, (char **)&pDriverInOtherNtk ) ) {
+                    // 跨网表连接：使用源头节点的副本
+                    pFaninCopy = pDriverInOtherNtk->pCopy;
+                } else {
+                    printf( "Warning: Unmapped boundary PI %s\n", Abc_ObjName(pFanin) );
+                }
+            } else {
+                // 内部连接 (g0 -> g3)：直接使用源头的副本
+                pFaninCopy = pFanin->pCopy;
+            }
+
+            if ( pFaninCopy ) {
+                Abc_ObjAddFanin( pObj->pCopy, pFaninCopy );
+            }
+        }
+    }
+
+    // 4.3 创建真实 PO (跳过 boundary_ 开头的 PO)
+    Abc_NtkForEachPo( pNtk1, pObj, i ) {
+        if ( !Abc_MergeIsBoundary(pObj) && Abc_ObjFanin0(pObj)->pCopy ) {
+            pNewObj = Abc_NtkCreatePo( pMergedNtk );
+            Abc_ObjAssignName( pNewObj, Abc_ObjName(pObj), NULL );
+            Abc_ObjAddFanin( pNewObj, Abc_ObjFanin0(pObj)->pCopy );
+        }
+    }
+    Abc_NtkForEachPo( pNtk2, pObj, i ) {
+        if ( !Abc_MergeIsBoundary(pObj) && Abc_ObjFanin0(pObj)->pCopy ) {
+            // 避免 PO 重名创建
+            if ( !Abc_NtkFindCo( pMergedNtk, Abc_ObjName(pObj) ) ) {
+                pNewObj = Abc_NtkCreatePo( pMergedNtk );
+                Abc_ObjAssignName( pNewObj, Abc_ObjName(pObj), NULL );
+                Abc_ObjAddFanin( pNewObj, Abc_ObjFanin0(pObj)->pCopy );
+            }
+        }
+    }
+
+    // 5. 资源回收
+    st__free_table( pBoundaryMap );
+    Vec_PtrFree( vSortedNodes );
+
+    if ( !Abc_NtkCheck( pMergedNtk ) ) {
+        printf( "Error: Merged network check failed.\n" );
+        Abc_NtkDelete( pMergedNtk );
+        return NULL;
+    }
+
+    return pMergedNtk;
+}
+
+// ===========================================================================
+// 辅助函数实现
+// ===========================================================================
+
+static int Abc_MergeIsBoundary( Abc_Obj_t * pObj ) {
+    return ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) == 0 );
+}
+
+static char* Abc_MergeGetBoundaryName( Abc_Obj_t * pObj ) {
+    return Abc_ObjName(pObj); // 使用全名匹配，更安全
+}
+
+/**
+ * 建立边界映射表 (安全版)
+ * 使用 Extra_UtilStrsav 解决 ABC 静态缓冲区覆盖问题
+ */
+static void Abc_MergeBuildBoundaryMap( Abc_Ntk_t * pNtk1, Abc_Ntk_t * pNtk2, st__table * pBoundaryMap )
+{
+    st__table * pName2Driver = st__init_table( strcmp, st__strhash );
+    st__generator * gen;
+    char * pKey;
+    Abc_Obj_t * pObj, * pDriver;
+    int i;
+
+    // 方向 1: Ntk1 PO -> Ntk2 PI
+    Abc_NtkForEachPo( pNtk1, pObj, i ) {
+        if ( Abc_MergeIsBoundary(pObj) ) {
+            // 必须复制名字，防止缓冲区污染
+            char * pStoredName = Extra_UtilStrsav( Abc_MergeGetBoundaryName(pObj) );
+            st__insert( pName2Driver, pStoredName, (char *)Abc_ObjFanin0(pObj) );
+        }
+    }
+
+    Abc_NtkForEachPi( pNtk2, pObj, i ) {
+        if ( Abc_MergeIsBoundary(pObj) ) {
+            char * pName = Abc_MergeGetBoundaryName(pObj); // 查找时不需要复制
+            if ( st__lookup( pName2Driver, pName, (char **)&pDriver ) ) {
+                st__insert( pBoundaryMap, (char *)pObj, (char *)pDriver );
+            }
+        }
+    }
+
+    // 清理第一轮的 Key
+    st__foreach_item( pName2Driver, gen, (const char **)&pKey, NULL ) ABC_FREE( pKey );
+    st__free_table( pName2Driver );
+    
+    // 方向 2: Ntk2 PO -> Ntk1 PI (反向信号)
+    pName2Driver = st__init_table( strcmp, st__strhash );
+    
+    Abc_NtkForEachPo( pNtk2, pObj, i ) {
+        if ( Abc_MergeIsBoundary(pObj) ) {
+            char * pStoredName = Extra_UtilStrsav( Abc_MergeGetBoundaryName(pObj) );
+            st__insert( pName2Driver, pStoredName, (char *)Abc_ObjFanin0(pObj) );
+        }
+    }
+
+    Abc_NtkForEachPi( pNtk1, pObj, i ) {
+        if ( Abc_MergeIsBoundary(pObj) ) {
+            char * pName = Abc_MergeGetBoundaryName(pObj);
+            if ( st__lookup( pName2Driver, pName, (char **)&pDriver ) ) {
+                st__insert( pBoundaryMap, (char *)pObj, (char *)pDriver );
+            }
+        }
+    }
+
+    st__foreach_item( pName2Driver, gen, (const char **)&pKey, NULL ) ABC_FREE( pKey );
+    st__free_table( pName2Driver );
+}
+
+/**
+ * 跨网表 DFS
+ * 遇到 Boundary PI 时自动跳转到另一个网表
+ */
+static void Abc_MergeGlobalDfs_rec( Abc_Obj_t * pObj, Vec_Ptr_t * vSortedNodes, st__table * pBoundaryMap )
+{
+    Abc_Obj_t * pFanin;
+    int i;
+
+    if ( Abc_NodeIsTravIdCurrent(pObj) ) return;
+
+    // 如果是 Boundary PI，穿过边界
+    if ( Abc_ObjIsPi(pObj) && Abc_MergeIsBoundary(pObj) ) {
+        Abc_Obj_t * pOtherDriver;
+        Abc_NodeSetTravIdCurrent( pObj );
+        if ( st__lookup( pBoundaryMap, (char *)pObj, (char **)&pOtherDriver ) ) {
+            Abc_MergeGlobalDfs_rec( pOtherDriver, vSortedNodes, pBoundaryMap );
+        }
+        return;
+    }
+
+    // 递归扇入
+    Abc_ObjForEachFanin( pObj, pFanin, i ) {
+        Abc_MergeGlobalDfs_rec( pFanin, vSortedNodes, pBoundaryMap );
+    }
+
+    Abc_NodeSetTravIdCurrent( pObj );
+    // 只有逻辑节点需要被复制 (PI已经在开头创建了)
+    if ( Abc_ObjIsNode(pObj) ) {
+        Vec_PtrPush( vSortedNodes, pObj );
+    }
+}
+// --------------------------------------netlist partition endin
+
+
+// --------------------------------------eqn partition begin
 /**Function*************************************************************  
   Synopsis    [Extract critical path subgraph and partition using hMETIS]  
   Description [Complete workflow for timing-driven partitioning]  
@@ -53063,7 +53671,7 @@ int Abc_CommandExtractCriticalPartition( Abc_Frame_t * pAbc, int argc, char ** a
     int c;    
     int fVerbose = 0;    
     int fUseKaHyPar = 0;    // 新增：是否使用 KaHyPar，默认为关  
-        
+    
     // 参数解析    
     Extra_UtilGetoptReset();    
     while ( ( c = Extra_UtilGetopt( argc, argv, "WDokvh" ) ) != EOF )  // 添加 'k'  
@@ -53148,8 +53756,10 @@ int Abc_CommandExtractCriticalPartition( Abc_Frame_t * pAbc, int argc, char ** a
                    Window, FaninDepth, fUseKaHyPar ? "yes" : "no" );    
     }    
         
+
     // 创建时序管理器并计算时序      
-    p = Abc_SclManStart( pLib, pNtk, 0, 0, 0, 0 );      
+    // 拓扑排序网络
+    p = Abc_SclManStart( pLib, pNtk, 0, 0, 0, 0 );
     Abc_SclTimeNtkRecompute( p, NULL, NULL, 0, 0 );      
           
     // 识别并扩展关键路径子图      
@@ -53205,35 +53815,88 @@ Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(
     Vec_Int_t * vExpandedNodes;    
     Abc_Obj_t * pObj;      
     int i, iObjId, nInitialSize, nAfterFanin, nAfterFanout;    
-          
+    
+
     // Step 1: 识别关键输出和节点      
     vPathPos = Abc_SclFindCriticalCoWindow( p, Window );      
-      
-    if ( fVerbose )    
-    {    
-        Abc_Print( 1, "Step 1: Found %d critical outputs (Window=%d%%)\n",       
-                Vec_IntSize(vPathPos), Window );    
+    if ( fVerbose ) 
+    {
+        Abc_Print( 1, "Step 1: Found %d critical outputs (Window=%d%%)\n", 
+                   Vec_IntSize(vPathPos), Window );
+        
+        Abc_Print( 1, "  Critical paths:\n" );
+        
+        // 遍历所有关键输出 (PO)
+        Vec_IntForEachEntry( vPathPos, iObjId, i ) 
+        {
+            pObj = Abc_NtkObj( p->pNtk, iObjId );
+            float fDelay = Abc_SclObjTimeMax( p, pObj );
             
-        // 打印具体的关键输出ID和延迟  
-        Abc_Print( 1, "  Critical output IDs and delays:\n" );    
-        Vec_IntForEachEntry( vPathPos, iObjId, i )    
-        {    
-            pObj = Abc_NtkObj( p->pNtk, iObjId );  
-            SC_Pair * pTime = Abc_SclObjTime( p, pObj );  
-            float fDelay = Abc_SclObjTimeMax( p, pObj );  
+            Abc_Print( 1, "    PO %d(%s): %.2f ps\n", 
+                       iObjId, Abc_ObjName(pObj), fDelay );
             
-            Abc_Print( 1, "    %d", iObjId );  
-            if ( Abc_ObjIsPo(pObj) )    
-                Abc_Print( 1, "(%s)", Abc_ObjName(pObj) );  
-            Abc_Print( 1, ": %.2f ps (rise=%.2f, fall=%.2f)\n",   
-                    fDelay, pTime->rise, pTime->fall );  
-        }    
+            // 计算当前路径允许的 Slack 预算
+            float fSlackThis = Abc_SclReadMaxDelay(p) * Window / 100.0 
+                               - (Abc_SclReadMaxDelay(p) - fDelay);
+            
+            if ( fSlackThis >= 0 ) 
+            {
+                // 分配路径数组
+                Vec_Int_t * vFullPath = Vec_IntAlloc( 100 );
+                
+                // 1. 递归查找关键路径
+                Abc_SclFindCriticalPathFull_rec( p, Abc_ObjFanin0(pObj), 
+                                                 vFullPath, fSlackThis, 0 );
+                
+                // 2. 将当前的 PO 节点追加到路径末尾
+                Vec_IntPush( vFullPath, iObjId );
+                
+                // 3. 打印路径
+                Abc_Print( 1, "      Path: " );
+                
+                int j, iNodeId;
+                int fFirst = 1;
+                
+                Vec_IntForEachEntry( vFullPath, iNodeId, j )
+                {
+                    Abc_Obj_t * pNodeObj = Abc_NtkObj( p->pNtk, iNodeId );
+                    // 【新增】：获取当前节点的延迟
+                    float fNodeTime = Abc_SclObjTimeMax( p, pNodeObj );
+                    
+                    if ( !fFirst ) 
+                        Abc_Print( 1, " -> " );
+                    
+                    // 【修改】：在打印名称的同时打印延迟
+                    if ( Abc_ObjIsCi(pNodeObj) )
+                        Abc_Print( 1, "PI%d(%s:%.2fps)", iNodeId, Abc_ObjName(pNodeObj), fNodeTime );
+                    else if ( Abc_ObjIsCo(pNodeObj) )
+                        Abc_Print( 1, "PO%d(%s:%.2fps)", iNodeId, Abc_ObjName(pNodeObj), fNodeTime );
+                    else
+                        Abc_Print( 1, "N%d(%s:%.2fps)", iNodeId, Abc_ObjName(pNodeObj), fNodeTime );
+                    
+                    fFirst = 0;
+                }
+                Abc_Print( 1, "\n" );
+                
+                // 释放内存
+                Vec_IntFree( vFullPath );
+            }
+        }
     }
     vCriticalNodes = Abc_SclFindCriticalNodeWindow( p, vPathPos, Window, 0 );    
     nInitialSize = Vec_IntSize(vCriticalNodes);    
       
-    if ( fVerbose )  
+    if ( fVerbose )  {
         Abc_Print( 1, "Step 1: Found %d critical nodes\n", nInitialSize );  
+        // 打印关键节点列表
+        int iNodeId;
+        Vec_IntForEachEntry( vCriticalNodes, iNodeId, i ) {
+            Abc_Obj_t * pNodeObj = Abc_NtkObj( p->pNtk, iNodeId );
+            float fNodeTime = Abc_SclObjTimeMax( p, pNodeObj );
+            Abc_Print( 1, "  Node %d (%s: %.2f ps)\n", 
+                       iNodeId, Abc_ObjName(pNodeObj), fNodeTime );
+        }
+    }
           
     // Step 2: 扩展到完整的扇入锥      
     vExpandedNodes = Vec_IntDup( vCriticalNodes );      
@@ -53273,6 +53936,61 @@ Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(
     Vec_IntFree( vCriticalNodes );      
           
     return vExpandedNodes;      
+}
+
+/**Function*************************************************************  
+ * Synopsis    [Recursively find the full critical path from a given node]
+ *  Description [This function traces back from a given node to the primary inputs,
+ *                following the path of maximum arrival times to construct the critical path.]
+ ******************************************************************/
+void Abc_SclFindCriticalPathFull_rec( SC_Man * p, Abc_Obj_t * pObj, 
+                                      Vec_Int_t * vPath, float fSlack, int fDept ) 
+{
+    // 1. Base Case: 如果到达 PI (Primary Input) 或 Latch Output，直接加入路径并返回
+    if ( Abc_ObjIsCi(pObj) ) 
+    { 
+        Vec_IntPush( vPath, Abc_ObjId(pObj) ); 
+        return; 
+    }
+    
+    // 确保对象是内部节点
+    assert( Abc_ObjIsNode(pObj) );
+    
+    // 2. 寻找由于它是最关键路径，我们需要找到导致当前节点延迟的那个“罪魁祸首”Fanin
+    //    策略：寻找 Arrival Time 最大的 Fanin
+    Abc_Obj_t * pNext;
+    Abc_Obj_t * pMaxFanin = NULL;
+    float fMaxArr = -1.0;
+    int i;
+    
+    Abc_ObjForEachFanin( pObj, pNext, i )
+    {
+        // 获取该 Fanin 的 Arrival Time
+        // 注意：Abc_SclObjTimeMax 返回的是该节点的最大到达时间
+        float fArr = Abc_SclObjTimeMax(p, pNext);
+        
+        // 更新最大值，记录对应的 Fanin
+        if ( pMaxFanin == NULL || fArr > fMaxArr ) 
+        {
+            fMaxArr = fArr;
+            pMaxFanin = pNext;
+        }
+    }
+    
+    // 3. 递归步骤：只针对那个导致最大延迟的 Fanin 进行回溯
+    if ( pMaxFanin != NULL )
+    {
+        // 这里的 Slack 传递逻辑简化了：
+        // 因为我们选的是 Max Arrival Path，所以我们沿着最差路径走，
+        // 将当前的 fSlack 继续透传下去即可（或者根据具体模型减去 Gate Delay，
+        // 但为了追踪最长路径，直接追踪 Max Fanin 即可保证拓扑正确性）。
+        // 只有当 Fanin 有效时才递归
+        Abc_SclFindCriticalPathFull_rec( p, pMaxFanin, vPath, fSlack, fDept );
+    }
+    
+    // 4. 将当前节点加入路径 (后序加入，这样 vPath 里的顺序是 PI -> ... -> PO)
+    //    (注：因为你的主函数用了 Vec_IntReverseOrder，所以这里 Push 的顺序正好)
+    Vec_IntPush( vPath, Abc_ObjId(pObj) );
 }
 
 /**Function*************************************************************  
@@ -53952,6 +54670,9 @@ void Abc_SclGenerateHypergraph(
     *peptr = eptr;
     *peind = eind;
 }
+
+// --------------------------------------eqn partition endin
+
 // --------------------------------------- KeyTimingPath endin------------------------------------
 
 // ----------------------------------------------------------------------------------#
