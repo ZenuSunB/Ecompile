@@ -53815,7 +53815,6 @@ Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(
     Vec_Int_t * vExpandedNodes;    
     Abc_Obj_t * pObj;      
     int i, iObjId, nInitialSize, nAfterFanin, nAfterFanout;    
-    
 
     // Step 1: 识别关键输出和节点      
     vPathPos = Abc_SclFindCriticalCoWindow( p, Window );      
@@ -53824,79 +53823,67 @@ Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(
         Abc_Print( 1, "Step 1: Found %d critical outputs (Window=%d%%)\n", 
                    Vec_IntSize(vPathPos), Window );
         
-        Abc_Print( 1, "  Critical paths:\n" );
+        // 1. 复制一份 vPathPos，以免破坏原始数据
+        //    我们需要在这个副本上进行“查找并移除”的操作
+        Vec_Int_t * vCopy = Vec_IntDup( vPathPos );
         
-        // 遍历所有关键输出 (PO)
-        Vec_IntForEachEntry( vPathPos, iObjId, i ) 
+        int k, i, iObjId, iBestIdx;
+        float fMaxDelay, fDelay;
+        Abc_Obj_t * pObj;
+
+        // 2. 循环最多 10 次 (或者直到数组为空)
+        for ( k = 0; k < 10 && Vec_IntSize(vCopy) > 0; k++ )
         {
-            pObj = Abc_NtkObj( p->pNtk, iObjId );
-            float fDelay = Abc_SclObjTimeMax( p, pObj );
-            
-            Abc_Print( 1, "    PO %d(%s): %.2f ps\n", 
-                       iObjId, Abc_ObjName(pObj), fDelay );
-            
-            // 计算当前路径允许的 Slack 预算
-            float fSlackThis = Abc_SclReadMaxDelay(p) * Window / 100.0 
-                               - (Abc_SclReadMaxDelay(p) - fDelay);
-            
-            if ( fSlackThis >= 0 ) 
+            fMaxDelay = -1.0;
+            iBestIdx = -1;
+
+            // 2.1 内层循环：遍历当前剩余的所有 PO，找到 Delay 最大的那个
+            Vec_IntForEachEntry( vCopy, iObjId, i )
             {
-                // 分配路径数组
-                Vec_Int_t * vFullPath = Vec_IntAlloc( 100 );
-                
-                // 1. 递归查找关键路径
-                Abc_SclFindCriticalPathFull_rec( p, Abc_ObjFanin0(pObj), 
-                                                 vFullPath, fSlackThis, 0 );
-                
-                // 2. 将当前的 PO 节点追加到路径末尾
-                Vec_IntPush( vFullPath, iObjId );
-                
-                // 3. 打印路径
-                Abc_Print( 1, "      Path: " );
-                
-                int j, iNodeId;
-                int fFirst = 1;
-                
-                Vec_IntForEachEntry( vFullPath, iNodeId, j )
+                pObj = Abc_NtkObj( p->pNtk, iObjId );
+                fDelay = Abc_SclObjTimeMax( p, pObj );
+
+                if ( fDelay > fMaxDelay )
                 {
-                    Abc_Obj_t * pNodeObj = Abc_NtkObj( p->pNtk, iNodeId );
-                    // 【新增】：获取当前节点的延迟
-                    float fNodeTime = Abc_SclObjTimeMax( p, pNodeObj );
-                    
-                    if ( !fFirst ) 
-                        Abc_Print( 1, " -> " );
-                    
-                    // 【修改】：在打印名称的同时打印延迟
-                    if ( Abc_ObjIsCi(pNodeObj) )
-                        Abc_Print( 1, "PI%d(%s:%.2fps)", iNodeId, Abc_ObjName(pNodeObj), fNodeTime );
-                    else if ( Abc_ObjIsCo(pNodeObj) )
-                        Abc_Print( 1, "PO%d(%s:%.2fps)", iNodeId, Abc_ObjName(pNodeObj), fNodeTime );
-                    else
-                        Abc_Print( 1, "N%d(%s:%.2fps)", iNodeId, Abc_ObjName(pNodeObj), fNodeTime );
-                    
-                    fFirst = 0;
+                    fMaxDelay = fDelay;
+                    iBestIdx = i; // 记录它在 vCopy 中的下标
                 }
-                Abc_Print( 1, "\n" );
+            }
+
+            // 2.2 打印找到的最大值
+            if ( iBestIdx != -1 )
+            {
+                int iBestObjId = Vec_IntEntry( vCopy, iBestIdx );
+                pObj = Abc_NtkObj( p->pNtk, iBestObjId );
                 
-                // 释放内存
-                Vec_IntFree( vFullPath );
+                Abc_Print( 1, "  Critical paths endpoint PO %d(%s): %.2f ps\n", 
+                           iBestObjId, Abc_ObjName(pObj), fMaxDelay );
+
+                // 2.3 核心技巧：从 vCopy 中移除已打印的这个元素
+                //     方法是将最后一个元素覆盖到当前位置，然后数组长度减 1
+                //     (顺序不重要，这样删除是 O(1) 的)
+                Vec_IntWriteEntry( vCopy, iBestIdx, Vec_IntEntryLast(vCopy) );
+                Vec_IntShrink( vCopy, Vec_IntSize(vCopy) - 1 );
             }
         }
+
+        // 3. 释放副本
+        Vec_IntFree( vCopy );
     }
     vCriticalNodes = Abc_SclFindCriticalNodeWindow( p, vPathPos, Window, 0 );    
     nInitialSize = Vec_IntSize(vCriticalNodes);    
       
-    if ( fVerbose )  {
-        Abc_Print( 1, "Step 1: Found %d critical nodes\n", nInitialSize );  
-        // 打印关键节点列表
-        int iNodeId;
-        Vec_IntForEachEntry( vCriticalNodes, iNodeId, i ) {
-            Abc_Obj_t * pNodeObj = Abc_NtkObj( p->pNtk, iNodeId );
-            float fNodeTime = Abc_SclObjTimeMax( p, pNodeObj );
-            Abc_Print( 1, "  Node %d (%s: %.2f ps)\n", 
-                       iNodeId, Abc_ObjName(pNodeObj), fNodeTime );
-        }
-    }
+    // if ( fVerbose )  {
+    //     Abc_Print( 1, "Step 1: Found %d critical nodes\n", nInitialSize );  
+    //     // 打印关键节点列表
+    //     int iNodeId;
+    //     Vec_IntForEachEntry( vCriticalNodes, iNodeId, i ) {
+    //         Abc_Obj_t * pNodeObj = Abc_NtkObj( p->pNtk, iNodeId );
+    //         float fNodeTime = Abc_SclObjTimeMax( p, pNodeObj );
+    //         Abc_Print( 1, "  Node %d (%s: %.2f ps)\n", 
+    //                    iNodeId, Abc_ObjName(pNodeObj), fNodeTime );
+    //     }
+    // }
           
     // Step 2: 扩展到完整的扇入锥      
     vExpandedNodes = Vec_IntDup( vCriticalNodes );      

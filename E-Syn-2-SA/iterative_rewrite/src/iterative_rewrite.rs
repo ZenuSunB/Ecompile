@@ -275,9 +275,19 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
         if config.use_subgraph {  
             // ------------------------- 拆分子图 -------------------------  
             let split_start = Instant::now();  
-            println!("{}", "进行关键路径子图拆分".cyan());   
-            let abc_command = format!("read -m {}/best.v; topo; extract_critical_partition_netlist -W 5 -D 5 -o {}/subgraphs/;", config.work_dir.display(), config.work_dir.display());  
-            call_abc_external_with_mode_with_command(&abc_command, None);  
+            println!("{}", "进行关键路径子图拆分...".cyan());   
+            let abc_command = format!("read -m {}/best.v; topo; extract_critical_partition_netlist -v -W 5 -D 5 -o {}/subgraphs/;", config.work_dir.display(), config.work_dir.display());  
+            match call_abc_external_with_mode_with_command(&abc_command, Some("critic_po")) { 
+                Ok((_, critic_po_mesg)) => {  
+                    // 对critic_po_mesg按\n分行打印
+                    for line in critic_po_mesg.lines() {
+                        println!("  >> [关键路径] {}", line);
+                    }
+                }  
+                Err(e) => {  
+                    return Err(anyhow::anyhow!("ABC 拆分子图失败: {}", e));  
+                }  
+            }  
             let split_elapsed = split_start.elapsed();  
             println!("  >> [统计] 拆分子图netlist IO时间: {}", format!("{:?}", split_elapsed).yellow());  
             
@@ -326,7 +336,7 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
         // ---------------------------- 4.3 提取合并阶段 ----------------------------  
         if config.use_subgraph {  
             let io_start = Instant::now();  
-            println!("{}", "进行关键路径子图合并".cyan());   
+            println!("{}", "进行关键路径子图合并...".cyan());   
             // ------------------------- 调用abc将改写后的.v网表和非关键路径子图合并为完整网表，并覆盖rewrite_result.v
             let abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
             let mode = Some(config.rewrite_mode.as_str());  
@@ -361,17 +371,22 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
             
         // ---------------------------- 4.5 检查是否改进 ----------------------------    
         if current_cost < best_cost { 
+            let mut improv_msg;
             if best_cost == f64::MAX {
-                println!("{} 首次提取，成本: {:.2}", "✓".green(), current_cost);
+                improv_msg = format!(
+                    "✓ 首次提取，成本: {:.2}",      
+                    current_cost    
+                );
             } else {        
-                let improv_msg = format!(
+                improv_msg = format!(
                     "✓ 改进: {:.2}% ({:.2} -> {:.2})",      
                     (best_cost - current_cost) / best_cost * 100.0,    
                     best_cost,    
                     current_cost    
                 );
-                println!("{}", improv_msg.green().bold());    
             }
+            println!("{}", improv_msg.green().bold());    
+
             // 保存当前最佳结果到工作目录
             let rewrite_v_path = config.work_dir.join("rewrite_result.v");
             let rewrite_eqn_path = config.work_dir.join("rewrite_result.eqn");
@@ -685,8 +700,10 @@ fn perform_extraction(
                     config.work_dir.clone(),      
                 )      
             );      
-                  
-            let example_eqn_path = config.work_dir.join("circuit0_opt.eqn");    
+            let mut example_eqn_path = config.work_dir.join("circuit0_opt.eqn");    
+            if config.use_subgraph {
+                example_eqn_path = config.work_dir.join("subgraphs").join("subgraph_0.eqn");    
+            }
             let start = Instant::now();    
             let result = extract_result_par(      
                 &extractor,      

@@ -105,30 +105,6 @@ pub fn call_abc_external_with_mode(
 }
 
 
-// pub fn call_abc_external_with_mode_with_command(
-//     command: &str,      // abc综合算子
-// ) -> Option<bool> {
-
-//     // 1. ABC 脚本构建 
-//     let script = format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; {cmd};",
-//         cmd = command,
-//     ); 
-
-//     // 2. 运行abc和解析延迟
-//     let out = Command::new("abc")
-//         .args(["-c", &script])
-//         .stdout(Stdio::piped())
-//         .stderr(Stdio::piped())
-//         .output()
-//         .ok()?; 
-
-//     if !out.status.success() {
-//         return Some(false);
-//     }
-    
-//     return Some(true);
-// }
-
 pub fn call_abc_external_with_mode_with_command(  
     command: &str,      // abc综合算子  
     mode: Option<&str>, // 修正：添加 & 符号  
@@ -164,7 +140,13 @@ pub fn call_abc_external_with_mode_with_command(
                 Some(area) => Ok((area, String::new())),
                 None => Err("failed to parse area".into()),  
             }  
-        }  
+        }
+        Some("critic_po") => {
+            match parse_critic_po(&stdout) {
+                Some(critic_po) => Ok((0.0, critic_po)),
+                None => Err("failed to parse critical paths endpoint".into()),
+            }
+        }
         _ => {  
             // mode 为 None 或其他值时，不提取指标  
             Ok((0.0, String::new()))  
@@ -251,6 +233,29 @@ pub fn parse_area_external(text: &str) -> Option<f32> {
         }  
     }  
     None  
+}
+
+pub fn parse_critic_po(text: &str) -> Option<String> {
+    // 这里的正则匹配整行关键信息：
+    // Critical paths endpoint PO   -> 固定前缀
+    // \s+\d+                       -> 空格 + ID (如 257)
+    // \(.*?\)                      -> (信号名)，非贪婪匹配
+    // :\s+                         -> 冒号 + 空格
+    // [\d\.]+                      -> 延迟数值 (如 140693.58)
+    // \s+\w+                       -> 单位 (如 ps)
+    let re = Regex::new(r"Critical paths endpoint PO\s+\d+\(.*\):\s+[\d\.]+\s+\w+").unwrap();
+
+    // find_iter 会返回所有匹配到的子串 (Match对象)
+    let matches: Vec<&str> = re.find_iter(text)
+        .map(|m| m.as_str()) // 获取匹配到的整行文本
+        .collect();
+
+    if matches.is_empty() {
+        None
+    } else {
+        // 将所有找到的行用换行符拼接，方便打印
+        Some(matches.join("\n"))
+    }
 }
 
 

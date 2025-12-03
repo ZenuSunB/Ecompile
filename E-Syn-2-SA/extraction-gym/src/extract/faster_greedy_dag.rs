@@ -238,9 +238,28 @@ impl MostlyUniquePriorityQueue {
         self.queue.push(Reverse((cost, node_id.clone())));  
     }  
   
-    pub fn pop(&mut self) -> Option<NodeId> {  
-        let res = self.queue.pop().map(|Reverse(t)| t.1);  
-        res.as_ref().map(|node_id| self.set.remove(&node_id));  
-        res  
-    }  
+    // pub fn pop(&mut self) -> Option<NodeId> {  
+    //     let res = self.queue.pop().map(|Reverse(t)| t.1);  
+    //     res.as_ref().map(|node_id| self.set.remove(&node_id));  
+    //     res  
+    // }  
+
+    // 【修改】修复了 pop 的逻辑
+    pub fn pop(&mut self) -> Option<NodeId> {
+        // 循环直到找到一个有效的节点，或者队列为空
+        while let Some(Reverse((cost, node_id))) = self.queue.pop() {
+            match self.set.get(&node_id) {
+                // 只有当队列出来的 cost 等于 set 中记录的最新 cost 时，才是有效任务
+                Some(&current_cost) if current_cost == cost => {
+                    self.set.remove(&node_id);
+                    return Some(node_id);
+                }
+                // 如果 set 里没有这个节点，或者 set 里的 cost 比当前更优（更小），
+                // 说明这是一条过期的记录，直接丢弃，继续下一轮循环
+                _ => continue,
+            }
+        }
+        None
+    }
+
 }

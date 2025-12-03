@@ -3,7 +3,7 @@ readonly LIB_FILE="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_c
 EXTRACTIONS=("fastest-greedy-delay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
 work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works"
 target_dir="EPFL"
-target_eqn="arbiter.eqn"
+target_eqn="adder.eqn"
 target="${target_dir}/${target_eqn}"
 mode="delay"
 extraction_mode=${EXTRACTIONS[0]}
@@ -24,7 +24,7 @@ readonly ABC_AREA_SCRIPT="strash; \
                           balance; resub; rewrite; \
                           fraig_store; \
                           dchoice; map -a; strash; \
-                          dchoice; map -a; mfs;"
+                          dchoice; map -a; mfs3 -a;"
 
 if [ "${mode}" == "delay" ]; then
     ABC_SCRIPT=${ABC_DELAY_SCRIPT}
@@ -39,6 +39,7 @@ else
 fi
 
 abc -c "read_scl ${LIB_FILE};read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/${target}; \
+        short_names; \
         ${ABC_SCRIPT}; \
         write ${work_dir}/best.v; \
         strash; \
@@ -54,8 +55,8 @@ abc -c "read_scl ${LIB_FILE};read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/E
 #         --ref-eqn ${work_dir}/ref.eqn \
 #         --extract-mode random-sim-ann-based-faster-bottom-up-fast-par \
 #         --rewrite-mode $rewrite_mode \
-#         --saturate-times 100 \
-#         --ann-iterations 10 \
+#         --saturate-times 50 \
+#         --ann-iterations 20 \
 #         --outer-iterations 1 \
 #         --node-limit-ratio 50
 
@@ -66,7 +67,7 @@ abc -c "read_scl ${LIB_FILE};read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/E
         --ref-eqn ${work_dir}/ref.eqn \
         --rewrite-mode $rewrite_mode \
         --extract-mode $extraction_mode \
-        --saturate-times 10 \
+        --saturate-times 50 \
         --ann-iterations 2 \
         --outer-iterations 10 \
         --node-limit-ratio 5 \
