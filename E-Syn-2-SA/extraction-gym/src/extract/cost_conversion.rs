@@ -13,9 +13,7 @@ use crate::extract::circuit_conversion::build_eqns_pipeline;
 use crate::extract::circuit_conversion::build_eqns_pipeline_light;
 use regex::Regex;  
 use rayon::iter::IntoParallelIterator;
-use rand::distributions::WeightedIndex;
 use rayon::iter::ParallelIterator;
-use rayon::prelude::*;
 use std::sync::atomic::Ordering;
 use crate::extract::faster_bottom_up::VERILOG_COUNTER;
 use std::process::Command;
@@ -47,10 +45,11 @@ pub fn call_abc_external_delay(
     //在这里传入默认参数 "delay"
     call_abc_external_with_mode(eqn, work_dir, "delay")
 }
+
 // 2. 将核心逻辑移动到这个新函数中，它接受 mode 参数
 pub fn call_abc_external_with_mode(
     eqn: &str,
-    work_dir: PathBuf, // 注意：如果这个参数没用到，可以考虑去掉，或者在这个函数里用 _work_dir 忽略警告
+    _work_dir: PathBuf, // 注意：如果这个参数没用到，可以考虑去掉，或者在这个函数里用 _work_dir 忽略警告
     mode: &str,       // 新增参数
 ) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
     
@@ -105,43 +104,73 @@ pub fn call_abc_external_with_mode(
     }
 }
 
-// pub fn call_abc_external_area(  
-//     eqn: &str,  
-//     work_dir: PathBuf,  // 新增参数  
-// ) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {  
-//     // 1. EQN 文件写入 /dev/shm  
-//     let mut file = NamedTempFile::new_in("/dev/shm")?;      
-//     file.write_all(eqn.as_bytes())?;      
-//     let path = file.path();  
-      
-//     // 2. Verilog 文件也写入 /dev/shm (修改这里)  
-//     let idx = VERILOG_COUNTER.fetch_add(1, Ordering::SeqCst);    
-//     let vout = PathBuf::from("/dev/shm").join(format!("tmp_{idx}.v"));  // 改为 /dev/shm  
-      
-//     // 3. ABC 脚本需要包含 write 命令  
-//     let script = format!(    
-//         "read_eqn {p}; read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; strash; dch; map; topo; upsize; dnsize; stime; write {v}",  
-//         p = path.display(),  
-//         v = vout.display(),
-//     );  
-      
-//     /* 3-4. 运行abc和解析延迟 (保持不变) ------------------------------------ */  
-//     let out = Command::new("abc")  
-//         .args(["-c", &script])  
-//         .stdout(Stdio::piped())  
-//         .stderr(Stdio::piped())  
-//         .output()?;  
-      
-//     let stdout = String::from_utf8_lossy(&out.stdout);  
-//     if !out.status.success() {  
-//         return Err(format!("abc exited with {}", out.status).into());  
+
+// pub fn call_abc_external_with_mode_with_command(
+//     command: &str,      // abc综合算子
+// ) -> Option<bool> {
+
+//     // 1. ABC 脚本构建 
+//     let script = format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; {cmd};",
+//         cmd = command,
+//     ); 
+
+//     // 2. 运行abc和解析延迟
+//     let out = Command::new("abc")
+//         .args(["-c", &script])
+//         .stdout(Stdio::piped())
+//         .stderr(Stdio::piped())
+//         .output()
+//         .ok()?; 
+
+//     if !out.status.success() {
+//         return Some(false);
 //     }
-      
-//     match parse_area_external(&stdout) {  
-//         Some(area) => Ok((area, vout.to_string_lossy().to_string())),  // 返回完整路径  
-//         None => Err("failed to parse area".into()),  
-//     }  
+    
+//     return Some(true);
 // }
+
+pub fn call_abc_external_with_mode_with_command(  
+    command: &str,      // abc综合算子  
+    mode: Option<&str>, // 修正：添加 & 符号  
+) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {  
+      
+    // 1. ABC 脚本构建   
+    let script = format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; {cmd};",  
+        cmd = command,  
+    );   
+      
+    // 2. 运行abc  
+    let out = Command::new("abc")  
+        .args(["-c", &script])  
+        .stdout(Stdio::piped())  
+        .stderr(Stdio::piped())  
+        .output()?;  
+  
+    let stdout = String::from_utf8_lossy(&out.stdout);  
+    if !out.status.success() {  
+        return Err(format!("abc exited with {}", out.status).into());  
+    }  
+      
+    // 3. 根据 mode 决定是否提取指标  
+    match mode {  
+        Some("node_depth_cost") => {  
+            match parse_delay_external(&stdout) {  
+                Some(ps) => Ok((ps, String::new())),
+                None => Err("failed to parse delay".into()),  
+            }  
+        }  
+        Some("node_sum_cost") => {  
+            match parse_area_external(&stdout) {  
+                Some(area) => Ok((area, String::new())),
+                None => Err("failed to parse area".into()),  
+            }  
+        }  
+        _ => {  
+            // mode 为 None 或其他值时，不提取指标  
+            Ok((0.0, String::new()))  
+        }  
+    }  
+}
 
 pub fn call_abc(eqn_content: &str) -> Result<f32, Box<dyn std::error::Error>> {
     let mut temp_file = NamedTempFile::new()?;

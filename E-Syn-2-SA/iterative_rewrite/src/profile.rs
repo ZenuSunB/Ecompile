@@ -14,8 +14,7 @@ use crate::iterative_rewrite::parse_node_to_prop;
 use crate::iterative_rewrite::calculate_egraph_depth;
 use crate::iterative_rewrite::read_eqn_to_egraph;
 use crate::iterative_rewrite::serialize_egraph_with_costs_fast_json;
-use crate::iterative_rewrite::saturate_with_subgraph;
-use crate::iterative_rewrite::saturate_full_circuit;
+use crate::iterative_rewrite::saturate_circuit;
 use crate::iterative_rewrite::extract_best_circuit;
 use crate::iterative_rewrite::TopologyDistanceMethod;
 
@@ -394,11 +393,7 @@ pub fn run_iterative_rewrite_profile(
         println!("{}", "开始饱和阶段...".cyan());  
         let saturation_start = Instant::now();  
           
-        let (saturated, rewrite_dur, rewrite_report) = if config.use_subgraph {  
-            saturate_with_subgraph(&current_egraph, &current_roots, &rules, &config)?  
-        } else {  
-            saturate_full_circuit(&current_egraph, &current_roots, &rules, &config)?  
-        };  
+        let (saturated, rewrite_dur, rewrite_report) = saturate_circuit(&current_egraph, &current_roots, &rules, &config)?;  
           
         let saturation_time = saturation_start.elapsed();  
         stats.rewrite_time += rewrite_dur;  

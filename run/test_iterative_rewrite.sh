@@ -1,8 +1,9 @@
 readonly OLD_SCRIPT="if -K 6 -g -C 8; st; dch; map; st; dch; map; st; dch; map; st; dch; map; topo; upsize; dnsize;"  
 readonly LIB_FILE="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl"
 EXTRACTIONS=("fastest-greedy-delay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
+work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works"
 target_dir="EPFL"
-target_eqn="sqrt.eqn"
+target_eqn="arbiter.eqn"
 target="${target_dir}/${target_eqn}"
 mode="delay"
 extraction_mode=${EXTRACTIONS[0]}
@@ -11,7 +12,7 @@ readonly ABC_DELAY_SCRIPT="strash; \
                      if -K 6 -g -C 8; strash; \
                      dchoice; map; strash; \
                      dchoice; map; strash; \
-                     dchoice; map; strash;"
+                     dchoice; map;"
 
 # area-oriented synthesis flow
 readonly ABC_AREA_SCRIPT="strash; \
@@ -23,7 +24,7 @@ readonly ABC_AREA_SCRIPT="strash; \
                           balance; resub; rewrite; \
                           fraig_store; \
                           dchoice; map -a; strash; \
-                          dchoice; map -a; mfs; strash;"
+                          dchoice; map -a; mfs;"
 
 if [ "${mode}" == "delay" ]; then
     ABC_SCRIPT=${ABC_DELAY_SCRIPT}
@@ -38,21 +39,19 @@ else
 fi
 
 abc -c "read_scl ${LIB_FILE};read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/${target}; \
+        ${ABC_SCRIPT}; \
+        write ${work_dir}/best.v; \
         strash; \
-        ${ABC_SCRIPT} \
-        st; \
-        write_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/ori.eqn; \
-        st; \
+        write_eqn ${work_dir}/ori.eqn; \
+        strash; \
         ${ABC_EVAL}"
 
 
-# cp /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/ori.eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/ref.eqn
-
 # E-morphic
 # /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
-#         --input /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/ori.eqn  \
-#         --work-dir /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works \
-#         --ref-eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/ref.eqn \
+#         --input ${work_dir}/ori.eqn  \
+#         --work-dir ${work_dir} \
+#         --ref-eqn ${work_dir}/ref.eqn \
 #         --extract-mode random-sim-ann-based-faster-bottom-up-fast-par \
 #         --rewrite-mode $rewrite_mode \
 #         --saturate-times 100 \
@@ -62,19 +61,20 @@ abc -c "read_scl ${LIB_FILE};read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/E
 
 # Ecompile
 /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
-        --input /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/ori.eqn  \
-        --work-dir /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works \
-        --ref-eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/ref.eqn \
+        --input ${work_dir}/ori.eqn  \
+        --work-dir ${work_dir} \
+        --ref-eqn ${work_dir}/ref.eqn \
         --rewrite-mode $rewrite_mode \
         --extract-mode $extraction_mode \
-        --saturate-times 200 \
+        --saturate-times 10 \
         --ann-iterations 2 \
         --outer-iterations 10 \
-        --node-limit-ratio 40
+        --node-limit-ratio 5 \
+        --use-subgraph
 
-abc -c "read_scl ${LIB_FILE}; read -m /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/best.v; stime; ps"
+abc -c "read_scl ${LIB_FILE}; read -m ${work_dir}/best.v; stime; ps; st; write_eqn ${work_dir}/best4cec.eqn;"
 
-abc -c "cec /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/ori.eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/best.eqn"
+abc -c "cec ${work_dir}/ori.eqn ${work_dir}/best4cec.eqn"
 
 # 从ALL_RESULTS_CSV文件中提取${target_dir}_${target_eqn}（注意target_eqn中的.eqn删除）所在的行输出出来，
 # 注意输出行也得包括mode关键字。提取出来后，按","分割，并打印标题行，标题行为：circuit,tool,mode,area,delay,depth,gates,status,runtime_sec,timestamp

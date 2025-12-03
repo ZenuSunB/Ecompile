@@ -30,6 +30,7 @@ use extraction_gym::extract::faster_greedy_dag::FasterGreedyDagExtractor;
 use extraction_gym::extract::fastest_delay_greedy::FastestDelayGreedyExtractor;  
 use extraction_gym::extract::cost_conversion::call_abc_external_area;
 use extraction_gym::extract::cost_conversion::call_abc_external_delay;
+use extraction_gym::extract::cost_conversion::call_abc_external_with_mode_with_command;
 use extraction_gym::extract::circuit_conversion::build_eqns_pipeline_light;  
 
 // 从 egraph_serialize 导入
@@ -195,18 +196,52 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
     let total_start_time = Instant::now();
     let mut stats = RewriteStats::default(); // 初始化统计信息的结构体
 
-    // 0. 创建并清理工作目录  
-    println!("{} {:?}", "准备工作目录:".cyan(), config.work_dir);  
-    if config.work_dir.exists() {  
-        std::fs::remove_dir_all(&config.work_dir)  
-            .context("清理旧工作目录失败")?;  
-    }  
-    std::fs::create_dir_all(&config.work_dir)  
-        .context("创建工作目录失败")?;  
-    println!("{} {:?}", "工作目录已准备:".cyan(), config.work_dir);  
-    println!("{} {:?}", "读取初始 EQN 文件:".cyan(), config.input_eqn);    
-        
-    // 1. 读取初始电路
+    // ---------------------------- 0. 创建并清理工作目录  ----------------------------
+    // 不要清理干净，留下工作目录中的 best.v 和 ori.eqn 供后续使用
+    println!("{} {:?}", "准备工作目录:".cyan(), config.work_dir);
+
+    // 先在内存中保留要保留的文件内容（如果存在）
+    let mut preserved_best: Option<Vec<u8>> = None;
+    let mut preserved_ori: Option<Vec<u8>> = None;
+    if config.work_dir.exists() {
+        let best_path = config.work_dir.join("best.v");
+        let ori_path = config.work_dir.join("ori.eqn");
+        if best_path.exists() {
+            preserved_best = Some(
+                std::fs::read(&best_path)
+                    .context(format!("读取要保留的文件 {:?} 失败", best_path))?,
+            );
+            println!("  保留文件: {:?}", best_path);
+        }
+        if ori_path.exists() {
+            preserved_ori = Some(
+                std::fs::read(&ori_path)
+                    .context(format!("读取要保留的文件 {:?} 失败", ori_path))?,
+            );
+            println!("  保留文件: {:?}", ori_path);
+        }
+        std::fs::remove_dir_all(&config.work_dir)
+            .context("清理旧工作目录失败")?;
+    }
+    // 重新创建工作目录
+    std::fs::create_dir_all(&config.work_dir)
+        .context("创建工作目录失败")?;
+    // 将先前保留的文件写回到工作目录（如果有的话）
+    if let Some(bytes) = preserved_best {
+        let best_path = config.work_dir.join("best.v");
+        std::fs::write(&best_path, &bytes)
+            .context(format!("恢复保留文件 {:?} 失败", best_path))?;
+        println!("  恢复保留文件: {:?}", best_path);
+    }
+    if let Some(bytes) = preserved_ori {
+        let ori_path = config.work_dir.join("ori.eqn");
+        std::fs::write(&ori_path, &bytes)
+            .context(format!("恢复保留文件 {:?} 失败", ori_path))?;
+        println!("  恢复保留文件: {:?}", ori_path);
+    }
+    println!("{} {:?}", "工作目录已准备:".cyan(), config.work_dir);
+    println!("{} {:?}", "读取初始 EQN 文件:".cyan(), config.input_eqn);
+    // ---------------------------- 1. 读取初始电路.eqn ----------------------------
     let io_start = Instant::now();
     let circuit0_opt_path = config.work_dir.join("circuit0_opt.eqn");
     std::fs::copy(&config.input_eqn, &circuit0_opt_path)
@@ -217,37 +252,61 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
     stats.io_time = io_start.elapsed(); // 记录 IO 时间
     println!("初始文件加载耗时: {}", format!("{:?}", stats.io_time).yellow());
 
-    // 2. 生成重写规则    
+    // ---------------------------- 2. 加载重写规则 ----------------------------
     let rules = make_rules();    
     println!("加载了 {} 条重写规则", rules.len().to_string().yellow());    
         
-    // 3. 初始化最佳成本    
+    // ---------------------------- 3. 初始化最佳成本 ----------------------------
     let mut best_cost = f64::MAX;    
     let mut best_egraph = current_egraph.clone();    
     let mut best_roots = current_roots.clone();    
     let mut best_depth = f64::MAX;  
     let mut profile_records = Vec::<RewriteProfileRecord>::new();
 
-    // 4. 迭代循环    
+    // ---------------------------- 4. 迭代循环 ----------------------------
     for outer_iter in 0..config.outer_iterations {    
         profile_records.push(RewriteProfileRecord::default()); // 为每轮迭代初始化一个记录
 
         let iter_start_time = Instant::now();
         let header = format!("\n========== 外层迭代 {}/{} ==========", outer_iter + 1, config.outer_iterations);
         println!("{}", header.blue().bold());    
+
+        // ---------------------------- 4.0 判断是否进行子图改写 ----------------------------
+        if config.use_subgraph {  
+            // ------------------------- 拆分子图 -------------------------  
+            let split_start = Instant::now();  
+            println!("{}", "进行关键路径子图拆分".cyan());   
+            let abc_command = format!("read -m {}/best.v; topo; extract_critical_partition_netlist -W 5 -D 5 -o {}/subgraphs/;", config.work_dir.display(), config.work_dir.display());  
+            call_abc_external_with_mode_with_command(&abc_command, None);  
+            let split_elapsed = split_start.elapsed();  
+            println!("  >> [统计] 拆分子图netlist IO时间: {}", format!("{:?}", split_elapsed).yellow());  
             
-        // 4.1 饱和阶段    
+            // ------------------------- 转换子图 -------------------------  
+            let convert_start = Instant::now();  
+            let abc_command = format!("read -m {}/subgraphs/subgraph_0.v; strash; write_eqn {}/subgraphs/subgraph_0.eqn", config.work_dir.display(), config.work_dir.display());  
+            call_abc_external_with_mode_with_command(&abc_command, None);  
+            let convert_elapsed = convert_start.elapsed();  
+            println!("  >> [统计] 转换子图eqn IO时间: {}", format!("{:?}", convert_elapsed).yellow());  
+            
+            // ------------------------- 读取子图 -------------------------  
+            let read_start = Instant::now();  
+            let subgraph_eqn_path = config.work_dir.join("subgraphs").join("subgraph_0.eqn");  
+            let (subgraph_egraph, subgraph_root_ids) = read_eqn_to_egraph(&subgraph_eqn_path)      
+                .context("读取子图 EQN 文件失败")?;  
+            current_egraph = subgraph_egraph;  
+            current_roots = subgraph_root_ids.iter().map(|&id| Id::from(id)).collect();  
+            let read_elapsed = read_start.elapsed();  
+            
+            // 累计总IO时间  
+            stats.io_time += split_elapsed + convert_elapsed + read_elapsed;  
+            println!("  >> [统计] 读取子图eqn IO时间: {}", format!("{:?}", read_elapsed).yellow());  
+        }
+
+        // ---------------------------- 4.1 饱和阶段 ----------------------------
         println!("{}", "开始饱和阶段...".cyan());    
-        
-        // 注意：这里 saturate 函数现在返回 (SaturatedResult, Duration, Report)
-        let (saturated, rewrite_dur, rewrite_report) = if config.use_subgraph {    
-            saturate_with_subgraph(&current_egraph, &current_roots, &rules, &config)?    
-        } else {    
-            saturate_full_circuit(&current_egraph, &current_roots, &rules, &config)?    
-        };    
+        let (saturated, rewrite_dur, rewrite_report) =  saturate_circuit(&current_egraph, &current_roots, &rules, &config)?;
 
         stats.rewrite_time += rewrite_dur; // 累加重写时间
-
         println!("饱和完成:\n  饱和前: {} 个节点, {} 个等价类\n  饱和后: {} 个节点, {} 个等价类",      
             current_egraph.total_size().to_string().purple(),      
             current_egraph.number_of_classes().to_string().purple(),    
@@ -255,21 +314,38 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
             saturated.egraph.number_of_classes().to_string().purple()    
         );    
         
-        // 4.2 提取阶段 
+        // ---------------------------- 4.2 提取阶段 ----------------------------
         println!("{}", "开始提取阶段...".cyan());    
         
-        let (extracted_egraph, extracted_roots, current_cost, extract_timing) = extract_best_circuit(    
+        let (extracted_egraph, extracted_roots, mut current_cost, extract_timing) = extract_best_circuit(    
             &saturated.egraph,    
             &saturated.roots,    
             &config,    
         )?;    
 
-        // 累加各个阶段的时间
+        // ---------------------------- 4.3 提取合并阶段 ----------------------------  
+        if config.use_subgraph {  
+            let io_start = Instant::now();  
+            println!("{}", "进行关键路径子图合并".cyan());   
+            // ------------------------- 调用abc将改写后的.v网表和非关键路径子图合并为完整网表，并覆盖rewrite_result.v
+            let abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
+            let mode = Some(config.rewrite_mode.as_str());  
+            match call_abc_external_with_mode_with_command(&abc_command, mode) { 
+                Ok((abc_metric, _)) => {  
+                    current_cost = abc_metric as f64;  
+                }  
+                Err(e) => {  
+                    return Err(anyhow::anyhow!("ABC 合并失败: {}", e));  
+                }  
+            }  
+            stats.io_time += io_start.elapsed(); // 记录 IO 时间  
+            println!("  >> [统计] 合并netlist IO时间: {}", format!("{:?}", io_start.elapsed()).yellow());  
+        }
+        // ---------------------------- 4.4 更新时间记录器 ----------------------------
         stats.serialize_time += extract_timing.serialize;
         stats.extract_time += extract_timing.extract;
         stats.synthesis_time += extract_timing.synthesis;
         stats.rebuild_time += extract_timing.rebuild;
-
         // 更新profile记录
         profile_records[outer_iter].update_from_report(&rewrite_report); // 更新当前轮次的
         profile_records[outer_iter].eqn_depth = calculate_egraph_depth(&extracted_egraph, &extracted_roots) as f64;
@@ -281,10 +357,9 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
         profile_records[outer_iter].extraction_time_ms = extract_timing.extract.as_millis();
         profile_records[outer_iter].synthesis_time_ms = extract_timing.synthesis.as_millis();
         profile_records[outer_iter].rebuild_time_ms = extract_timing.rebuild.as_millis();
-
         println!("提取完成，成本: {}", format!("{:.2}", current_cost).yellow());    
             
-        // 4.3 检查是否改进    
+        // ---------------------------- 4.5 检查是否改进 ----------------------------    
         if current_cost < best_cost { 
             if best_cost == f64::MAX {
                 println!("{} 首次提取，成本: {:.2}", "✓".green(), current_cost);
@@ -297,7 +372,6 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
                 );
                 println!("{}", improv_msg.green().bold());    
             }
-            
             // 保存当前最佳结果到工作目录
             let rewrite_v_path = config.work_dir.join("rewrite_result.v");
             let rewrite_eqn_path = config.work_dir.join("rewrite_result.eqn");
@@ -311,13 +385,11 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
                  std::fs::copy(&rewrite_eqn_path, &best_eqn_path)
                 .context("复制 rewrite_result.eqn 到 best.eqn 失败")?;
             }
-
             // 更新最佳结果
             best_cost = current_cost;  
             best_egraph = extracted_egraph.clone();  
             best_roots = extracted_roots.clone();  
             best_depth = calculate_egraph_depth(&extracted_egraph, &extracted_roots) as f64;
-            
             current_egraph = extracted_egraph;  
             current_roots = extracted_roots;  
             
@@ -325,7 +397,6 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
                 current_egraph.total_size().to_string().purple(),    
                 current_egraph.number_of_classes().to_string().purple()    
             );    
-                
         } else {    
             let degen_msg = format!(
                 "✗ 退化: {:.2}% ({:.2} -> {:.2})",      
@@ -339,12 +410,12 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
         println!("本轮迭代总耗时: {}", format!("{:?}", iter_start_time.elapsed()).blue());
     }    
         
-    // 5. 保存最终结果    
+    // ---------------------------- 5. 保存最终结果 ----------------------------    
     println!("{}", "\n========== 保存最终结果 ==========".blue().bold());    
     println!("最佳成本: {}", format!("{:.2}", best_cost).green().bold());
     let total_duration = total_start_time.elapsed();
 
-    // 6. 打印时间统计汇总表
+    // ---------------------------- 6. 打印时间统计汇总表 ----------------------------    
     println!("{}", "\n========== 性能统计汇总 ==========".yellow().bold());    
     println!("{:<20} | {:<20}", "阶段 (Stage)", "耗时 (Duration)");    
     println!("{:-<20}-+-{:-<20}", "", "");    
@@ -356,7 +427,7 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
     println!("{:<20} | {}", "图重建 (Rebuild)", format!("{:?}", stats.rebuild_time).cyan());    
     println!("{:-<20}-+-{:-<20}", "", "");    
     println!("{:<20} | {}", "总运行时间", format!("{:?}", total_duration).green().bold());
-    // 6.1 将stats保存为csv文件，使用时间戳命名
+    // ---------------------------- 6.1 将stats保存为csv文件，使用时间戳命名 ----------------------------    
     save_profile_records(&profile_records, &config.work_dir).context("保存 Profile 记录失败")?;
 
     println!("{}", "\n迭代式重写-提取流程完成".green());    
@@ -442,8 +513,7 @@ fn save_profile_records(
 // -                          饱和阶段函数                          -
 // -----------------------------------------------------------------
 
-// 修改返回类型: Result<SaturatedResult> -> Result<(SaturatedResult, Duration)>
-pub fn saturate_full_circuit(
+pub fn saturate_circuit(
     egraph: &egg::EGraph<Prop, ()>,
     roots: &[Id],
     rules: &[Rewrite<Prop, ()>],
@@ -478,16 +548,6 @@ pub fn saturate_full_circuit(
         egraph: runner_result.egraph,
         roots: runner_result.roots,
     }, rewrite_time, report))
-}
-
-pub fn saturate_with_subgraph(
-    egraph: &egg::EGraph<Prop, ()>,
-    roots: &[Id],
-    rules: &[Rewrite<Prop, ()>],
-    config: &IterativeRewriteConfig,
-) -> Result<(SaturatedResult, Duration, Report)> {
-    warn!("{}", "子图模式暂未实现，回退到全图模式".yellow());
-    saturate_full_circuit(egraph, roots, rules, config)
 }
 
 // -----------------------------------------------------------------
@@ -712,8 +772,13 @@ fn perform_synthesis_task(
     serialized_egraph: &egraph_serialize::EGraph,  // 接收结构化数据  
 ) -> Result<Duration> {  
     let synthesis_start = Instant::now();  
-  
-    let example_eqn_path = config.work_dir.join("circuit0_opt.eqn");  
+    let mut example_eqn_path = config.work_dir.join("circuit0_opt.eqn");  
+
+    // 子图改写需要参考原始子图的eqn
+    if config.use_subgraph{
+        example_eqn_path = config.work_dir.join("subgraphs").join("subgraph_0.eqn");  
+    }
+
     let prefix_path = example_eqn_path  
         .to_str()  
         .ok_or_else(|| anyhow::anyhow!("Invalid path for circuit0_opt.eqn"))?;  
@@ -745,7 +810,6 @@ fn perform_synthesis_task(
         extraction_result.abc_cost = Some(abc_metric as f64);  
         extraction_result.best_eqn = Some(eqn_content.clone());  
     }  
-
   
     Ok(synthesis_start.elapsed())  
 }
