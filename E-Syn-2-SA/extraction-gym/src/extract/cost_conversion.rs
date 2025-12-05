@@ -1,25 +1,24 @@
-
-use serde::ser::StdError;
-use tempfile::NamedTempFile;
-use std::path::{Path, PathBuf};
-use crate::extract::lib::Abc;
-use std::io::Write;
-use std::error::Error;
-use std::sync::mpsc::{channel, Receiver, Sender};
-use std::sync::{Arc, Mutex};
-use crate::extract::ExtractionResult;
-use crate::extract::circuit_conversion::process_circuit_conversion;
 use crate::extract::circuit_conversion::build_eqns_pipeline;
 use crate::extract::circuit_conversion::build_eqns_pipeline_light;
-use regex::Regex;  
+use crate::extract::circuit_conversion::process_circuit_conversion;
+use crate::extract::faster_bottom_up::VERILOG_COUNTER;
+use crate::extract::lib::Abc;
+use crate::extract::ExtractionResult;
+use rayon::iter::IndexedParallelIterator;
 use rayon::iter::IntoParallelIterator;
 use rayon::iter::ParallelIterator;
-use std::sync::atomic::Ordering;
-use crate::extract::faster_bottom_up::VERILOG_COUNTER;
+use regex::Regex;
+use serde::ser::StdError;
+use std::error::Error;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::process::Stdio;
-use rayon::iter::IndexedParallelIterator;
-///          cost 
+use std::sync::atomic::Ordering;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::{Arc, Mutex};
+use tempfile::NamedTempFile;
+///          cost
 // 1. 保留原来的函数名，作为对外接口 (Wrapper)
 // 这样旧的代码调用不需要任何修改
 pub fn call_abc_external(
@@ -50,9 +49,8 @@ pub fn call_abc_external_delay(
 pub fn call_abc_external_with_mode(
     eqn: &str,
     _work_dir: PathBuf, // 注意：如果这个参数没用到，可以考虑去掉，或者在这个函数里用 _work_dir 忽略警告
-    mode: &str,       // 新增参数
+    mode: &str,         // 新增参数
 ) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
-    
     // 1. EQN 文件写入 /dev/shm
     let mut file = NamedTempFile::new_in("/dev/shm")?;
     file.write_all(eqn.as_bytes())?;
@@ -68,13 +66,13 @@ pub fn call_abc_external_with_mode(
     // 这里使用 if 作为表达式直接赋值。
     let script = if mode == "delay" {
         format!(
-            "read_eqn {p}; read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; strash; dch; map; topo; buffer; upsize; dnsize; stime; write {v}",
+            "read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; &get -n; &st; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime; write {v}",
             p = path.display(),
             v = vout.display(),
         )
     } else {
         format!(
-            "read_eqn {p}; read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; strash; dch; map -a; topo; upsize; dnsize; stime; write {v}",
+            "read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; &get -n; &st; &dch; &nf -a; &put; topo; upsize; dnsize; stime; write {v}",
             p = path.display(),
             v = vout.display(),
         )
@@ -86,7 +84,6 @@ pub fn call_abc_external_with_mode(
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .output()?;
-
     let stdout = String::from_utf8_lossy(&out.stdout);
     if !out.status.success() {
         return Err(format!("abc exited with {}", out.status).into());
@@ -104,54 +101,51 @@ pub fn call_abc_external_with_mode(
     }
 }
 
+pub fn call_abc_external_with_mode_with_command(
+    command: &str,      // abc综合算子
+    mode: Option<&str>, // 修正：添加 & 符号
+) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
+    // 1. ABC 脚本构建
+    let script = format!(
+        "read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; {cmd};",
+        cmd = command,
+    );
 
-pub fn call_abc_external_with_mode_with_command(  
-    command: &str,      // abc综合算子  
-    mode: Option<&str>, // 修正：添加 & 符号  
-) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {  
-      
-    // 1. ABC 脚本构建   
-    let script = format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; {cmd};",  
-        cmd = command,  
-    );   
-      
-    // 2. 运行abc  
-    let out = Command::new("abc")  
-        .args(["-c", &script])  
-        .stdout(Stdio::piped())  
-        .stderr(Stdio::piped())  
-        .output()?;  
-  
-    let stdout = String::from_utf8_lossy(&out.stdout);  
-    if !out.status.success() {  
-        return Err(format!("abc exited with {}", out.status).into());  
-    }  
-      
-    // 3. 根据 mode 决定是否提取指标  
-    match mode {  
-        Some("node_depth_cost") => {  
-            match parse_delay_external(&stdout) {  
-                Some(ps) => Ok((ps, String::new())),
-                None => Err("failed to parse delay".into()),  
-            }  
-        }  
-        Some("node_sum_cost") => {  
-            match parse_area_external(&stdout) {  
-                Some(area) => Ok((area, String::new())),
-                None => Err("failed to parse area".into()),  
-            }  
+    // 2. 运行abc
+    let out = Command::new("abc")
+        .args(["-c", &script])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()?;
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() {
+        return Err(format!("abc exited with {}", out.status).into());
+    }
+
+    // 3. 根据 mode 决定是否提取指标
+    match mode {
+        Some("node_depth_cost") => match parse_delay_external(&stdout) {
+            Some(ps) => Ok((ps, String::new())),
+            None => Err("failed to parse delay".into()),
+        },
+        Some("node_sum_cost") => match parse_area_external(&stdout) {
+            Some(area) => Ok((area, String::new())),
+            None => Err("failed to parse area".into()),
+        },
+        Some("critic_po") => match parse_critic_po(&stdout) {
+            Some(critic_po) => Ok((0.0, critic_po)),
+            None => Err("failed to parse critical paths endpoint".into()),
+        },
+        Some("cec_check") => match parse_cec_check(&stdout) {
+            Some(cec_res) => Ok((0.0, cec_res)),
+            None => Err("failed to parse cec check".into()),
+        },
+        _ => {
+            // mode 为 None 或其他值时，不提取指标
+            Ok((0.0, String::new()))
         }
-        Some("critic_po") => {
-            match parse_critic_po(&stdout) {
-                Some(critic_po) => Ok((0.0, critic_po)),
-                None => Err("failed to parse critical paths endpoint".into()),
-            }
-        }
-        _ => {  
-            // mode 为 None 或其他值时，不提取指标  
-            Ok((0.0, String::new()))  
-        }  
-    }  
+    }
 }
 
 pub fn call_abc(eqn_content: &str) -> Result<f32, Box<dyn std::error::Error>> {
@@ -164,19 +158,18 @@ pub fn call_abc(eqn_content: &str) -> Result<f32, Box<dyn std::error::Error>> {
     //println!("Reading equation file...");
     abc.execute_command(&format!("read_eqn {}", temp_path));
     //println!("Reading library...");
-    abc.execute_command(&format!("read_lib /data1/home/sunbin/workspace/E-Graph-Syn/E-Syn-2-SA/abc/asap7_clean.lib"));
+    abc.execute_command(&format!(
+        "read_lib /data1/home/sunbin/workspace/E-Graph-Syn/E-Syn-2-SA/abc/asap7_clean.lib"
+    ));
     //println!("Performing structural hashing...");
     abc.execute_command(&format!("strash"));
     //println!("Performing dump the edgelist...");
-   
-   
-   //~~~~~~~~~~~test maping
 
-   //abc.execute_command(&format!("&get; &edgelist  -F src/extract/tmp/opt_1.el -f src/extract/tmp/opt-feats.csv -c src/extract/tmp/opt_1.json; &put"));
+    //~~~~~~~~~~~test maping
+
+    //abc.execute_command(&format!("&get; &edgelist  -F src/extract/tmp/opt_1.el -f src/extract/tmp/opt-feats.csv -c src/extract/tmp/opt_1.json; &put"));
     //abc.execute_command(&format!("dch"));
-   
-   
-   
+
     //println!("Performing technology mapping...");
     abc.execute_command(&format!("map"));
     //println!("Performing post-processing...(topo; gate sizing)");
@@ -224,15 +217,15 @@ pub fn parse_delay_external(text: &str) -> Option<f32> {
     None
 }
 
-pub fn parse_area_external(text: &str) -> Option<f32> {  
-    let re = Regex::new(r"Area\s*=\s*([0-9,.]+)").ok()?;  
-    if let Some(caps) = re.captures(text) {  
-        if let Some(num_str) = caps.get(1) {  
-            let cleaned = num_str.as_str().replace(',', ".");  
-            return cleaned.parse::<f32>().ok();  
-        }  
-    }  
-    None  
+pub fn parse_area_external(text: &str) -> Option<f32> {
+    let re = Regex::new(r"Area\s*=\s*([0-9,.]+)").ok()?;
+    if let Some(caps) = re.captures(text) {
+        if let Some(num_str) = caps.get(1) {
+            let cleaned = num_str.as_str().replace(',', ".");
+            return cleaned.parse::<f32>().ok();
+        }
+    }
+    None
 }
 
 pub fn parse_critic_po(text: &str) -> Option<String> {
@@ -246,7 +239,8 @@ pub fn parse_critic_po(text: &str) -> Option<String> {
     let re = Regex::new(r"Critical paths endpoint PO\s+\d+\(.*\):\s+[\d\.]+\s+\w+").unwrap();
 
     // find_iter 会返回所有匹配到的子串 (Match对象)
-    let matches: Vec<&str> = re.find_iter(text)
+    let matches: Vec<&str> = re
+        .find_iter(text)
         .map(|m| m.as_str()) // 获取匹配到的整行文本
         .collect();
 
@@ -258,6 +252,15 @@ pub fn parse_critic_po(text: &str) -> Option<String> {
     }
 }
 
+pub fn parse_cec_check(text: &str) -> Option<String> {
+    // 这里的正则匹配是否存在equivalent关键字, 如果有，返回Yes；否则返回No
+    let re = Regex::new(r"equivalent").ok()?;
+    if re.is_match(text) {
+        Some("Yes".to_string())
+    } else {
+        Some("No".to_string())
+    }
+}
 
 pub fn call_abc_ml(eqn_content: &str) -> Result<(), Box<dyn Error>> {
     let mut temp_file = NamedTempFile::new()?;
@@ -270,15 +273,12 @@ pub fn call_abc_ml(eqn_content: &str) -> Result<(), Box<dyn Error>> {
     abc.execute_command(&format!("read_eqn {}", temp_path));
     //abc.execute_command(&format!("read_lib /data1/home/sunbin/workspace/E-Graph-Syn/E-Syn-2-SA/abc/asap7_clean.lib"));
     abc.execute_command("strash");
-   
+
     // Perform mapping and extract data
     abc.execute_command("&get; &edgelist -F src/extract/tmp/opt_1.el -f src/extract/tmp/opt-feats.csv -c src/extract/tmp/opt_1.json; &put");
 
-
-
     Ok(())
 }
-
 
 pub fn calculate_abc_cost_or_dump(
     result: &ExtractionResult,
@@ -322,25 +322,28 @@ pub fn calculate_abc_costs_parallel(
     saturated_graph_json: &str,
     prefix_mapping_path: &str,
     dump_to_file: bool,
-    init:bool,
-    work_dir: PathBuf,  // 新增参数  
+    init: bool,
+    work_dir: PathBuf, // 新增参数
 ) -> Result<(ExtractionResult, String, f64), String> {
     // 1. 先跑四段流水线，得到每个 ExtractionResult 的 (final_json, eqn)
     let pipeline_out = build_eqns_pipeline(
-        results.clone(),         // 需要 .clone()；若 ExtractionResult 不大可直接派生 Clone
+        results.clone(), // 需要 .clone()；若 ExtractionResult 不大可直接派生 Clone
         saturated_graph_json,
         prefix_mapping_path,
-        false,                   // is_large
-        false,                   // dump_intermediate
-    )?;                          // Vec<(final_json, eqn)>
+        false, // is_large
+        false, // dump_intermediate
+    )?; // Vec<(final_json, eqn)>
 
     // 2. 与原 ExtractionResult 一一对应，再并行调用 ABC
-    let cost_results: Vec<Result<(ExtractionResult, String, f64), String>> =
-        results
-            .into_par_iter()
-            .zip(pipeline_out.into_par_iter())       // 保证索引一致
-            .enumerate()
-            .map(|(idx, (extraction, (final_json, eqn_content))): (usize, (ExtractionResult, (String, String)))| { 
+    let cost_results: Vec<Result<(ExtractionResult, String, f64), String>> = results
+        .into_par_iter()
+        .zip(pipeline_out.into_par_iter()) // 保证索引一致
+        .enumerate()
+        .map(
+            |(idx, (extraction, (final_json, eqn_content))): (
+                usize,
+                (ExtractionResult, (String, String)),
+            )| {
                 // —— dump eqn （可选）——
                 // if dump_to_file {
                 //     let path = format!("src/extract/tmp/output_{idx}.eqn");
@@ -350,15 +353,15 @@ pub fn calculate_abc_costs_parallel(
                 // }
 
                 // —— 调 ABC —— //
-                let (delay_ps, _v_file) = call_abc_external(&eqn_content, work_dir.clone())  // 传入work_dir  
-                .map_err(|e| format!("ABC processing error: {e}"))?;
-            
-            Ok((extraction, final_json, delay_ps as f64))
-            })
-            .collect();
+                let (delay_ps, _v_file) =
+                    call_abc_external(&eqn_content, work_dir.clone()) // 传入work_dir
+                        .map_err(|e| format!("ABC processing error: {e}"))?;
 
+                Ok((extraction, final_json, delay_ps as f64))
+            },
+        )
+        .collect();
 
-            
     // 3. 过滤失败并按 cost 排序
     let mut valid: Vec<(ExtractionResult, String, f64)> =
         cost_results.into_iter().filter_map(Result::ok).collect();
@@ -368,13 +371,11 @@ pub fn calculate_abc_costs_parallel(
     // for (i, (_, _, delay)) in valid.iter().enumerate() {
     //     println!("Group {}: Delay = {} ns", i, delay);
     // }
-    if init{
-
-    println!("Valid results (group index and delay):");
-    for (i, (_, _, delay)) in valid.iter().enumerate() {
-        println!("Group {}: Delay = {} ns", i, delay);
-    }
-
+    if init {
+        println!("Valid results (group index and delay):");
+        for (i, (_, _, delay)) in valid.iter().enumerate() {
+            println!("Group {}: Delay = {} ns", i, delay);
+        }
     }
 
     // 按延迟排序
@@ -382,21 +383,20 @@ pub fn calculate_abc_costs_parallel(
 
     // 选择最佳结果并打印
     if let Some(best) = valid.first() {
-        println!(
-            "Best result: Group 0 (sorted) with delay = {} ns",
-            best.2
-        );
+        println!("Best result: Group 0 (sorted) with delay = {} ns", best.2);
     }
 
-    valid.into_iter().next().ok_or_else(|| "No valid results found".to_owned())
+    valid
+        .into_iter()
+        .next()
+        .ok_or_else(|| "No valid results found".to_owned())
 }
-
 
 // pub fn evaluate_candidates_parallel(
 //     results: Vec<ExtractionResult>,
 //     sat_json: &str,
 //     prefix_path: &str,
-//     work_dir: PathBuf,  // 新增参数  
+//     work_dir: PathBuf,  // 新增参数
 // ) -> Result<Vec<(ExtractionResult, String, f64, String, String)>, String> {
 //     let pipeline_out = build_eqns_pipeline(
 //         results.clone(),
@@ -406,53 +406,55 @@ pub fn calculate_abc_costs_parallel(
 //         false,
 //     )?;
 
-//     let mut sorted_results = results  
-//         .into_par_iter()  
-//         .zip(pipeline_out.into_par_iter())  
-//         .map(|(extraction, (final_json, eqn)): (ExtractionResult, (String, String))| { 
-//             let (delay, v_file) = call_abc_external(&eqn, work_dir.clone())  
-//                 .map_err(|e| format!("ABC error: {e}"))?;  
-//             Ok::<_, String>((extraction, final_json, delay as f64, v_file, eqn))  // 添加eqn到返回值  
-//         })  
-//         .collect::<Result<Vec<_>, String>>()?;  
-      
-//     sorted_results.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());  
-      
+//     let mut sorted_results = results
+//         .into_par_iter()
+//         .zip(pipeline_out.into_par_iter())
+//         .map(|(extraction, (final_json, eqn)): (ExtractionResult, (String, String))| {
+//             let (delay, v_file) = call_abc_external(&eqn, work_dir.clone())
+//                 .map_err(|e| format!("ABC error: {e}"))?;
+//             Ok::<_, String>((extraction, final_json, delay as f64, v_file, eqn))  // 添加eqn到返回值
+//         })
+//         .collect::<Result<Vec<_>, String>>()?;
+
+//     sorted_results.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
+
 //     Ok(sorted_results)
 // }
 
-pub fn evaluate_candidates_parallel(  
-    results: Vec<ExtractionResult>,  
-    saturated_graph: &egraph_serialize::EGraph,  // 修改参数类型 
+pub fn evaluate_candidates_parallel(
+    results: Vec<ExtractionResult>,
+    saturated_graph: &egraph_serialize::EGraph, // 修改参数类型
     cost_function: &str,
-    prefix_path: &str, 
-    work_dir: PathBuf,  
-) -> Result<Vec<(ExtractionResult, String, f64, String, String)>, String> {  
-    // 调用优化后的管线函数  
-    let pipeline_out = build_eqns_pipeline_light(  
-        results.clone(),  
-        saturated_graph,  // 传递结构化数据  
-        prefix_path,  
-        false,  
-        false,  
-    )?;  
-  
+    prefix_path: &str,
+    work_dir: PathBuf,
+) -> Result<Vec<(ExtractionResult, String, f64, String, String)>, String> {
+    // 调用优化后的管线函数
+    let pipeline_out = build_eqns_pipeline_light(
+        results.clone(),
+        saturated_graph, // 传递结构化数据
+        prefix_path,
+        false,
+        false,
+    )?;
+
     let call_abc_func = if cost_function == "node_sum_cost" {
         call_abc_external_area
     } else {
         call_abc_external
     };
 
-    let mut sorted_results = results    
-        .into_par_iter()    
-        .zip(pipeline_out.into_par_iter())    
-        .map(|(extraction, (final_json, eqn)): (ExtractionResult, (String, String))| {   
-            let (delay, v_file) = call_abc_func(&eqn, work_dir.clone())    
-                .map_err(|e| format!("ABC error: {e}"))?;    
-            Ok::<_, String>((extraction, final_json, delay as f64, v_file, eqn))    
-        })    
-        .collect::<Result<Vec<_>, String>>()?;    
-        
-    sorted_results.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());    
-    Ok(sorted_results)  
+    let mut sorted_results = results
+        .into_par_iter()
+        .zip(pipeline_out.into_par_iter())
+        .map(
+            |(extraction, (final_json, eqn)): (ExtractionResult, (String, String))| {
+                let (delay, v_file) =
+                    call_abc_func(&eqn, work_dir.clone()).map_err(|e| format!("ABC error: {e}"))?;
+                Ok::<_, String>((extraction, final_json, delay as f64, v_file, eqn))
+            },
+        )
+        .collect::<Result<Vec<_>, String>>()?;
+
+    sorted_results.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
+    Ok(sorted_results)
 }

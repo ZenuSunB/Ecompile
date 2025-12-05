@@ -1,52 +1,82 @@
-readonly OLD_SCRIPT="if -K 6 -g -C 8; st; dch; map; st; dch; map; st; dch; map; st; dch; map; topo; upsize; dnsize;"  
 readonly LIB_FILE="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl"
 EXTRACTIONS=("fastest-greedy-delay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
 work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works"
 target_dir="EPFL"
-target_eqn="adder.eqn"
+target_eqn="hyp.eqn"
 target="${target_dir}/${target_eqn}"
 mode="delay"
 extraction_mode=${EXTRACTIONS[0]}
-# delay-oriented synthesis flow
-readonly ABC_DELAY_SCRIPT="strash; \
-                     if -K 6 -g -C 8; strash; \
-                     dchoice; map; strash; \
-                     dchoice; map; strash; \
-                     dchoice; map;"
-
-# area-oriented synthesis flow
-readonly ABC_AREA_SCRIPT="strash; \
-                          if -K 6 -g -C 8; strash; \
-                          dchoice; map -a; strash; \
-                          fraig_store; \
-                          balance; resub; rewrite; \
-                          refactor; \
-                          balance; resub; rewrite; \
-                          fraig_store; \
-                          dchoice; map -a; strash; \
-                          dchoice; map -a; mfs3 -a;"
-
+# 清理工作区
+rm -rf ${work_dir}/*
 if [ "${mode}" == "delay" ]; then
-    ABC_SCRIPT=${ABC_DELAY_SCRIPT}
-    ABC_EVAL="dchoice; map; \
-              topo; buffer; upsize; dnsize; stime; print_stats;"
+    command="read_scl ${LIB_FILE}; \
+            read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/${target}; \
+            short_names; \
+            &get -n; \
+            &st; \
+            &if -K 6 -g -C 8; &st; \
+            &dch; &nf; &st; \
+            &dch; &nf; &st; \
+            &dch; &nf; \
+            &put; \
+            write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn;"
     rewrite_mode="node_depth_cost"
 else
-    ABC_SCRIPT=${ABC_AREA_SCRIPT}
-    ABC_EVAL="dchoice; map -a; \
-              topo; upsize; dnsize; stime; print_stats;"
+    # Version 0: map
+    # command="read_scl ${LIB_FILE}; \
+    #         read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/${target}; \
+    #         short_names; \
+    #         if -K 6 -g -C 8; st; \
+    #         compress2rs; \
+    #         compress2rs; \
+    #         dchoice; map -a; strash; \
+    #         dchoice; map -a; mfs; strash; \
+    #         dchoice; map -a; \
+    #         write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn;"
+
+    # Version 1: &nf
+    command="read_scl ${LIB_FILE}; \
+            read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/${target}; \
+            short_names; \
+            if -K 6 -g -C 8; st; \
+            compress2rs; \
+            compress2rs; \
+            &get -n; &st; \
+            &dch; &nf -a; &st; \
+            &dch; &nf -a; &st; \
+            &dch; &nf -a; \
+            &put; \
+            write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; topo; stime; print_stats;"
+
+    # command="read_scl ${LIB_FILE}; \
+    #         read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/${target}; \
+    #         short_names; \
+    #         if -K 6 -g -C 8; st; \
+    #         compress2rs; \
+    #         compress2rs; \
+    #         &get -n; &st; \
+    #         &dch; &nf -a; &st; \
+    #         &dch; &nf -a; &st; \
+    #         &dch; &nf -a; &st; \
+    #         &dch; &nf -a; \
+    #         &put; \
+    #         topo; upsize; dnsize; stime; print_stats;"
+
+    # command="read_scl ${LIB_FILE}; \
+    #         read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/${target}; \
+    #         short_names; \
+    #         if -K 6 -g -C 8; st; \
+    #         compress2rs; \
+    #         compress2rs; \
+    #         dch; map -a; st; \
+    #         dch; map -a; st; \
+    #         dch; map -a; st; \
+    #         dch; map -a; \
+    #         topo; upsize; dnsize; stime; print_stats;"
+
     rewrite_mode="node_sum_cost"
 fi
-
-abc -c "read_scl ${LIB_FILE};read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/${target}; \
-        short_names; \
-        ${ABC_SCRIPT}; \
-        write ${work_dir}/best.v; \
-        strash; \
-        write_eqn ${work_dir}/ori.eqn; \
-        strash; \
-        ${ABC_EVAL}"
-
+abc -c "$command"
 
 # E-morphic
 # /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
@@ -70,10 +100,11 @@ abc -c "read_scl ${LIB_FILE};read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/E
         --saturate-times 50 \
         --ann-iterations 2 \
         --outer-iterations 10 \
-        --node-limit-ratio 5 \
-        --use-subgraph
+        --node-limit-ratio 20 \
+        --use-subgraph \
+        --last-global-opt
 
-abc -c "read_scl ${LIB_FILE}; read -m ${work_dir}/best.v; stime; ps; st; write_eqn ${work_dir}/best4cec.eqn;"
+abc -c "read_scl ${LIB_FILE}; read -m ${work_dir}/best.v; topo; stime; ps; st; write_eqn ${work_dir}/best4cec.eqn;"
 
 abc -c "cec ${work_dir}/ori.eqn ${work_dir}/best4cec.eqn"
 
@@ -83,7 +114,6 @@ ALL_RESULTS_CSV="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/batch_syn
 COLOR_AREA="\033[36m"   # Cyan
 COLOR_DELAY="\033[35m"  # Purple
 COLOR_RESET="\033[0m"
-ALL_RESULTS_CSV="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/batch_synthesis/synthesis_results.csv"
 (echo "circuit,tool,mode,area,delay,depth,gates,status,runtime_sec,timestamp"; \
  grep "${target_dir}_${target_eqn%.eqn},.*,${mode}," "${ALL_RESULTS_CSV}") | \
 awk -F, -v ca="${COLOR_AREA}" -v cd="${COLOR_DELAY}" -v cr="${COLOR_RESET}" '
@@ -95,7 +125,7 @@ awk -F, -v ca="${COLOR_AREA}" -v cd="${COLOR_DELAY}" -v cr="${COLOR_RESET}" '
     
     # 标题行处理 (NR==1)
     if (NR == 1) {
-        printf "%-35s %-10s %-8s %-12s %-12s %-6s %-8s %-10s %-10s %s\n", \
+        printf "%-25s %-20s %-8s %-12s %-12s %-6s %-8s %-10s %-10s %s\n", \
         $1, $2, $3, $4, $5, $6, $7, $8, $9, $10
         
         # 打印一条分隔线 (可选)
@@ -104,7 +134,7 @@ awk -F, -v ca="${COLOR_AREA}" -v cd="${COLOR_DELAY}" -v cr="${COLOR_RESET}" '
     # 数据行处理
     else {
         # 打印前3列
-        printf "%-35s %-10s %-8s ", $1, $2, $3
+        printf "%-25s %-20s %-8s ", $1, $2, $3
         
         # 打印 Area (带颜色)，注意格式：%s(颜色)%-12s(数值占位)%s(重置)
         # 这样 Area 这一列的数值和后面的空格都会被染上颜色，看起来像一个色块

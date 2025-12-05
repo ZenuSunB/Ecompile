@@ -19,7 +19,7 @@ use std::time::Instant;
 mod utils;
 use crate::utils::cost::*;
 use crate::utils::random_gen;
-use crate::utils::runner_modified::Runner as ModifiedRunner;  
+use crate::utils::runner_modified::Runner as ModifiedRunner;
 use serde_json::Value;
 use std::collections::BTreeMap;
 use std::path::PathBuf;

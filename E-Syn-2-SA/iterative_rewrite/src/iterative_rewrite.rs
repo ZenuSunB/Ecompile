@@ -187,12 +187,15 @@ pub struct IterativeRewriteConfig {
     pub profile: bool,
     pub topo_method: TopologyDistanceMethod,
     pub ref_eqn: PathBuf,
+    pub merge_opt_efforts: usize,
+    pub last_global_opt: bool,
+    pub temp_flag: bool,
 }
 
 // -----------------------------------------------------------------
 // -                          主迭代重写函数                          -
 // -----------------------------------------------------------------
-pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {    
+pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {    
     let total_start_time = Instant::now();
     let mut stats = RewriteStats::default(); // 初始化统计信息的结构体
 
@@ -274,42 +277,65 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
         // ---------------------------- 4.0 判断是否进行子图改写 ----------------------------
         if config.use_subgraph {  
             // ------------------------- 拆分子图 -------------------------  
-            let split_start = Instant::now();  
-            println!("{}", "进行关键路径子图拆分...".cyan());   
-            let abc_command = format!("read -m {}/best.v; topo; extract_critical_partition_netlist -v -W 5 -D 5 -o {}/subgraphs/;", config.work_dir.display(), config.work_dir.display());  
-            match call_abc_external_with_mode_with_command(&abc_command, Some("critic_po")) { 
-                Ok((_, critic_po_mesg)) => {  
-                    // 对critic_po_mesg按\n分行打印
-                    for line in critic_po_mesg.lines() {
-                        println!("  >> [关键路径] {}", line);
-                    }
+            if(outer_iter < config.outer_iterations-1 || config.last_global_opt != true) {
+                let split_start = Instant::now();  
+                println!("{}", "进行关键路径子图拆分...".cyan());   
+                let abc_command = format!("read -m {}/best.v; topo; extract_critical_partition_netlist -v -W 2 -D 5 -o {}/subgraphs/;", config.work_dir.display(), config.work_dir.display());  
+                match call_abc_external_with_mode_with_command(&abc_command, Some("critic_po")) { 
+                    Ok((_, critic_po_mesg)) => {  
+                        for line in critic_po_mesg.lines() {
+                            println!("  >> [关键路径] {}", line);
+                        }
+                    }  
+                    Err(e) => {  
+                        return Err(anyhow::anyhow!("ABC 拆分子图失败: {}", e));  
+                    }  
                 }  
-                Err(e) => {  
-                    return Err(anyhow::anyhow!("ABC 拆分子图失败: {}", e));  
-                }  
-            }  
-            let split_elapsed = split_start.elapsed();  
-            println!("  >> [统计] 拆分子图netlist IO时间: {}", format!("{:?}", split_elapsed).yellow());  
-            
-            // ------------------------- 转换子图 -------------------------  
-            let convert_start = Instant::now();  
-            let abc_command = format!("read -m {}/subgraphs/subgraph_0.v; strash; write_eqn {}/subgraphs/subgraph_0.eqn", config.work_dir.display(), config.work_dir.display());  
-            call_abc_external_with_mode_with_command(&abc_command, None);  
-            let convert_elapsed = convert_start.elapsed();  
-            println!("  >> [统计] 转换子图eqn IO时间: {}", format!("{:?}", convert_elapsed).yellow());  
-            
-            // ------------------------- 读取子图 -------------------------  
-            let read_start = Instant::now();  
-            let subgraph_eqn_path = config.work_dir.join("subgraphs").join("subgraph_0.eqn");  
-            let (subgraph_egraph, subgraph_root_ids) = read_eqn_to_egraph(&subgraph_eqn_path)      
-                .context("读取子图 EQN 文件失败")?;  
-            current_egraph = subgraph_egraph;  
-            current_roots = subgraph_root_ids.iter().map(|&id| Id::from(id)).collect();  
-            let read_elapsed = read_start.elapsed();  
-            
-            // 累计总IO时间  
-            stats.io_time += split_elapsed + convert_elapsed + read_elapsed;  
-            println!("  >> [统计] 读取子图eqn IO时间: {}", format!("{:?}", read_elapsed).yellow());  
+                let split_elapsed = split_start.elapsed();  
+                println!("  >> [统计] 拆分子图netlist IO时间: {}", format!("{:?}", split_elapsed).yellow());  
+                
+                // ------------------------- 转换子图 -------------------------  
+                let convert_start = Instant::now();  
+                let abc_command = format!("read -m {}/subgraphs/subgraph_0.v; strash; write_eqn {}/subgraphs/subgraph_0.eqn", config.work_dir.display(), config.work_dir.display());  
+                call_abc_external_with_mode_with_command(&abc_command, None);  
+                let convert_elapsed = convert_start.elapsed();  
+                println!("  >> [统计] 转换子图eqn IO时间: {}", format!("{:?}", convert_elapsed).yellow());  
+                
+                // ------------------------- 读取子图 -------------------------  
+                let read_start = Instant::now();  
+                let subgraph_eqn_path = config.work_dir.join("subgraphs").join("subgraph_0.eqn");  
+                let (subgraph_egraph, subgraph_root_ids) = read_eqn_to_egraph(&subgraph_eqn_path)      
+                    .context("读取子图 EQN 文件失败")?;  
+                current_egraph = subgraph_egraph;  
+                current_roots = subgraph_root_ids.iter().map(|&id| Id::from(id)).collect();  
+                let read_elapsed = read_start.elapsed();  
+                
+                // 累计总IO时间  
+                stats.io_time += split_elapsed + convert_elapsed + read_elapsed;  
+                println!("  >> [统计] 读取子图eqn IO时间: {}", format!("{:?}", read_elapsed).yellow());  
+            }
+            else {
+                println!("{}", "进行最后的全局优化...".cyan());   
+                config.use_subgraph = false; // 关闭子图模式，进行全图优化
+                // ------------------------- 转换全图 -------------------------  
+                let convert_start = Instant::now();  
+                let abc_command = format!("read -m {}/best.v; strash; write_eqn {}/circuit0_opt.eqn", config.work_dir.display(), config.work_dir.display());  
+                call_abc_external_with_mode_with_command(&abc_command, None);  
+                let convert_elapsed = convert_start.elapsed();  
+                println!("  >> [统计] 转换全图eqn IO时间: {}", format!("{:?}", convert_elapsed).yellow());  
+                
+                // ------------------------- 读取全图 -------------------------  
+                let read_start = Instant::now();  
+                let eqn_path = config.work_dir.join("circuit0_opt.eqn");  
+                let (egraph, root_ids) = read_eqn_to_egraph(&eqn_path)      
+                    .context("读取全图 EQN 文件失败")?;  
+                current_egraph = egraph;  
+                current_roots = root_ids.iter().map(|&id| Id::from(id)).collect();  
+                let read_elapsed = read_start.elapsed();  
+                // 累计总IO时间  
+                stats.io_time += convert_elapsed + read_elapsed;  
+                println!("  >> [统计] 读取全图eqn IO时间: {}", format!("{:?}", read_elapsed).yellow());  
+            }
         }
 
         // ---------------------------- 4.1 饱和阶段 ----------------------------
@@ -317,7 +343,7 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
         let (saturated, rewrite_dur, rewrite_report) =  saturate_circuit(&current_egraph, &current_roots, &rules, &config)?;
 
         stats.rewrite_time += rewrite_dur; // 累加重写时间
-        println!("饱和完成:\n  饱和前: {} 个节点, {} 个等价类\n  饱和后: {} 个节点, {} 个等价类",      
+        println!("  >> [信息] 饱和完成:\n     饱和前: {} 个节点, {} 个等价类\n     饱和后: {} 个节点, {} 个等价类",      
             current_egraph.total_size().to_string().purple(),      
             current_egraph.number_of_classes().to_string().purple(),    
             saturated.egraph.total_size().to_string().purple(),      
@@ -334,23 +360,48 @@ pub fn run_iterative_rewrite(config: IterativeRewriteConfig) -> Result<()> {
         )?;    
 
         // ---------------------------- 4.3 提取合并阶段 ----------------------------  
-        if config.use_subgraph {  
-            let io_start = Instant::now();  
-            println!("{}", "进行关键路径子图合并...".cyan());   
-            // ------------------------- 调用abc将改写后的.v网表和非关键路径子图合并为完整网表，并覆盖rewrite_result.v
-            let abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
-            let mode = Some(config.rewrite_mode.as_str());  
-            match call_abc_external_with_mode_with_command(&abc_command, mode) { 
-                Ok((abc_metric, _)) => {  
-                    current_cost = abc_metric as f64;  
+        if (config.use_subgraph) {  
+            if(outer_iter < config.outer_iterations-1 || config.last_global_opt != true) {
+                let io_start = Instant::now();  
+                println!("{}", "进行关键路径子图合并...".cyan());   
+                // ------------------------- 调用abc将改写后的.v网表和非关键路径子图合并为完整网表，并覆盖rewrite_result.v
+                let mut abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
+                if config.merge_opt_efforts == 1 {
+                    // TODO
+                }
+                let mode = Some(config.rewrite_mode.as_str());  
+                match call_abc_external_with_mode_with_command(&abc_command, mode) { 
+                    Ok((abc_metric, _)) => {  
+                        current_cost = abc_metric as f64;  
+                    }  
+                    Err(e) => {  
+                        return Err(anyhow::anyhow!("ABC 合并失败: {}", e));  
+                    }  
                 }  
-                Err(e) => {  
-                    return Err(anyhow::anyhow!("ABC 合并失败: {}", e));  
-                }  
-            }  
-            stats.io_time += io_start.elapsed(); // 记录 IO 时间  
-            println!("  >> [统计] 合并netlist IO时间: {}", format!("{:?}", io_start.elapsed()).yellow());  
+                stats.io_time += io_start.elapsed(); // 记录 IO 时间  
+                println!("  >> [统计] 合并netlist IO时间: {}", format!("{:?}", io_start.elapsed()).yellow());  
+            }
         }
+
+        // -----------------------------debug cec检验
+        // {
+        //     println!("{}", "进行cec等价性检验...".cyan());   
+        //     let abc_command = format!("read -m {}/rewrite_result.v; strash; write_eqn {}/temp4cec.eqn; cec {}/temp4cec.eqn {}/ori.eqn;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
+        //     match call_abc_external_with_mode_with_command(&abc_command, Some("cec_check")) { 
+        //         Ok((_, cec_result)) => {  
+        //             if cec_result == "Yes" {
+        //                 println!("{}", "  >> [信息] ABC 等价检验通过".green());
+        //             } else {
+        //                 println!("{}", "  >> [信息] ABC 等价检验失败".red());
+        //             }
+        //         }  
+        //         Err(e) => {  
+        //             return Err(anyhow::anyhow!("ABC 等价检验失败: {}", e));  
+        //         }  
+        //     }  
+        // }
+
+
         // ---------------------------- 4.4 更新时间记录器 ----------------------------
         stats.serialize_time += extract_timing.serialize;
         stats.extract_time += extract_timing.extract;
@@ -557,7 +608,7 @@ pub fn saturate_circuit(
     println!("  >> [统计] 重写耗时: {}", format!("{:?}", rewrite_time).yellow());
 
     let stop_reason = format!("{:?}", runner_result.stop_reason);
-    println!("  >> 重写停止原因: {}", stop_reason.dimmed());
+    println!("  >> [信息] 重写停止原因: {}", stop_reason.dimmed());
     let report = runner_result.report();  
     Ok((SaturatedResult {
         egraph: runner_result.egraph,
@@ -588,7 +639,7 @@ pub fn extract_best_circuit(
         warn!("{}", "提取结果缺少 ABC 成本，使用节点数量作为替代".yellow());  
         extraction_result.choices.len() as f64  
     });
-    info!("提取完成，成本: {:.2}", cost);  
+    println!("{}", format!("  >> [信息] 提取完成，成本: {:.2}", cost));  
       
     // 4. 重建 E-graph  
     let (extracted_egraph, extracted_roots, rebuild_time) =  
@@ -790,7 +841,6 @@ fn perform_synthesis_task(
 ) -> Result<Duration> {  
     let synthesis_start = Instant::now();  
     let mut example_eqn_path = config.work_dir.join("circuit0_opt.eqn");  
-
     // 子图改写需要参考原始子图的eqn
     if config.use_subgraph{
         example_eqn_path = config.work_dir.join("subgraphs").join("subgraph_0.eqn");  

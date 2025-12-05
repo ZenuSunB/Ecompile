@@ -1,13 +1,13 @@
-// src/main.rs  
-use anyhow::Result;  
-use clap::Parser;  
+// src/main.rs
+use anyhow::Result;
+use clap::Parser;
 use log::warn;
-use std::path::PathBuf;  
-use std::time::Duration;  
-mod iterative_rewrite;  
+use std::path::PathBuf;
+use std::time::Duration;
+mod iterative_rewrite;
 mod profile;
-use iterative_rewrite::{IterativeRewriteConfig, run_iterative_rewrite, TopologyDistanceMethod};  
-use profile::{run_iterative_rewrite_profile};
+use iterative_rewrite::{run_iterative_rewrite, IterativeRewriteConfig, TopologyDistanceMethod};
+use profile::run_iterative_rewrite_profile;
 
 #[cfg(not(target_env = "msvc"))]
 use jemallocator::Jemalloc;
@@ -16,150 +16,174 @@ use jemallocator::Jemalloc;
 #[global_allocator]
 
 static GLOBAL: Jemalloc = Jemalloc;
-#[derive(Parser, Debug)]  
-#[command(author, version, about = "迭代式 E-Graph 重写-提取工具", long_about = None)]  
-struct Args {  
+#[derive(Parser, Debug)]
+#[command(author, version, about = "迭代式 E-Graph 重写-提取工具", long_about = None)]
+struct Args {
     /// 输入 EQN 文件路径  
-    #[arg(short, long)]  
-    input: PathBuf,  
-  
-    /// 工作目录  
-    #[arg(short, long)]  
-    work_dir: PathBuf,  
-  
-    /// 外层迭代次数（重写-提取循环次数）  
-    #[arg(long, default_value = "10")]  
-    outer_iterations: usize,  
-  
-    /// 每轮内部饱和迭代次数  
-    #[arg(long, default_value = "10")]  
-    saturate_times: usize,  
-  
-    /// 节点数量限制  
-    #[arg(long, default_value = "200000000")]  
-    node_limit: usize,  
-  
-    /// 节点数量限制  
-    #[arg(long, default_value = "10")]  
-    node_limit_ratio: usize,  
-  
-    /// 时间限制（秒）  
-    #[arg(long, default_value = "600000")]  
-    time_limit: u64,  
-  
-    /// 优化模式：node_depth_cost 或 node_sum_cost  
-    #[arg(long, default_value = "node_depth_cost")]  
-    rewrite_mode: String,  
-  
-    /// 提取算法名称  
-    #[arg(long, default_value = "random-sim-ann-based-faster-bottom-up-fast-par")]  
-    extract_mode: String,  
-  
-    /// 模拟退火并行数量  
-    #[arg(long, default_value = "16")]  
-    parallel_ann_num: usize,  
-  
-    /// 模拟退火迭代次数  
-    #[arg(long, default_value = "2")]  
-    ann_iterations: usize,  
-  
-    /// 模拟退火初始温度比例  
-    #[arg(long, default_value = "0.8")]  
-    temperature_ratio: f64,  
-  
-    /// 是否使用子图模式  
-    #[arg(long)]  
-    use_subgraph: bool,  
-  
-    /// 子图数量（仅在 use_subgraph=true 时有效）  
-    #[arg(long, default_value = "2")]  
-    num_subgraphs: usize,  
-      
-    /// 启用性能分析和指标收集  
-    #[arg(long)]  
-    profile: bool,  
+    #[arg(short, long)]
+    input: PathBuf,
 
-    #[arg(long, default_value = "structural_hash")]  
+    /// 工作目录  
+    #[arg(short, long)]
+    work_dir: PathBuf,
+
+    /// 外层迭代次数（重写-提取循环次数）  
+    #[arg(long, default_value = "10")]
+    outer_iterations: usize,
+
+    /// 每轮内部饱和迭代次数  
+    #[arg(long, default_value = "10")]
+    saturate_times: usize,
+
+    /// 节点数量限制  
+    #[arg(long, default_value = "200000000")]
+    node_limit: usize,
+
+    /// 节点数量限制  
+    #[arg(long, default_value = "10")]
+    node_limit_ratio: usize,
+
+    /// 时间限制（秒）  
+    #[arg(long, default_value = "600000")]
+    time_limit: u64,
+
+    /// 优化模式：node_depth_cost 或 node_sum_cost  
+    #[arg(long, default_value = "node_depth_cost")]
+    rewrite_mode: String,
+
+    /// 提取算法名称  
+    #[arg(long, default_value = "random-sim-ann-based-faster-bottom-up-fast-par")]
+    extract_mode: String,
+
+    /// 模拟退火并行数量  
+    #[arg(long, default_value = "16")]
+    parallel_ann_num: usize,
+
+    /// 模拟退火迭代次数  
+    #[arg(long, default_value = "2")]
+    ann_iterations: usize,
+
+    /// 模拟退火初始温度比例  
+    #[arg(long, default_value = "0.8")]
+    temperature_ratio: f64,
+
+    /// 是否使用子图模式  
+    #[arg(long)]
+    use_subgraph: bool,
+
+    /// 子图数量（弃用）  
+    #[arg(long, default_value = "2")]
+    num_subgraphs: usize,
+
+    /// 子图合并优化努力    0： 仅进行buffer/upsize/dnsize优化
+    ///                    1： 进行快速mapping
+    #[arg(long, default_value = "0")]
+    merge_opt_efforts: usize,
+
+    /// 最后一次是否启用全局优化
+    #[arg(long)]
+    last_global_opt: bool,
+
+    /// 启用性能分析和指标收集  
+    #[arg(long)]
+    profile: bool,
+
+    #[arg(long, default_value = "structural_hash")]
     topo_method: String,
 
-    // 输入的参考 EQN 文件路径  
-    #[arg(long, default_value = "")]  
-    ref_eqn: PathBuf,  
-}  
-  
-fn main() -> Result<()> {  
-    env_logger::Builder::from_default_env()  
-        .filter_level(log::LevelFilter::Off)  
-        .init();  
-  
-    let args = Args::parse();  
-  
-    // 验证输入文件存在  
-    if !args.input.exists() {  
-        anyhow::bail!("输入文件不存在: {:?}", args.input);  
-    }  
-  
-    println!("========================================");  
-    println!("启动迭代式重写-提取流程");  
-    println!("========================================");  
-    println!("输入文件: {:?}", args.input);  
-    println!("工作目录: {:?}", args.work_dir);  
-    println!("外层迭代次数: {}", args.outer_iterations);  
-    println!("优化模式: {}", args.rewrite_mode);  
-    println!("提取算法: {}", args.extract_mode);  
-    println!("========================================");  
-  
-    // 创建工作目录  
-    std::fs::create_dir_all(&args.work_dir)?;  
-  
-    // 构建配置（移除了 abc_config 和 synthesis_script）  
-    let config = IterativeRewriteConfig {  
-        input_eqn: args.input,  
-        work_dir: args.work_dir,  
-        outer_iterations: args.outer_iterations,  
-        saturate_times: args.saturate_times,  
-        node_limit: args.node_limit,  
-        node_limit_ratio: args.node_limit_ratio,
-        time_limit: Duration::from_secs(args.time_limit),  
-        rewrite_mode: args.rewrite_mode,  
-        extract_mode: args.extract_mode,  
-        parallel_ann_num: args.parallel_ann_num,  
-        ann_iterations: args.ann_iterations,  
-        temperature_ratio: args.temperature_ratio,  
-        use_subgraph: args.use_subgraph,  
-        num_subgraphs: args.num_subgraphs,  
-        profile: args.profile,  
-        topo_method: match args.topo_method.as_str() {  
-            "simple_node_count" => TopologyDistanceMethod::SimpleNodeCount,  
-            "structural_hash" => TopologyDistanceMethod::StructuralHash,  
-            "depth_width" => TopologyDistanceMethod::DepthWidth,  
-            _ => {  
-                warn!("未知的拓扑距离方法: {}，使用默认的 simple_node_count", args.topo_method);  
-                TopologyDistanceMethod::SimpleNodeCount  
-            }  
-        },  
-        ref_eqn: args.ref_eqn,
-    };  
-  
-    // 运行迭代重写  
-    println!("开始执行迭代重写流程...");  
+    // 输入的参考 EQN 文件路径
+    #[arg(long, default_value = "")]
+    ref_eqn: PathBuf,
 
-    if args.profile {  
-        run_iterative_rewrite_profile(config, match args.topo_method.as_str() {  
-            "simple_node_count" => TopologyDistanceMethod::SimpleNodeCount,  
-            "structural_hash" => TopologyDistanceMethod::StructuralHash,  
-            "depth_width" => TopologyDistanceMethod::DepthWidth,  
-            _ => {  
-                warn!("未知的拓扑距离方法: {}，使用默认的 simple_node_count", args.topo_method);  
-                TopologyDistanceMethod::SimpleNodeCount  
-            }  
-        });
-    } else {  
+    #[arg(long)]
+    temp_flag: bool,
+}
+
+fn main() -> Result<()> {
+    env_logger::Builder::from_default_env()
+        .filter_level(log::LevelFilter::Off)
+        .init();
+
+    let args = Args::parse();
+
+    // 验证输入文件存在
+    if !args.input.exists() {
+        anyhow::bail!("输入文件不存在: {:?}", args.input);
+    }
+
+    println!("========================================");
+    println!("启动迭代式重写-提取流程");
+    println!("========================================");
+    println!("输入文件: {:?}", args.input);
+    println!("工作目录: {:?}", args.work_dir);
+    println!("外层迭代次数: {}", args.outer_iterations);
+    println!("优化模式: {}", args.rewrite_mode);
+    println!("提取算法: {}", args.extract_mode);
+    println!("========================================");
+
+    // 创建工作目录
+    std::fs::create_dir_all(&args.work_dir)?;
+
+    // 构建配置（移除了 abc_config 和 synthesis_script）
+    let mut config = IterativeRewriteConfig {
+        input_eqn: args.input,
+        work_dir: args.work_dir,
+        outer_iterations: args.outer_iterations,
+        saturate_times: args.saturate_times,
+        node_limit: args.node_limit,
+        node_limit_ratio: args.node_limit_ratio,
+        time_limit: Duration::from_secs(args.time_limit),
+        rewrite_mode: args.rewrite_mode,
+        extract_mode: args.extract_mode,
+        parallel_ann_num: args.parallel_ann_num,
+        ann_iterations: args.ann_iterations,
+        temperature_ratio: args.temperature_ratio,
+        use_subgraph: args.use_subgraph,
+        num_subgraphs: args.num_subgraphs,
+        profile: args.profile,
+        topo_method: match args.topo_method.as_str() {
+            "simple_node_count" => TopologyDistanceMethod::SimpleNodeCount,
+            "structural_hash" => TopologyDistanceMethod::StructuralHash,
+            "depth_width" => TopologyDistanceMethod::DepthWidth,
+            _ => {
+                warn!(
+                    "未知的拓扑距离方法: {}，使用默认的 simple_node_count",
+                    args.topo_method
+                );
+                TopologyDistanceMethod::SimpleNodeCount
+            }
+        },
+        ref_eqn: args.ref_eqn,
+        merge_opt_efforts: args.merge_opt_efforts,
+        last_global_opt: args.last_global_opt,
+        temp_flag: args.temp_flag,
+    };
+
+    // 运行迭代重写
+    println!("开始执行迭代重写流程...");
+
+    if args.profile {
+        run_iterative_rewrite_profile(
+            config,
+            match args.topo_method.as_str() {
+                "simple_node_count" => TopologyDistanceMethod::SimpleNodeCount,
+                "structural_hash" => TopologyDistanceMethod::StructuralHash,
+                "depth_width" => TopologyDistanceMethod::DepthWidth,
+                _ => {
+                    warn!(
+                        "未知的拓扑距离方法: {}，使用默认的 simple_node_count",
+                        args.topo_method
+                    );
+                    TopologyDistanceMethod::SimpleNodeCount
+                }
+            },
+        );
+    } else {
         run_iterative_rewrite(config);
-    }  
-  
-    println!("========================================");  
-    println!("✅ 迭代式重写-提取流程完成");  
-    println!("========================================");  
-    Ok(())  
+    }
+
+    println!("========================================");
+    println!("✅ 迭代式重写-提取流程完成");
+    println!("========================================");
+    Ok(())
 }
