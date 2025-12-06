@@ -103,6 +103,188 @@ Abc_Obj_t * Abc_SclFindMostCriticalFanin( SC_Man * p, int * pfRise, Abc_Obj_t * 
     return pPivot;
 }
 
+/**Function*************************************************************  
+  
+  Synopsis    [Print drive strength analysis for critical path.]  
+  
+  Description [Analyzes cells on critical path to determine  
+               optimization potential using ABC's cell classification.]  
+                 
+  SideEffects []  
+  
+  SeeAlso     []  
+  
+***********************************************************************/  
+void Abc_SclPrintCriticalPathDriveStats( SC_Man * p, Vec_Ptr_t * vPath )  
+{  
+    Abc_Obj_t * pObj;  
+    int i, nCritCells = 0;  
+    float minDriveSum = 0.0, maxDriveSum = 0.0, curDriveSum = 0.0;  
+    float loadUtilSum = 0.0, slewSum = 0.0;  
+    int nSingleDrive = 0, nMultiDrive = 0;  
+      
+    // 遍历关键路径上的所有单元  
+    Vec_PtrForEachEntry( Abc_Obj_t *, vPath, pObj, i )  
+    {  
+        if ( !Abc_ObjIsNode(pObj) )  
+            continue;  
+              
+        SC_Cell * pCell = Abc_SclObjCell(pObj);  
+        if ( !pCell || pCell->nGates <= 1 )  
+        {  
+            nSingleDrive++;  
+            continue;  
+        }  
+              
+        nCritCells++;  
+        nMultiDrive++;  
+          
+        // curDrive 为当前单元的驱动强度等级（从0到maxDrive - 1）
+        float curDrive = (float)pCell->Order;
+         // 最小驱动默认为0
+        float minDrive = 0.0; 
+        // 同类cell的种类数量
+        float maxDrive = (float)pCell->nGates - 1;
+          
+        curDriveSum += curDrive;  
+        minDriveSum += minDrive;  
+        maxDriveSum += maxDrive;  
+          
+        // 收集其他指标  
+        SC_Pin * pOutPin = SC_CellPin(pCell, pCell->n_inputs);  
+        if ( pOutPin && pOutPin->max_out_cap > 0 )  
+        {  
+            float loadUtil = Abc_SclObjLoadMax(p, pObj) / pOutPin->max_out_cap;  
+            loadUtilSum += loadUtil;  
+        }  
+        slewSum += Abc_SclObjSlewMax(p, pObj);  
+    }  
+      
+    if ( nCritCells > 0 )  
+    {  
+        printf( "\n=== Critical Path Optimization Potential ===\n" );  
+        printf( "Cells analyzed:        %d (single-drive: %d, multi-drive: %d)\n",   
+                nCritCells, nSingleDrive, nMultiDrive );  
+        printf( "Min drive average:     %.2f\n", minDriveSum / nCritCells );  
+        printf( "Max drive average:     %.2f\n", maxDriveSum / nCritCells );  
+        printf( "Cur drive average:     %.2f\n", curDriveSum / nCritCells );  
+        printf( "Upsize potential:      %.1f%%\n",   
+                100.0 * (maxDriveSum - curDriveSum) / maxDriveSum );  
+        printf( "Load utilization:      %.1f%%\n",   
+                100.0 * loadUtilSum / nCritCells );  
+        printf( "Average slew:          %.1f ps\n", slewSum / nCritCells );  
+        printf( "Drive diversity:       %.2f\n",   
+                (maxDriveSum - minDriveSum) / nCritCells );  
+        printf( "Optimization score:    %.1f/100\n",   
+                (100.0 * (maxDriveSum - curDriveSum) / maxDriveSum * 0.7 +   
+                 (maxDriveSum - minDriveSum) / maxDriveSum * 30.0) );  
+        printf( "=============================================\n\n" );  
+    }  
+    else  
+    {  
+        printf( "\n=== Critical Path Optimization Potential ===\n" );  
+        printf( "No multi-drive cells found on critical path.\n" );  
+        printf( "=============================================\n\n" );  
+    }  
+}
+
+void Abc_SclPrintCriticalPathDiagnostic( SC_Man * p, Vec_Ptr_t * vPath )  
+{  
+    Abc_Obj_t * pObj;  
+    int i; 
+    
+    // 统计变量
+    int nCritCells = 0;
+    int nGainLow = 0;   // Gain < 0.8 (严重欠载，upsize有害)
+    int nGainGood = 0;  // 0.8 <= Gain <= 3.0 (健康范围)
+    int nGainHigh = 0;  // Gain > 3.0 (由于负载重，upsize可能有益)
+    
+    float totalCin = 0.0;
+    float totalCout = 0.0;
+    int maxFanout = 0;
+    
+    printf( "\n=== Critical Path Electrical Diagnostic ===\n" ); 
+    printf( "%-20s %-10s %-10s %-10s %-10s %-10s %-10s\n", 
+            "Cell Name", "Drive", "MaxDrive", "Fanout", "Cin(fF)", "Cout(fF)", "Gain(h)" );
+    printf( "--------------------------------------------------------------------------\n" );
+
+    // 遍历关键路径上的所有单元  
+    Vec_PtrForEachEntry( Abc_Obj_t *, vPath, pObj, i )  
+    {  
+        if ( !Abc_ObjIsNode(pObj) )  
+            continue;  
+              
+        SC_Cell * pCell = Abc_SclObjCell(pObj);  
+        if ( !pCell ) continue;  
+        
+        nCritCells++;
+        
+        // 1. 获取输入电容 Cin (通常取第一个输入引脚的电容做估算)
+        // 注意：根据你的具体结构，获取Cin的方式可能不同，这里假设 pCell->pPins[0]
+        float Cin = 0.0;
+        if ( pCell->n_inputs > 0 ) {
+            // SC_Pin * pPin = SC_CellPin(pCell, 0); 
+            // Cin = pPin->rise_cap; // 或者 average cap
+            Cin = SC_CellPinCapAve(pCell); // 或者 average cap
+        }
+        if (Cin < 0.001) Cin = 0.001; // 避免除以0
+
+        // 2. 获取输出负载 Cout
+        float Cout = Abc_SclObjLoadMax(p, pObj);
+        
+        // 3. 计算 Gain (Electrical Effort)
+        float Gain = Cout / Cin;
+        
+        // 4. 获取 Fanout
+        int Fanout = Abc_ObjFanoutNum(pObj);
+        if (Fanout > maxFanout) maxFanout = Fanout;
+
+        // 统计分布
+        if ( Gain < 0.8 ) nGainLow++;
+        else if ( Gain > 4.0 ) nGainHigh++;
+        else nGainGood++;
+        
+        totalCin += Cin;
+        totalCout += Cout;
+
+        // 打印详细条目 (调试时很有用，生产环境可注释)
+        // 只打印前5个或特别异常的
+        if ( Gain < 0.8 || Gain > 4.0 ) {
+            printf( "%-20s x%-9d x%-9d %-10d %-10.2f %-10.2f %-10.2f %s\n", 
+                pCell->pName, 
+                pCell->Order, // 或者 pCell->drive_strength_index
+                pCell->nGates-1,
+                Fanout,
+                Cin, 
+                Cout, 
+                Gain,
+                (Gain < 0.8) ? "<-- Light" : (Gain > 3.0 ? "<-- Heavy" : "")
+            );
+        }
+
+    }  
+      
+    if ( nCritCells > 0 )  
+    {  
+        printf( "--------------------------------------------------------------------------\n" );
+        printf( "Summary Stats:\n");
+        printf( "  Avg Gain (Effort):      %.2f  (Target ~4.0, <1.0 means underloaded)\n", (totalCout / totalCin) ); // 这是一个粗略的平均
+        printf( "  Max Fanout:             %d\n", maxFanout );
+        printf( "\nGain Distribution (Why Upsize fails?):\n");
+        printf( "  [Underloaded] (h < 0.8): %d cells  <-- These limit Upsize!\n", nGainLow );
+        printf( "  [Healthy]     (0.8-4.0): %d cells\n", nGainGood );
+        printf( "  [Overloaded]  (h > 4.0): %d cells  <-- These need Upsize\n", nGainHigh );
+        // 打印关键路径中健康cell数量占的比率
+        printf( "  [Healthy Ratio]: %.2f%%\n", 100.0 * nGainGood /  nCritCells );
+        if ( nGainLow > nGainHigh ) {
+            printf( "\n[CONCLUSION]: Path is DOMINATED by parasitic delay (Light Load).\n");
+            printf( "              Upsizing will likely degrade performance.\n");
+            printf( "              Try: Logic Rewriting / Buffering / Downsizing.\n");
+        }
+    }  
+    printf( "=============================================\n\n" );  
+}
+
 /**Function*************************************************************
 
   Synopsis    [Printing timing information for the node/network.]
@@ -131,6 +313,14 @@ static inline void Abc_SclTimeNodePrint( SC_Man * p, Abc_Obj_t * pObj, int fRise
     printf( "Cmax =%6.1f ff  ", pCell ? SC_CellPin(pCell, pCell->n_inputs)->max_out_cap : 0.0 );
     printf( "G =%5d  ",         pCell ? (int)(100.0 * Abc_SclObjLoadAve(p, pObj) / SC_CellPinCapAve(pCell)) : 0 );
 //    printf( "SL =%6.1f ps",     Abc_SclObjSlackMax(p, pObj, p->MaxDelay0) );
+    if (Abc_ObjIsNode(pObj))
+    {
+        SC_Cell * pCell = Abc_SclObjCell(pObj);  
+        float curDrive = (float)pCell->Order;
+        float maxDrive = (float)pCell->nGates;
+        printf( "  Drive = %.2f / %.2f", curDrive, maxDrive );
+        printf( "  Upsize Pot = %.1f%%", 100.0 * (maxDrive - curDrive) / maxDrive );
+    }
     printf( "\n" );
 }
 void Abc_SclTimeNtkPrint( SC_Man * p, int fShowAll, int fPrintPath )
@@ -170,6 +360,27 @@ void Abc_SclTimeNtkPrint( SC_Man * p, int fShowAll, int fPrintPath )
     Abc_Print( 1, "(%5.1f %%)   ",         100.0 * Abc_SclCountMinSize(p->pLib, p->pNtk, 0) / Abc_NtkNodeNum(p->pNtk) );
     Abc_Print( 1, "%sDelay =%9.2f ps%s  ", "\033[1;35m", maxDelay,                     "\033[0m" ); // magenta
     Abc_Print( 1, "(%5.1f %%)   ",         100.0 * Abc_SclCountNearCriticalNodes(p) / Abc_NtkNodeNum(p->pNtk) );
+    // 打印整个电路所有cell的平均电气努力 Cout_avg/Cin_avg
+    float avgEffort = 0.0;
+    double TotalEffort = 0.0;  
+    int nCells = 0;  
+    Abc_NtkForEachNode1( p->pNtk, pObj, i )  
+    {  
+        SC_Cell * pCell = Abc_SclObjCell(pObj);  
+        if ( pCell && pCell->n_inputs > 0 )  
+        {  
+            float Cout = Abc_SclObjLoadMax(p, pObj);  
+            float Cin = SC_CellPinCapAve(pCell);  
+            if ( Cin > 0.0 )  
+            {  
+                TotalEffort += Cout / Cin;  
+                nCells++;  
+            }  
+        }  
+    }  
+    // 红色打印
+    avgEffort = nCells > 0 ? (float)(TotalEffort / nCells) : 0.0;
+    Abc_Print( 1, "\033[1;31mEffort =%9.2f\033[0m", avgEffort ); // red
     Abc_Print( 1, "            \n" );
 #endif
 
@@ -233,8 +444,11 @@ void Abc_SclTimeNtkPrint( SC_Man * p, int fShowAll, int fPrintPath )
                 if ( i == 1 )
                     break;
             }
+            Abc_SclPrintCriticalPathDriveStats( p, vPath );  
+            Abc_SclPrintCriticalPathDiagnostic( p, vPath );
             Vec_PtrFree( vPath );
         }
+        
         // print start-point and end-point
         Abc_NtkForEachPi( p->pNtk, pTemp, iStart )
             if ( pTemp == pPrev )

@@ -141,6 +141,10 @@ pub fn call_abc_external_with_mode_with_command(
             Some(cec_res) => Ok((0.0, cec_res)),
             None => Err("failed to parse cec check".into()),
         },
+        Some("get_aig_depth") => match parse_depth_check(&stdout) {
+            Some(depth_res) => Ok((0.0, depth_res)),
+            None => Err("failed to parse depth check".into()),
+        },
         _ => {
             // mode 为 None 或其他值时，不提取指标
             Ok((0.0, String::new()))
@@ -223,6 +227,19 @@ pub fn parse_area_external(text: &str) -> Option<f32> {
         if let Some(num_str) = caps.get(1) {
             let cleaned = num_str.as_str().replace(',', ".");
             return cleaned.parse::<f32>().ok();
+        }
+    }
+    None
+}
+
+
+pub fn  parse_depth_check(text: &str) -> Option<String> {
+    // 从 /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/Adders/01-adder: i/o =    3/    2  lat =    0  and =      8  lev =  4 
+    // 中捕获 lev =  后的数字
+    let re = Regex::new(r"lev\s*=\s*(\d+)").ok()?;
+    if let Some(caps) = re.captures(text) {
+        if let Some(num_str) = caps.get(1) {
+            return Some(num_str.as_str().to_string());
         }
     }
     None

@@ -4,9 +4,11 @@ use clap::Parser;
 use log::warn;
 use std::path::PathBuf;
 use std::time::Duration;
-mod iterative_rewrite;
 mod profile;
+mod iterative_rewrite;
+mod iterative_rewrite_baseline;
 use iterative_rewrite::{run_iterative_rewrite, IterativeRewriteConfig, TopologyDistanceMethod};
+use iterative_rewrite_baseline::{run_iterative_rewrite_baseline};
 use profile::run_iterative_rewrite_profile;
 
 #[cfg(not(target_env = "msvc"))]
@@ -97,20 +99,14 @@ struct Args {
 
     #[arg(long)]
     temp_flag: bool,
+
+    // 是否使用baseline iterative rewrite
+    #[arg(long)]
+    baseline: bool,
 }
 
-fn main() -> Result<()> {
-    env_logger::Builder::from_default_env()
-        .filter_level(log::LevelFilter::Off)
-        .init();
-
-    let args = Args::parse();
-
-    // 验证输入文件存在
-    if !args.input.exists() {
-        anyhow::bail!("输入文件不存在: {:?}", args.input);
-    }
-
+// 将原有逻辑提取到单独函数
+fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
     println!("========================================");
     println!("启动迭代式重写-提取流程");
     println!("========================================");
@@ -124,7 +120,7 @@ fn main() -> Result<()> {
     // 创建工作目录
     std::fs::create_dir_all(&args.work_dir)?;
 
-    // 构建配置（移除了 abc_config 和 synthesis_script）
+    // 构建配置
     let mut config = IterativeRewriteConfig {
         input_eqn: args.input,
         work_dir: args.work_dir,
@@ -178,7 +174,10 @@ fn main() -> Result<()> {
                 }
             },
         );
-    } else {
+    } else if args.baseline {
+        run_iterative_rewrite_baseline(config);
+    } 
+    else {
         run_iterative_rewrite(config);
     }
 
@@ -186,4 +185,31 @@ fn main() -> Result<()> {
     println!("✅ 迭代式重写-提取流程完成");
     println!("========================================");
     Ok(())
+}
+
+fn main() -> Result<()> {  
+    env_logger::Builder::from_default_env()  
+        .filter_level(log::LevelFilter::Off)  
+        .init();  
+  
+    let args = Args::parse();  
+  
+    // 验证输入文件存在  
+    if !args.input.exists() {  
+        anyhow::bail!("输入文件不存在: {:?}", args.input);  
+    }  
+  
+    // 创建新线程，增加栈大小到 128MB  
+    let handle = std::thread::Builder::new()  
+        .stack_size(128 * 1024 * 1024) // 128MB 栈  
+        .spawn(move || -> Result<()> {  
+            // 原有的 main 逻辑移到这里  
+            run_iterative_rewrite_logic(args)  
+        })  
+        .unwrap();  
+  
+    // 等待线程完成并获取结果  
+    handle.join().unwrap()?;  
+  
+    Ok(())  
 }

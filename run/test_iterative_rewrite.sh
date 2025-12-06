@@ -6,6 +6,7 @@ target_eqn="hyp.eqn"
 target="${target_dir}/${target_eqn}"
 mode="delay"
 extraction_mode=${EXTRACTIONS[0]}
+
 # 清理工作区
 rm -rf ${work_dir}/*
 if [ "${mode}" == "delay" ]; then
@@ -19,7 +20,7 @@ if [ "${mode}" == "delay" ]; then
             &dch; &nf; &st; \
             &dch; &nf; \
             &put; \
-            write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn;"
+            write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; print_stats;"
     rewrite_mode="node_depth_cost"
 else
     # Version 0: map
@@ -32,7 +33,7 @@ else
     #         dchoice; map -a; strash; \
     #         dchoice; map -a; mfs; strash; \
     #         dchoice; map -a; \
-    #         write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn;"
+    #         write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; print_stats;"
 
     # Version 1: &nf
     command="read_scl ${LIB_FILE}; \
@@ -46,33 +47,7 @@ else
             &dch; &nf -a; &st; \
             &dch; &nf -a; \
             &put; \
-            write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; topo; stime; print_stats;"
-
-    # command="read_scl ${LIB_FILE}; \
-    #         read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/${target}; \
-    #         short_names; \
-    #         if -K 6 -g -C 8; st; \
-    #         compress2rs; \
-    #         compress2rs; \
-    #         &get -n; &st; \
-    #         &dch; &nf -a; &st; \
-    #         &dch; &nf -a; &st; \
-    #         &dch; &nf -a; &st; \
-    #         &dch; &nf -a; \
-    #         &put; \
-    #         topo; upsize; dnsize; stime; print_stats;"
-
-    # command="read_scl ${LIB_FILE}; \
-    #         read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/${target}; \
-    #         short_names; \
-    #         if -K 6 -g -C 8; st; \
-    #         compress2rs; \
-    #         compress2rs; \
-    #         dch; map -a; st; \
-    #         dch; map -a; st; \
-    #         dch; map -a; st; \
-    #         dch; map -a; \
-    #         topo; upsize; dnsize; stime; print_stats;"
+            write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; print_stats;"
 
     rewrite_mode="node_sum_cost"
 fi
@@ -97,9 +72,9 @@ abc -c "$command"
         --ref-eqn ${work_dir}/ref.eqn \
         --rewrite-mode $rewrite_mode \
         --extract-mode $extraction_mode \
-        --saturate-times 50 \
+        --saturate-times 60 \
         --ann-iterations 2 \
-        --outer-iterations 10 \
+        --outer-iterations 20 \
         --node-limit-ratio 20 \
         --use-subgraph \
         --last-global-opt
@@ -115,7 +90,7 @@ COLOR_AREA="\033[36m"   # Cyan
 COLOR_DELAY="\033[35m"  # Purple
 COLOR_RESET="\033[0m"
 (echo "circuit,tool,mode,area,delay,depth,gates,status,runtime_sec,timestamp"; \
- grep "${target_dir}_${target_eqn%.eqn},.*,${mode}," "${ALL_RESULTS_CSV}") | \
+grep "${target_dir}_${target_eqn%.eqn},.*,${mode}," "${ALL_RESULTS_CSV}") | \
 awk -F, -v ca="${COLOR_AREA}" -v cd="${COLOR_DELAY}" -v cr="${COLOR_RESET}" '
 {
     # 定义每一列的宽度格式

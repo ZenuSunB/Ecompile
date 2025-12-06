@@ -53,6 +53,17 @@ pub struct ExtractionTiming {
     pub synthesis: Duration,
     pub rebuild: Duration,
 }
+impl Default for ExtractionTiming {
+    fn default() -> Self {
+        ExtractionTiming {
+            serialize: Duration::new(0, 0),
+            extract: Duration::new(0, 0),
+            synthesis: Duration::new(0, 0),
+            rebuild: Duration::new(0, 0),
+        }
+    }
+}
+
 /// 用于全局统计的总时间
 #[derive(Default, Debug, Serialize)]
 pub struct RewriteStats {
@@ -63,9 +74,10 @@ pub struct RewriteStats {
     pub synthesis_time: Duration,
     pub rebuild_time: Duration,
 }
+
 /// 用于profile存储csv的结构体
 #[derive(Debug, Serialize)]
-struct RewriteProfileRecord {
+pub struct RewriteProfileRecord {
     pub sat_egraph_nodes: usize,
     pub sat_egraph_classes: usize,
     pub saturation_iteration: usize,
@@ -200,7 +212,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
     let mut stats = RewriteStats::default(); // 初始化统计信息的结构体
 
     // ---------------------------- 0. 创建并清理工作目录  ----------------------------
-    // 不要清理干净，留下工作目录中的 best.v 和 ori.eqn 供后续使用
+    // 不要清理干净工作区，留下工作目录中的 best.v 和 ori.eqn 供后续使用
     println!("{} {:?}", "准备工作目录:".cyan(), config.work_dir);
 
     // 先在内存中保留要保留的文件内容（如果存在）
@@ -246,7 +258,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
     println!("{} {:?}", "读取初始 EQN 文件:".cyan(), config.input_eqn);
     // ---------------------------- 1. 读取初始电路.eqn ----------------------------
     let io_start = Instant::now();
-    let circuit0_opt_path = config.work_dir.join("circuit0_opt.eqn");
+    let circuit0_opt_path: PathBuf = config.work_dir.join("circuit0_opt.eqn");
     std::fs::copy(&config.input_eqn, &circuit0_opt_path)
         .context("复制初始 EQN 文件失败")?;
     let (mut current_egraph, root_ids) = read_eqn_to_egraph(&circuit0_opt_path)    
@@ -261,9 +273,6 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
         
     // ---------------------------- 3. 初始化最佳成本 ----------------------------
     let mut best_cost = f64::MAX;    
-    let mut best_egraph = current_egraph.clone();    
-    let mut best_roots = current_roots.clone();    
-    let mut best_depth = f64::MAX;  
     let mut profile_records = Vec::<RewriteProfileRecord>::new();
 
     // ---------------------------- 4. 迭代循环 ----------------------------
@@ -338,6 +347,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
             }
         }
 
+
         // ---------------------------- 4.1 饱和阶段 ----------------------------
         println!("{}", "开始饱和阶段...".cyan());    
         let (saturated, rewrite_dur, rewrite_report) =  saturate_circuit(&current_egraph, &current_roots, &rules, &config)?;
@@ -352,7 +362,6 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
         
         // ---------------------------- 4.2 提取阶段 ----------------------------
         println!("{}", "开始提取阶段...".cyan());    
-        
         let (extracted_egraph, extracted_roots, mut current_cost, extract_timing) = extract_best_circuit(    
             &saturated.egraph,    
             &saturated.roots,    
@@ -366,11 +375,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
                 println!("{}", "进行关键路径子图合并...".cyan());   
                 // ------------------------- 调用abc将改写后的.v网表和非关键路径子图合并为完整网表，并覆盖rewrite_result.v
                 let mut abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
-                if config.merge_opt_efforts == 1 {
-                    // TODO
-                }
-                let mode = Some(config.rewrite_mode.as_str());  
-                match call_abc_external_with_mode_with_command(&abc_command, mode) { 
+                match call_abc_external_with_mode_with_command(&abc_command, Some(config.rewrite_mode.as_str())) { 
                     Ok((abc_metric, _)) => {  
                         current_cost = abc_metric as f64;  
                     }  
@@ -381,6 +386,22 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
                 stats.io_time += io_start.elapsed(); // 记录 IO 时间  
                 println!("  >> [统计] 合并netlist IO时间: {}", format!("{:?}", io_start.elapsed()).yellow());  
             }
+        } 
+
+        // -----------------------------收集深度信息
+        {
+            println!("{}", "计算改写后AIG深度...".cyan());   
+            let abc_command = format!("read -m {}/rewrite_result.v; strash; ps;", config.work_dir.display());  
+            match call_abc_external_with_mode_with_command(&abc_command, Some("get_aig_depth")) { 
+                Ok((_, depth_mesg)) => {  
+                    for line in depth_mesg.lines() {
+                        println!("  >> [网表深度] {}", line);
+                    }
+                }  
+                Err(e) => {  
+                    return Err(anyhow::anyhow!("ABC 获取AIG深度失败: {}", e));  
+                }  
+            }  
         }
 
         // -----------------------------debug cec检验
@@ -422,7 +443,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
             
         // ---------------------------- 4.5 检查是否改进 ----------------------------    
         if current_cost < best_cost { 
-            let mut improv_msg;
+            let improv_msg;
             if best_cost == f64::MAX {
                 improv_msg = format!(
                     "✓ 首次提取，成本: {:.2}",      
@@ -453,9 +474,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
             }
             // 更新最佳结果
             best_cost = current_cost;  
-            best_egraph = extracted_egraph.clone();  
-            best_roots = extracted_roots.clone();  
-            best_depth = calculate_egraph_depth(&extracted_egraph, &extracted_roots) as f64;
+            // 这里仅仅当全图改写的时候复用current_egraph和current_roots，子图改写会在下一轮重新读取拆分的子图
             current_egraph = extracted_egraph;  
             current_roots = extracted_roots;  
             
@@ -500,7 +519,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
     Ok(())    
 }
 
-fn save_profile_records(  
+pub fn save_profile_records(  
     records: &Vec<RewriteProfileRecord>,  
     work_dir: &PathBuf,  
 ) -> Result<()> {  
