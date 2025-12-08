@@ -52815,7 +52815,7 @@ int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, c
     Abc_SclTimeNtkRecompute( p, NULL, NULL, 0, 0 );  
       
     // 提取关键节点  
-    if (max_critical_num == 0) {
+    if (max_critical_num <= 0) {
         vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContext( p, Window, FaninDepth, fVerbose );  
     } else {
         vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContextFull(p, Window, FaninDepth, fVerbose, max_critical_num);
@@ -53364,7 +53364,6 @@ Abc_Ntk_t * Abc_NtkMergeMappedNetlists( Abc_Ntk_t * pNtk1, Abc_Ntk_t * pNtk2 )
 // ===========================================================================
 // 辅助函数实现
 // ===========================================================================
-
 static int Abc_MergeIsBoundary( Abc_Obj_t * pObj ) {
     return ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) == 0 );
 }
@@ -53465,7 +53464,6 @@ static void Abc_MergeGlobalDfs_rec( Abc_Obj_t * pObj, Vec_Ptr_t * vSortedNodes, 
 // --------------------------------------netlist partition endin
 
 // --------------------------------------netlist critical extraction begin
-
 /**Function*************************************************************  
   Synopsis    [Extract critical subgraph with fanin context and shared fanouts]  
 ***********************************************************************/  
@@ -53637,7 +53635,7 @@ void Abc_SclAddSharedFanouts( SC_Man * p, Vec_Int_t * vNodes )
             printf("Error: Node ID %d out of bound %d\n", i, nObjMax);
             continue; 
         }
-        pMarks[i] = 1; // 修正：使用ID作为下标，而不是 k
+        pMarks[i] = 1; 
     }
 
     // 3. 基于队列的 BFS 循环
@@ -53661,30 +53659,54 @@ void Abc_SclAddSharedFanouts( SC_Man * p, Vec_Int_t * vNodes )
             if ( pMarks[Abc_ObjId(pFanout)] )
                 continue;
 
-            // 核心逻辑：检查该扇出的**所有**扇入是否都在当前集合中
-            int fAllFaninsInSet = 1;
+            // 核心逻辑：检查该扇出的**超过50%**扇入是否都在当前集合中
+            int nFanins = Abc_ObjFaninNum(pFanout);
+            int nFaninsInSet = 0;
             Abc_ObjForEachFanin( pFanout, pFanin, m )
             {
-                // 如果发现任何一个扇入没有被标记，说明条件不满足
-                if ( !pMarks[Abc_ObjId(pFanin)] )
-                {
-                    fAllFaninsInSet = 0;
-                    break;
-                }
+                if ( pMarks[Abc_ObjId(pFanin)] )
+                    nFaninsInSet++;
             }
+            int ShouldAdd = 0;
+      
+            if ( nFaninsInSet >= 3 ) ShouldAdd = 1;
 
             // 如果所有扇入都在集合中，将该节点加入队列
-            if ( fAllFaninsInSet )
+            if ( ShouldAdd )
             {
                 Vec_IntPush( vNodes, Abc_ObjId(pFanout) ); // 加入队尾，等待后续处理
                 pMarks[Abc_ObjId(pFanout)] = 1;            // 标记为已加入，防止重复
             }
         }
     }
-
     // 4. 清理内存
     ABC_FREE( pMarks );
 }
+// void Abc_SclAddSharedFanouts( SC_Man * p, Vec_Int_t * vNodes )  
+// {  
+//     Abc_Obj_t * pObj, * pFanout;  
+//     Vec_Int_t * vOriginalNodes;  
+//     int i, k, FanoutCount;  
+      
+//     // 保存原始节点列表  
+//     vOriginalNodes = Vec_IntDup( vNodes );  
+      
+//     // 遍历所有关键节点的扇出  
+//     Abc_NtkForEachObjVec( vOriginalNodes, p->pNtk, pObj, i ) {  
+//         Abc_ObjForEachFanout( pObj, pFanout, k ) {  
+//             if ( !Abc_ObjIsNode(pFanout) )  
+//                 continue;  
+//             // 如果扇出节点的多个扇入都在关键子图中,则添加它  
+//             FanoutCount = Abc_SclCountFaninsInSet( pFanout, vOriginalNodes );  
+//             if ( FanoutCount >= 3 ) {  // 至少3个扇入在关键子图中  
+//                 Vec_IntPushUnique( vNodes, Abc_ObjId(pFanout) );  
+
+//             }  
+//         }  
+//     }  
+//     Vec_IntFree( vOriginalNodes );  
+// }
+
 /**Function*************************************************************  
   Synopsis    [Extract critical subgraph using global slack threshold]  
   Description [Still starts from critical POs but expands based on global  
@@ -53692,6 +53714,7 @@ void Abc_SclAddSharedFanouts( SC_Man * p, Vec_Int_t * vNodes )
 ***********************************************************************/  
 extern Vec_Int_t * Abc_SclFindCriticalNodeWindowGlobalSlack( SC_Man * p, Vec_Int_t * vPathCos, float fSlackThreshold, int FaninDepth, int fVerbose);  
 extern void Abc_SclFindCriticalNodeWindowGlobalSlack_rec( SC_Man * p, Abc_Obj_t * pObj, Vec_Int_t * vPath, float fSlackThreshold, int fVerbose );
+extern Vec_Int_t * Abc_SclRefineSubgraphWithKaHyPar( SC_Man * p, Vec_Int_t * vCandidates, int targetSize );
 int Abc_ObjCompareDelayDesc( const void * pp1, const void * pp2 )
 {
     Abc_Obj_t * pObj1 = *(Abc_Obj_t **)pp1;
@@ -53809,106 +53832,30 @@ Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContextFull(
         }  
     }  
 
-    // Step 7: 在vExpandedNodes中，按delay从大到小遍历所有PO，从PO反向并在vExpandedNodes中回溯，以这样的顺序保留最多max_critical_num个节点  
+    // Step 7: 使用超图划分 (KaHyPar) 进行精细化筛选
+    // 如果当前的候选节点数量超过了最大限制，启用 KaHyPar 进行基于最小割的缩减
     if ( max_critical_num > 0 && Vec_IntSize(vExpandedNodes) > max_critical_num )
     {
-        Vec_Int_t * vSelectedNodes = Vec_IntAlloc( max_critical_num );
-        Vec_Ptr_t * vPOs = Vec_PtrAlloc( 100 );
-        Vec_Int_t * vQueue = Vec_IntAlloc( 1000 ); 
-        Abc_Obj_t * pObj, * pNode, * pFanin;
-        int i, k;
-
-        // 1. 标记 vExpandedNodes 中的节点，限定搜索范围 (Candidate Space)
-        Abc_NtkForEachObjVec( vExpandedNodes, p->pNtk, pObj, i )
-            pObj->fMarkA = 1;
-
-        // 2. 收集并在 vExpandedNodes 范围内的 PO，并预存 Delay
-        Abc_NtkForEachPo( p->pNtk, pObj, i )
-        {
-            if ( pObj->fMarkA ) 
-            {
-                pObj->dTemp = Abc_SclObjTimeMax( p, pObj ); // 预存 Delay
-                Vec_PtrPush( vPOs, pObj );
-            }
-        }
-
-        // 3. 快速排序 POs (按 Delay 降序)
-        // 排序的作用：确保在同一逻辑深度下，延时大的路径节点优先进入队列
-        qsort( (void *)Vec_PtrArray(vPOs), Vec_PtrSize(vPOs), sizeof(void *), Abc_ObjCompareDelayDesc );
-
-        // 4. 初始化多源 BFS
-        Abc_NtkIncrementTravId( p->pNtk ); // 更新 TravId 用于标记 "已选中(Visited)"
+        if ( fVerbose )
+            Abc_Print( 1, "Step 7: Refining subgraph with KaHyPar (Size: %d -> Target: %d)...\n", 
+                    Vec_IntSize(vExpandedNodes), max_critical_num );
+        // 1. 调用超图划分辅助函数
+        // 该函数利用 Slack 权重保护关键路径，利用 Min-Cut 保持逻辑簇的完整性
+        Vec_Int_t * vSelectedNodes = Abc_SclRefineSubgraphWithKaHyPar( p, vExpandedNodes, max_critical_num );
         
-        // 4.1 将所有排序后的 PO 的驱动节点加入队列初始层
-        Vec_PtrForEachEntry( Abc_Obj_t *, vPOs, pObj, i )
+        // 2. 结果替换
+        if ( vSelectedNodes && Vec_IntSize(vSelectedNodes) > 0 )
         {
-            // 检查名额限制
-            if ( Vec_IntSize(vSelectedNodes) >= max_critical_num )
-                goto finish;
+            if ( fVerbose )
+                Abc_Print( 1, "  KaHyPar selected %d nodes (Reduction: %.1f%%).\n", 
+                           Vec_IntSize(vSelectedNodes), 
+                           100.0 * (Vec_IntSize(vExpandedNodes) - Vec_IntSize(vSelectedNodes)) / Vec_IntSize(vExpandedNodes) );
 
-            Abc_Obj_t * pDriver = Abc_ObjFanin0(pObj);
-            
-            // 只有当驱动节点是：(1)在候选集中 (2)未被访问过
-            if ( pDriver->fMarkA && !Abc_NodeIsTravIdCurrent(pDriver) )
-            {
-                Vec_IntPush( vQueue, Abc_ObjId(pDriver) );         // 入队
-                Vec_IntPush( vSelectedNodes, Abc_ObjId(pDriver) ); // 选中
-                Abc_NodeSetTravIdCurrent( pDriver );               // 标记已访问
-            }
+            // 释放旧列表，替换为新列表
+            Vec_IntFree( vExpandedNodes );
+            vExpandedNodes = vSelectedNodes;
         }
-
-        if ( fVerbose )
-            printf( "  Initialized multi-source BFS with %d roots from POs.\n", Vec_IntSize(vQueue) );
-
-        // 4.2 执行统一的 BFS 循环
-        int head = 0;
-        while( head < Vec_IntSize(vQueue) )
-        {
-            // 检查名额限制
-            if ( Vec_IntSize(vSelectedNodes) >= max_critical_num )
-                break;
-
-            int iNode = Vec_IntEntry( vQueue, head++ );
-            pNode = Abc_NtkObj( p->pNtk, iNode );
-
-            // 遍历扇入
-            Abc_ObjForEachFanin( pNode, pFanin, k )
-            {
-                if ( !Abc_ObjIsNode(pFanin) )
-                    continue;
-
-                // 核心过滤条件：
-                // 1. 必须在原始扩展集中 (fMarkA)
-                // 2. 未被当前筛选选中 (TravId)
-                if ( pFanin->fMarkA && !Abc_NodeIsTravIdCurrent(pFanin) )
-                {
-                    Vec_IntPush( vSelectedNodes, Abc_ObjId(pFanin) ); // 选中
-                    Vec_IntPush( vQueue, Abc_ObjId(pFanin) );         // 入队继续扩展
-                    Abc_NodeSetTravIdCurrent( pFanin );               // 标记已访问
-                    
-                    // 双重检查：如果加完这个节点刚好满了，直接退出
-                    if ( Vec_IntSize(vSelectedNodes) >= max_critical_num )
-                        goto finish;
-                }
-            }
-        }
-
-    finish:
-        // 5. 清理标记
-        Abc_NtkForEachObjVec( vExpandedNodes, p->pNtk, pObj, i )
-            pObj->fMarkA = 0;
-
-        if ( fVerbose )
-            Abc_Print( 1, "Step 7: Selected %d critical nodes (max=%d)\n", 
-                    Vec_IntSize(vSelectedNodes), max_critical_num );
-
-        // 6. 替换 vExpandedNodes
-        Vec_IntFree( vExpandedNodes );
-        vExpandedNodes = vSelectedNodes;
-        Vec_PtrFree( vPOs );
-        Vec_IntFree( vQueue );
     }
-
 
     // Step 8: 标记节点  
     Abc_NtkForEachObjVec( vPathCos, p->pNtk, pObj, i )    
@@ -53922,6 +53869,196 @@ Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContextFull(
     return vExpandedNodes;    
 }
   
+/**Function*************************************************************
+  Synopsis    [Refine subgraph using the KAHYPAR_PartRecursive wrapper]
+  Description [1. Constructs a local hypergraph from vCandidates.
+               2. Calculates edge weights based on structural slack.
+               3. Anchors ALL critical POs/COs to Partition 0.
+               4. Calls KaHyPar to minimize cut.
+               5. Returns all nodes in Partition 0 (No size enforcement).]
+***********************************************************************/
+Vec_Int_t * Abc_SclRefineSubgraphWithKaHyPar( SC_Man * p, Vec_Int_t * vCandidates, int targetSize )
+{
+    // --------------------------------------------------------------------------
+    // 1. 变量声明与初始化
+    // --------------------------------------------------------------------------
+    Vec_Int_t * vSelected = NULL;
+    Abc_Obj_t * pObj, * pFanout;
+    int i, k;
+    
+    // 超图数据结构
+    int nvtxs = Vec_IntSize(vCandidates);
+    int nhedges = 0; 
+    size_t * eptr = NULL;
+    int * eind = NULL;
+    int * hewgts = NULL; // 边权重 (Slack-based)
+    int * vwgts = NULL;  // 顶点权重 (Unit)
+    int * part = NULL;   // 划分结果 / 输入固定点
+    int * options = NULL;
+    int edgecnt = 0;
+
+    // 辅助变量
+    int nTotalEdgesSize = 0;
+    int edgeIdx = 0;
+    int validNets = 0;
+    
+    // Slack 计算相关
+    float maxDelay = Abc_SclReadMaxDelay(p);
+
+    // 异常处理：如果没有最大延迟信息，设为1.0防止除零
+    if ( maxDelay <= 0.0 ) maxDelay = 1.0;
+
+    // --------------------------------------------------------------------------
+    // 2. 建立局部映射与内存分配
+    // --------------------------------------------------------------------------
+    
+    // 遍历候选集，建立 ID 映射 (Global -> Local)，并估算边数组大小
+    Abc_NtkForEachObjVec( vCandidates, p->pNtk, pObj, i ) 
+    {
+        pObj->iTemp = i;   // 存储局部 ID (0 到 nvtxs-1)
+        pObj->fMarkA = 1;  // 标记该节点在候选集中
+        // 估算：每个节点驱动一个 Net，大小 = 1 (Driver) + FanoutNum
+        nTotalEdgesSize += (Abc_ObjFanoutNum(pObj) + 1);
+    }
+
+    // 分配内存
+    vwgts = ABC_ALLOC( int, nvtxs );
+    eptr = ABC_ALLOC( size_t, nvtxs + 1 );
+    eind = ABC_ALLOC( int, nTotalEdgesSize );
+    hewgts = ABC_ALLOC( int, nvtxs ); // 最多有 nvtxs 条超边
+    part = ABC_ALLOC( int, nvtxs );
+    options = ABC_CALLOC( int, 10 ); 
+
+    // 初始化顶点权重为 1 (Unit Weight)
+    for ( i = 0; i < nvtxs; i++ ) 
+    {
+        vwgts[i] = 1;
+        part[i] = -1; // 默认为 -1 (自由移动)
+    }
+
+    // --------------------------------------------------------------------------
+    // 3. 构建超图 (CSR 格式) 与 计算权重
+    // --------------------------------------------------------------------------
+    
+    for ( i = 0; i < nvtxs; i++ ) 
+    {
+        int globalId = Vec_IntEntry( vCandidates, i );
+        pObj = Abc_NtkObj( p->pNtk, globalId );
+        
+        // --- 3.1 构建超边 (Net) ---
+        int startIdx = edgeIdx;
+        
+        // 将驱动节点加入超边
+        eind[edgeIdx++] = i; // Driver (Local ID)
+
+        // 遍历所有扇出，如果在候选集中，则加入超边
+        int hasInternalFanout = 0;
+        Abc_ObjForEachFanout( pObj, pFanout, k ) 
+        {
+            if ( pFanout->fMarkA ) // 扇出在子图中
+            { 
+                eind[edgeIdx++] = pFanout->iTemp; // Fanout (Local ID)
+                hasInternalFanout = 1;
+            }
+        }
+
+        // --- 3.2 筛选有效边并赋权 ---
+        // 策略：保留所有节点驱动的边
+        eptr[validNets] = startIdx;
+        
+        // 计算 Structural Slack = MaxDelay - (Arrival + Departure)
+        float fArrival = Abc_SclObjTimeMax(p, pObj);
+        float fDeparture = 0.0;
+        if ( Abc_SclObjDept(p, pObj) )
+        {
+            fDeparture = Abc_MaxFloat( Abc_SclObjDept(p, pObj)->rise, 
+                                       Abc_SclObjDept(p, pObj)->fall );
+        }
+        float fSlack = (maxDelay - fDeparture) - fArrival;
+
+        // 计算权重比率
+        float ratio = fSlack / (maxDelay + 1.0e-6);
+        
+        // 赋予权重：Slack 越小，权重越大 (Harder to cut)
+        if ( ratio < 0.001 )      hewgts[validNets] = 10000; // 绝对关键
+        else if ( ratio < 0.005 ) hewgts[validNets] = 1000;  // 高度关键
+        else if ( ratio < 0.010 )  hewgts[validNets] = 10;    // 一般关键
+        else                      hewgts[validNets] = 1;     // 非关键
+        
+        validNets++;
+    }
+    
+    // 设置 CSR 结束标记
+    eptr[validNets] = edgeIdx;
+    nhedges = validNets;
+
+    // --------------------------------------------------------------------------
+    // 4. 配置 KaHyPar 参数与锚定 (Anchoring)
+    // --------------------------------------------------------------------------
+    // 设置 Anchor：将所有在候选集中的 PO/CO 固定在 Part 0
+    // 这相当于把所有的终点钉死，让 KaHyPar 根据边权重自动吸附关键逻辑
+    int nAnchors = 0;
+    for ( i = 0; i < nvtxs; i++ ) 
+    {
+        int globalId = Vec_IntEntry( vCandidates, i );
+        pObj = Abc_NtkObj( p->pNtk, globalId );
+        
+        if ( Abc_ObjIsCo(pObj) )
+        {
+            part[i] = 0; // 固定在保留区
+            nAnchors++;
+        }
+    }
+    // printf("KaHyPar: Anchored %d critical POs to Partition 0.\n", nAnchors);
+    // 设置 Options
+    options[0] = 1; // 开启 Fixed Vertices (配合 part 数组)
+    options[1] = 1; // 开启 Edge Weights
+    options[6] = 1; // 强制固定分配 (Enforce fixed assignment)
+
+    // 设置不平衡因子 nbfactor
+    // 允许 Part 0 大小在 0 ~ 100% 之间浮动，完全由 Edge Weights 和 Min-Cut 目标驱动
+    int nbfactor = 100; 
+    // --------------------------------------------------------------------------
+    // 5. 调用划分器
+    // --------------------------------------------------------------------------
+    KAHYPAR_PartRecursive( nvtxs, nhedges, vwgts, eptr, eind, hewgts, 
+                           2, nbfactor, options, part, &edgecnt );
+
+    // --------------------------------------------------------------------------
+    // 6. 提取结果 (Extraction)
+    // --------------------------------------------------------------------------
+    // 收集所有被分到 Part 0 的节点
+    vSelected = Vec_IntAlloc( nvtxs ); // 预分配最大可能空间
+    for ( i = 0; i < nvtxs; i++ ) 
+    {
+        if ( part[i] == 0 ) 
+        {
+            int globalId = Vec_IntEntry(vCandidates, i);
+            Vec_IntPush( vSelected, globalId );
+        }
+    }
+
+    // --------------------------------------------------------------------------
+    // 7. 清理资源
+    // --------------------------------------------------------------------------
+    // 清除 ABC 对象标记
+    Abc_NtkForEachObjVec( vCandidates, p->pNtk, pObj, i ) 
+    {
+        pObj->fMarkA = 0;
+        pObj->iTemp = 0;
+    }
+
+    // 释放内存
+    ABC_FREE( vwgts );
+    ABC_FREE( eptr );
+    ABC_FREE( eind );
+    ABC_FREE( hewgts );
+    ABC_FREE( part );
+    ABC_FREE( options );
+
+    return vSelected;
+}
+
 /**Function*************************************************************  
   Synopsis    [Recursive expansion using global slack threshold]  
 ***********************************************************************/  
@@ -53973,7 +54110,7 @@ Vec_Int_t * Abc_SclFindCriticalNodeWindowGlobalSlack( SC_Man * p,
                                                       Vec_Int_t * vPathCos,   
                                                       float fSlackThreshold,  
                                                       int FaninDepth,  
-                                                      int fVerbose )  // 添加verbose参数  
+                                                      int fVerbose )  
 {  
     Vec_Int_t * vPath = Vec_IntAlloc( 100 );  
     Abc_Obj_t * pObj;  

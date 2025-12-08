@@ -142,7 +142,6 @@ fn update_root_eclasses(graph_json: &str, target_json: &str) -> Result<String, B
 // ==================================================
 // Step 4: Convert JSON to Equation Format
 // ==================================================
-
 /// Converts JSON representation to equation format
 fn json_to_eqn(json_str: &str, prefix_mapping_path: &str, is_large: bool) -> Result<String, Box<dyn StdError>> {
     let graph: Graph = serde_json::from_str(json_str)?;
@@ -457,69 +456,162 @@ fn string_to_unique_id(s: &str) -> u64 {
 // ===================================================
 
 /// Converts a DAG to equations
+// fn dag_to_equations(
+//     nodes: &FxHashMap<String, Node>,
+//     node_id: &str,
+//     visited: &mut FxHashMap<String, String>,
+//     visit_count: &mut FxHashMap<String, usize>,
+//     is_large: bool,
+// ) -> String {
+//     *visit_count.entry(node_id.to_string()).or_insert(0) += 1;
+
+//     if let Some(expr) = visited.get(node_id) {
+//         return format!("new_n_{}", node_id);
+//     }
+
+//     let node = &nodes[node_id];
+//     let expression = match node.op.as_str() {
+//         "&" => {
+//             let mut result = String::with_capacity(node.children.len() * 20);
+//             for (i, child_id) in node.children.iter().enumerate() {
+//                 if i > 0 {
+//                     result.push_str(" & ");
+//                 }
+//                 result.push_str(&dag_to_equations(nodes, child_id, visited, visit_count, is_large));
+//             }
+//             result
+//         }
+//         _ => {
+//             let operands: Vec<String> = node.children
+//                 .iter()
+//                 .map(|child_id| dag_to_equations(nodes, child_id, visited, visit_count, is_large))
+//                 .collect();
+
+//             match operands.len() {
+//                 0 => node.op.clone(),
+//                 1 => format!("{}({})", node.op, operands[0]),
+//                 2 => {
+//                     if is_large {
+//                         let (lhs, rhs) = (operands[0].clone(), operands[1].clone());
+//                         let (lhs_id, rhs_id) = (
+//                             if lhs.len() > 50 { Some(string_to_unique_id(&lhs)) } else { None },
+//                             if rhs.len() > 50 { Some(string_to_unique_id(&rhs)) } else { None },
+//                         );
+//                         if let Some(id) = lhs_id { visited.insert(id.to_string(), lhs.clone()); }
+//                         if let Some(id) = rhs_id { visited.insert(id.to_string(), rhs.clone()); }
+//                         format!(
+//                             "({} {} {})",
+//                             lhs_id.map_or_else(|| lhs, |id| format!("new_n_{}", id)),
+//                             node.op,
+//                             rhs_id.map_or_else(|| rhs, |id| format!("new_n_{}", id))
+//                         )
+//                     } else {
+//                         format!("({} {} {})", operands[0], node.op, operands[1])
+//                     }
+//                 }
+//                 _ => unreachable!(),
+//             }
+//         }
+//     };
+
+//     if visit_count[node_id] > 1 && (expression.contains(' ') || expression.contains('(')) {
+//         visited.insert(node_id.to_string(), expression.clone());
+//     }
+
+//     expression
+// }
+
+/// 辅助函数：预先统计所有节点的引用计数 (Fan-out)
+fn count_references(
+    nodes: &FxHashMap<String, Node>, 
+    node_id: &str, 
+    counts: &mut FxHashMap<String, usize>
+) {
+    let counter = counts.entry(node_id.to_string()).or_insert(0);
+    *counter += 1;
+
+    // 剪枝：如果当前节点已经被访问过（说明其子树已被统计），不再下探。
+    if *counter > 1 {
+        return;
+    }
+    
+    if let Some(node) = nodes.get(node_id) {
+        for child in &node.children {
+            count_references(nodes, child, counts);
+        }
+    }
+}
+// ==================================================
+// Core: DAG to Equation String
+// ==================================================
 fn dag_to_equations(
     nodes: &FxHashMap<String, Node>,
     node_id: &str,
-    visited: &mut FxHashMap<String, String>,
-    visit_count: &mut FxHashMap<String, usize>,
+    visited: &mut FxHashMap<String, String>, 
+    ref_counts: &FxHashMap<String, usize>,   
     is_large: bool,
 ) -> String {
-    *visit_count.entry(node_id.to_string()).or_insert(0) += 1;
-
-    if let Some(expr) = visited.get(node_id) {
+    // 1. 【Cache Hit】
+    // 如果该节点（非 & 节点）之前已经被提取为变量，直接返回变量名。
+    if visited.contains_key(node_id) {
         return format!("new_n_{}", node_id);
     }
 
     let node = &nodes[node_id];
-    let expression = match node.op.as_str() {
-        "&" => {
-            let mut result = String::with_capacity(node.children.len() * 20);
-            for (i, child_id) in node.children.iter().enumerate() {
-                if i > 0 {
-                    result.push_str(" & ");
-                }
-                result.push_str(&dag_to_equations(nodes, child_id, visited, visit_count, is_large));
-            }
-            result
-        }
-        _ => {
-            let operands: Vec<String> = node.children
-                .iter()
-                .map(|child_id| dag_to_equations(nodes, child_id, visited, visit_count, is_large))
-                .collect();
+    
+    // 识别是否为拼接操作符 (Cat of POs)
+    let is_concat_op = node.op == "&"; 
 
-            match operands.len() {
-                0 => node.op.clone(),
-                1 => format!("{}({})", node.op, operands[0]),
-                2 => {
-                    if is_large {
-                        let (lhs, rhs) = (operands[0].clone(), operands[1].clone());
-                        let (lhs_id, rhs_id) = (
-                            if lhs.len() > 50 { Some(string_to_unique_id(&lhs)) } else { None },
-                            if rhs.len() > 50 { Some(string_to_unique_id(&rhs)) } else { None },
-                        );
-                        if let Some(id) = lhs_id { visited.insert(id.to_string(), lhs.clone()); }
-                        if let Some(id) = rhs_id { visited.insert(id.to_string(), rhs.clone()); }
-                        format!(
-                            "({} {} {})",
-                            lhs_id.map_or_else(|| lhs, |id| format!("new_n_{}", id)),
-                            node.op,
-                            rhs_id.map_or_else(|| rhs, |id| format!("new_n_{}", id))
-                        )
-                    } else {
-                        format!("({} {} {})", operands[0], node.op, operands[1])
-                    }
-                }
-                _ => unreachable!(),
-            }
+    // 2. 【Recursion】
+    // 递归获取子节点的表达式。
+    // 注意：子节点可能会返回 "new_n_xxx" (如果被复用)，也可能返回内联公式 "(a+b)"。
+    let mut child_exprs = Vec::with_capacity(node.children.len());
+    for child_id in &node.children {
+        child_exprs.push(dag_to_equations(nodes, child_id, visited, ref_counts, is_large));
+    }
+
+    // 3. 【Formatting】
+    let expression = if is_concat_op {
+        // === 拼接操作 (CAT) ===
+        // 仅仅是用 "&" 作为分隔符将所有 PO 的表达式连起来。
+        // 例如： "expr_PO1 & expr_PO2 & expr_PO3"
+        child_exprs.join(" & ")
+    } else {
+        // === 逻辑门操作 (Logic Gates) ===
+        match child_exprs.len() {
+            0 => node.op.clone(), // Leaf (Var/Const)
+            1 => format!("{}({})", node.op, child_exprs[0]), // Unary (!A)
+            2 => format!("({} {} {})", child_exprs[0], node.op, child_exprs[1]), // Binary (A+B)
+            _ => unreachable!("Unknown op arity for logic node: {}", node.op),
         }
     };
 
-    if visit_count[node_id] > 1 && (expression.contains(' ') || expression.contains('(')) {
-        visited.insert(node_id.to_string(), expression.clone());
+    // 4. 【Decision: Inline or Extract?】
+    
+    // 情况 A: 如果是拼接节点 (&)，强制返回完整字符串。
+    // 无论多长都不提取变量，因为它不是逻辑门，而是输出列表。
+    if is_concat_op {
+        return expression;
     }
 
-    expression
+    // 情况 B: 普通逻辑节点
+    let count = *ref_counts.get(node_id).unwrap_or(&0);
+    
+    // 决策条件：
+    // 1. Is Shared: 被引用超过1次 -> 必须提取，防止逻辑倍增。
+    // 2. Is Large Complex: 开启了大图模式 且 不是叶子节点 -> 提取，防止单行过长。
+    let is_shared = count > 1;
+    let is_complex_logic = is_large && !node.children.is_empty();
+
+    if is_shared || is_complex_logic {
+        // 提取为中间变量
+        // 记录到 visited 中，格式通常是: new_n_ID = expression;
+        visited.insert(node_id.to_string(), expression);
+        format!("new_n_{}", node_id)
+    } else {
+        // 内联返回
+        expression
+    }
 }
 
 

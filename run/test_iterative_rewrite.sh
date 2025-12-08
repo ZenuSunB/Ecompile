@@ -3,17 +3,22 @@ readonly CACHE_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterat
 EXTRACTIONS=("fastest-greedy-delay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
 work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works"
 target_dir="EPFL"
-target_eqn="hyp.eqn"
+target_eqn="sin.eqn"
 target="${target_dir}/${target_eqn}"
 mode="delay"
 extraction_mode=${EXTRACTIONS[0]}
 is_baseline=0 # 0: Ecompile  1: Ecompile_baseline  2: E-morphic
+iterations=20
+# 子图划分参数
+subgraph_w=2
+subgraph_d=2
+subgraph_m=20000
 
 # WireLoad = "none"  Gates = 185773 ( 18.5 %)   Cap =  1.0 ff ( 15.7 %)   Area =   261455.09 ( 53.0 %)   Delay =138402.70 ps  (  4.1 %)   Effort =     2.22
 # WireLoad = "none"  Gates = 145335 (  8.5 %)   Cap =  1.2 ff ( 18.4 %)   Area =   232322.16 ( 54.1 %)   Delay =194326.42 ps  (  6.4 %)   Effort =     2.28
 
-# WireLoad = "none"  Gates =  14064 ( 10.9 %)   Cap =  1.1 ff ( 14.2 %)   Area =    21733.76 ( 60.4 %)   Delay =  2192.92 ps  ( 10.0 %)   Effort =     2.77
 # WireLoad = "none"  Gates =  14324 ( 11.2 %)   Cap =  1.1 ff ( 13.8 %)   Area =    21951.65 ( 61.5 %)   Delay =  1992.00 ps  ( 10.3 %)   Effort =     2.77
+# WireLoad = "none"  Gates =  14064 ( 10.9 %)   Cap =  1.1 ff ( 14.2 %)   Area =    21733.76 ( 60.4 %)   Delay =  2192.92 ps  ( 10.0 %)   Effort =     2.77
 
 # 清理工作区
 rm -rf ${work_dir}/*
@@ -79,8 +84,8 @@ if [ ${is_baseline} -eq 2 ]; then
         --ref-eqn ${work_dir}/ref.eqn \
         --extract-mode random-sim-ann-based-faster-bottom-up-fast-par \
         --rewrite-mode $rewrite_mode \
-        --saturate-times 50 \
-        --ann-iterations 50 \
+        --saturate-times 60 \
+        --ann-iterations $iterations \
         --outer-iterations 1 \
         --node-limit-ratio 20
 fi
@@ -95,10 +100,13 @@ if [ ${is_baseline} -eq 1 ]; then
         --extract-mode $extraction_mode \
         --saturate-times 60 \
         --ann-iterations 2 \
-        --outer-iterations 50 \
+        --outer-iterations $iterations \
         --node-limit-ratio 20 \
         --use-subgraph \
         --last-global-opt \
+        --subgraph-w $subgraph_w \
+        --subgraph-d $subgraph_d \
+        --subgraph-m $subgraph_m \
         --baseline
 fi
 
@@ -111,16 +119,18 @@ if [ ${is_baseline} -eq 0 ]; then
         --rewrite-mode $rewrite_mode \
         --extract-mode $extraction_mode \
         --saturate-times 60 \
-        --ann-iterations 2 \
-        --outer-iterations 10 \
+        --outer-iterations $iterations \
         --node-limit-ratio 20 \
         --use-subgraph \
+        --subgraph-w $subgraph_w \
+        --subgraph-d $subgraph_d \
+        --subgraph-m $subgraph_m \
         --last-global-opt
 fi
 
 abc -c "read_scl ${LIB_FILE}; read -m ${work_dir}/best.v; topo; stime; ps; st; write_eqn ${work_dir}/best4cec.eqn;"
 
-abc -c "cec ${work_dir}/ori.eqn ${work_dir}/best4cec.eqn"
+abc -c "read_eqn ${work_dir}/ori.eqn; miter ${work_dir}/best4cec.eqn; &get; &cec -m"
 
 # 从ALL_RESULTS_CSV文件中提取${target_dir}_${target_eqn}（注意target_eqn中的.eqn删除）所在的行输出出来，
 # 注意输出行也得包括mode关键字。提取出来后，按","分割，并打印标题行，标题行为：circuit,tool,mode,area,delay,depth,gates,status,runtime_sec,timestamp

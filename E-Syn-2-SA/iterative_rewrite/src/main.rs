@@ -82,6 +82,18 @@ struct Args {
     #[arg(long, default_value = "0")]
     merge_opt_efforts: usize,
 
+    /// 子图切分参数W   
+    #[arg(long, default_value = "5")]
+    subgraph_w: usize,
+
+    /// 子图切分参数D
+    #[arg(long, default_value = "4")]
+    subgraph_d: usize,
+
+    /// 子图切分参数M
+    #[arg(long, default_value = "0")]
+    subgraph_m: usize,
+
     /// 最后一次是否启用全局优化
     #[arg(long)]
     last_global_opt: bool,
@@ -119,7 +131,8 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
 
     // 创建工作目录
     std::fs::create_dir_all(&args.work_dir)?;
-
+    // 打印完整的配置信息
+    println!("完整配置: {:#?}", args);
     // 构建配置
     let mut config = IterativeRewriteConfig {
         input_eqn: args.input,
@@ -136,6 +149,9 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         temperature_ratio: args.temperature_ratio,
         use_subgraph: args.use_subgraph,
         num_subgraphs: args.num_subgraphs,
+        subgraph_w: args.subgraph_w,
+        subgraph_d: args.subgraph_d,
+        subgraph_m: args.subgraph_m,
         profile: args.profile,
         topo_method: match args.topo_method.as_str() {
             "simple_node_count" => TopologyDistanceMethod::SimpleNodeCount,

@@ -197,6 +197,9 @@ pub struct IterativeRewriteConfig {
     pub temperature_ratio: f64,
     pub use_subgraph: bool,
     pub num_subgraphs: usize,
+    pub subgraph_w: usize,
+    pub subgraph_d: usize,
+    pub subgraph_m: usize,
     pub profile: bool,
     pub topo_method: TopologyDistanceMethod,
     pub ref_eqn: PathBuf,
@@ -290,7 +293,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
             if(outer_iter < config.outer_iterations-1 || config.last_global_opt != true) {
                 let split_start = Instant::now();  
                 println!("{}", "进行关键路径子图拆分...".cyan());   
-                let abc_command = format!("read -m {}/best.v; topo; extract_critical_partition_netlist -v -W 2 -D 5 -M 0 -o {}/subgraphs/;", config.work_dir.display(), config.work_dir.display());  
+                let abc_command = format!("read -m {}/best.v; topo; extract_critical_partition_netlist -v -W {} -D {} -M {} -o {}/subgraphs/;", config.work_dir.display(), config.subgraph_w, config.subgraph_d, config.subgraph_m, config.work_dir.display());  
                 match call_abc_external_with_mode_with_command(&abc_command, Some("critic_po")) { 
                     Ok((_, critic_po_mesg)) => {  
                         for line in critic_po_mesg.lines() {
@@ -661,6 +664,8 @@ pub fn extract_best_circuit(
     });
     println!("{}", format!("  >> [信息] 提取完成，成本: {:.2}", cost)); 
     println!("  >> [统计] 提取耗时: {}", format!("{:?}", extract_time).yellow());
+    println!("  >> [统计] 综合耗时: {}", format!("{:?}", synthesis_time).yellow());
+
     // 4. 重建 E-graph  
     let (extracted_egraph, extracted_roots, rebuild_time) =  
         rebuild_egraph(&extraction_result, &serialized_egraph, &root_eclasses)?;  
@@ -836,8 +841,8 @@ fn perform_extraction(
                 serde_json::to_string_pretty(&dag_cost_extraction_result)      
                     .map_err(|e| anyhow::anyhow!("Failed to serialize dag_cost_json: {}", e))?      
             );    
-            let extract_duration = extract_start.elapsed();    
-              
+            let extract_duration = extract_start.elapsed();  
+            // 打印 extract_duration
             let synthesis_duration = perform_synthesis_task(  
                 &mut extraction_result,   
                 config,   
@@ -850,7 +855,7 @@ fn perform_extraction(
             return Err(anyhow::anyhow!("不支持的提取模式: {}", config.extract_mode));    
         }    
     };    
-      
+
     Ok((result, extract_time, synthesis_time))  
 }
 
@@ -859,7 +864,7 @@ fn perform_synthesis_task(
     config: &IterativeRewriteConfig,                         
     serialized_egraph: &egraph_serialize::EGraph,  // 接收结构化数据  
 ) -> Result<Duration> {  
-    let synthesis_start = Instant::now();  
+    let build_eqn_start = Instant::now();  
     let mut example_eqn_path = config.work_dir.join("circuit0_opt.eqn");  
     // 子图改写需要参考原始子图的eqn
     if config.use_subgraph{
@@ -878,11 +883,13 @@ fn perform_synthesis_task(
         true,  
         false,  
     ).map_err(|e| anyhow::anyhow!(e))?;  
-  
     let (_, eqn_content) = pipeline_out  
             .first()  
             .ok_or_else(|| anyhow::anyhow!("Pipeline output is empty"))?;  
-  
+
+    let build_eqn_duration = build_eqn_start.elapsed();
+    println!("  >> [统计] 构建 EQN 耗时: {}", format!("{:?}", build_eqn_duration).yellow());
+    let synthesis_start = Instant::now();  
     let example_eqn_path = config.work_dir.join("rewrite_result.eqn");  
     let _ = std::fs::write(&example_eqn_path, eqn_content);  
     // 根据 rewrite_mode 调用不同的 ABC 外部函数
