@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use rayon::prelude::*;
 // 从 e-rewriter 导入
 use e_rewriter::utils::language::make_rules;
+use e_rewriter::utils::language::make_old_rules;
 use e_rewriter::utils::language::Prop;
 use e_rewriter::utils::preprocess::{
     preprocess_file_concat, preprocess_file_order, process_file,
@@ -289,7 +290,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
             if(outer_iter < config.outer_iterations-1 || config.last_global_opt != true) {
                 let split_start = Instant::now();  
                 println!("{}", "进行关键路径子图拆分...".cyan());   
-                let abc_command = format!("read -m {}/best.v; topo; extract_critical_partition_netlist -v -W 2 -D 5 -o {}/subgraphs/;", config.work_dir.display(), config.work_dir.display());  
+                let abc_command = format!("read -m {}/best.v; topo; extract_critical_partition_netlist -v -W 2 -D 5 -M 0 -o {}/subgraphs/;", config.work_dir.display(), config.work_dir.display());  
                 match call_abc_external_with_mode_with_command(&abc_command, Some("critic_po")) { 
                     Ok((_, critic_po_mesg)) => {  
                         for line in critic_po_mesg.lines() {
@@ -658,8 +659,8 @@ pub fn extract_best_circuit(
         warn!("{}", "提取结果缺少 ABC 成本，使用节点数量作为替代".yellow());  
         extraction_result.choices.len() as f64  
     });
-    println!("{}", format!("  >> [信息] 提取完成，成本: {:.2}", cost));  
-      
+    println!("{}", format!("  >> [信息] 提取完成，成本: {:.2}", cost)); 
+    println!("  >> [统计] 提取耗时: {}", format!("{:?}", extract_time).yellow());
     // 4. 重建 E-graph  
     let (extracted_egraph, extracted_roots, rebuild_time) =  
         rebuild_egraph(&extraction_result, &serialized_egraph, &root_eclasses)?;  
@@ -804,7 +805,7 @@ fn perform_extraction(
                 .calculate_dag_cost_with_extraction_result(serialized_egraph, root_eclasses);      
             extraction_result.dag_cost_json = Some(      
                 serde_json::to_string_pretty(&dag_cost_extraction_result)      
-                    .map_err(|e| anyhow::anyhow!("Failed to serialize dag_cost_json: {}", e))?      
+                    .map_err(|e: serde_json::Error| anyhow::anyhow!("Failed to serialize dag_cost_json: {}", e))?      
             );    
             let extract_duration = extract_start.elapsed();    
               
@@ -868,12 +869,13 @@ fn perform_synthesis_task(
     let prefix_path = example_eqn_path  
         .to_str()  
         .ok_or_else(|| anyhow::anyhow!("Invalid path for circuit0_opt.eqn"))?;  
-  
+
+    // 如果extraction_result超过一定大小，则is_large设为true
     let pipeline_out = build_eqns_pipeline_light(  
         vec![extraction_result.clone()],  
         serialized_egraph,  // 传递结构化数据  
         prefix_path,  
-        false,  
+        true,  
         false,  
     ).map_err(|e| anyhow::anyhow!(e))?;  
   

@@ -158,11 +158,11 @@ pub fn run_iterative_rewrite_baseline(mut config: IterativeRewriteConfig) -> Res
         println!("{}", "进行简单改写...".cyan());   
         let abc_command;
         if config.rewrite_mode == "node_depth_cost" {
-            abc_command = format!("read_eqn {}/rewrite_result.eqn; resyn2; &get -n; &st; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime;  write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display());
+            abc_command = format!("read_eqn {}/rewrite_result.eqn; resyn2; &get -n; &st; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display());
         } else if config.rewrite_mode == "node_sum_cost" {
             abc_command = format!("read_eqn {}/rewrite_result.eqn; compress2rs; &get -n; &st; &dch; &nf -a; &put; topo; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display());
         } else {
-            abc_command = format!("read_eqn {}/rewrite_result.eqn; resyn2; &get -n; &st; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime;  write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display());
+            abc_command = format!("read_eqn {}/rewrite_result.eqn; resyn2; &get -n; &st; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display());
         }
         match call_abc_external_with_mode_with_command(&abc_command, Some(config.rewrite_mode.as_str())) { 
             Ok((abc_metric, _)) => {  
@@ -273,11 +273,6 @@ pub fn run_iterative_rewrite_baseline(mut config: IterativeRewriteConfig) -> Res
             }
             // 更新最佳结果
             best_cost = current_cost;  
-            
-            println!("使用提取后的 e-graph: {} 个节点, {} 个等价类",    
-                "0.0".purple(),    
-                "0.0".purple()    
-            );    
         } else {    
             let degen_msg = format!(
                 "✗ 退化: {:.2}% ({:.2} -> {:.2})",      

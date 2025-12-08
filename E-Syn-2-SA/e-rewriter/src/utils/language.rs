@@ -140,6 +140,43 @@ pub fn make_rules() -> Vec<Rewrite<Prop, ()>> {
     rws
 }
 
+    pub fn make_old_rules() -> Vec<Rewrite<Prop, ()>> {
+        let mut rws: Vec<Rewrite<Prop, ()>> = vec![
+        rewrite!("null-element1"; "(* ?b 0)" => "0"),
+        rewrite!("null-element2"; "(+ ?b 1)" => "1"),
+        rewrite!("complements1"; "(* ?b (! ?b))" => "0"),
+        rewrite!("complements2"; "(+ ?b (! ?b))" => "1"),
+        rewrite!("covering1"; "(* ?b (+ ?b ?c))" => "?b"),
+        rewrite!("covering2"; "(+ ?b (* ?b ?c))" => "?b"),
+
+        rewrite!("identity1"; "(* ?b 1)" => "?b"),
+        rewrite!("identity2'"; "(+ ?b 0)" => "?b"),
+        rewrite!("idempotency1"; "(* ?b ?b)" => "?b"),
+        rewrite!("idempotency2"; "(+ ?b ?b)" => "?b"),
+        rewrite!("involution1"; "(! (! ?b))" => "?b"),
+
+
+        rewrite!("combining1"; "(+ (* ?b ?c) (* ?b (! ?c)))" => "?b"),
+        rewrite!("combining2"; "(* (+ ?b ?c) (+ ?b (! ?c)))" => "?b"),
+        
+        rewrite!("consensus1"; "(+ (+ (* ?b ?c) (* (! ?b) ?d)) (* ?c ?d))" => "(+ (* ?b ?c) (* (! ?b) ?d))"),
+        rewrite!("consensus2"; "(* (* (+ ?b ?c) (+ (! ?b) ?d)) (+ ?c ?d))" => "(* (+ ?b ?c) (+ (! ?b) ?d))"),
+        rewrite!("distributivity1"; "(+ (* ?b ?c) (* ?b ?d))" => "(* ?b (+ ?c ?d))"),
+        rewrite!("distributivity2"; "(* (+ ?b ?c) (+ ?b ?d))" => "(+ ?b (* ?c ?d))"),
+        rewrite!("distributivity3"; "(* ?a (+ ?b ?c))" => "(+ (* ?a ?b) (* ?a ?c))"),
+    ];
+
+
+    rws.extend(rewrite!("commutativity1"; "(* ?b ?c)" <=> "(* ?c ?b)"));
+    rws.extend(rewrite!("commutativity2"; "(+ ?b ?c)" <=> "(+ ?c ?b)"));
+    rws.extend(rewrite!("associativity1"; "(*(* ?b ?c) ?d)" <=> "(* ?b (* ?c ?d))"));
+    rws.extend(rewrite!("associativity2"; "(+(+ ?b ?c) ?d)" <=> "(+ ?b (+ ?c ?d))"));
+    rws.extend(rewrite!("de-morgan1"; "(! (* ?b ?c))" <=> "(+ (! ?b) (! ?c))"));
+    rws.extend(rewrite!("de-morgan2"; "(! (+ ?b ?c))" <=> "(* (! ?b) (! ?c))"));
+    rws
+}
+
+
 
 //     pub fn make_rules() -> Vec<Rewrite<Prop, ()>> {
 //         let mut rws: Vec<Rewrite<Prop, ()>> = vec![

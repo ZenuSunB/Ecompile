@@ -68,7 +68,7 @@
 #include "phys/place/libkahypar_wrapper.h"  
 #include "map/scl/sclLib.h"  
 #include "map/scl/sclSize.h"
-
+#include "map/scl/sclTime.h"  
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -52695,6 +52695,7 @@ void _CollectCutNodes_rec( Abc_Obj_t * pNode, Vec_Ptr_t * vNodes )
 
 // --------------------------------------- KeyTimingPath begin------------------------------------
 static Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(SC_Man * p, int Window, int FaninDepth, int fVerbose);
+static Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContextFull(SC_Man * p, int Window, int FaninDepth, int fVerbose, int max_critical_num);  
 static int * Abc_SclGenerateInitialPartition(Abc_Ntk_t * pNtk, int nvtxs);  
 static int * Abc_SclGenerateEdgeWeights(Abc_Ntk_t * pNtk, int nhedges, size_t * eptr, int * eind, int nvtxs);
 static void Abc_SclGenerateHypergraph(Abc_Ntk_t * pNtkAig, int * pnvtxs, int * pnhedges, size_t ** peptr, int ** peind);  
@@ -52721,13 +52722,14 @@ int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, c
     int c;  
     int fVerbose = 0;  
     int fUseKaHyPar = 0;  
+    int max_critical_num = 100000;
     Abc_Obj_t * pObj, * pFanin, * pFanout;
     int i, k;  
     char FileName[1000];  
       
     // 参数解析  
     Extra_UtilGetoptReset();  
-    while ( ( c = Extra_UtilGetopt( argc, argv, "WDokvh" ) ) != EOF )  
+    while ( ( c = Extra_UtilGetopt( argc, argv, "WDMokvh" ) ) != EOF )  
     {  
         switch ( c )  
         {  
@@ -52753,6 +52755,17 @@ int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, c
             if ( FaninDepth < 1 || FaninDepth > 10 )  
                 goto usage;  
             break;  
+        case 'M':
+            if ( globalUtilOptind >= argc )  
+            {  
+                Abc_Print( -1, "Command line switch \"-M\" should be followed by an integer.\n" );  
+                goto usage;  
+            }  
+            max_critical_num = atoi(argv[globalUtilOptind]);  
+            globalUtilOptind++;  
+            if ( max_critical_num < 0 )  
+                goto usage;
+            break;
         case 'o':  
             if ( globalUtilOptind >= argc )  
             {  
@@ -52802,7 +52815,11 @@ int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, c
     Abc_SclTimeNtkRecompute( p, NULL, NULL, 0, 0 );  
       
     // 提取关键节点  
-    vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContext( p, Window, FaninDepth, fVerbose );  
+    if (max_critical_num == 0) {
+        vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContext( p, Window, FaninDepth, fVerbose );  
+    } else {
+        vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContextFull(p, Window, FaninDepth, fVerbose, max_critical_num);
+    }
     if ( vCriticalNodes == NULL )  
     {  
         Abc_Print( -1, "Failed to extract critical nodes.\n" );  
@@ -53042,6 +53059,8 @@ usage:
     Abc_Print( -2, "\t           (valid range: 1-50, larger values include more nodes)\n" );  
     Abc_Print( -2, "\t-D <num> : fanin depth for context expansion [default = %d]\n", 4 );  
     Abc_Print( -2, "\t           (valid range: 1-10, larger values include more logic context)\n" );  
+    Abc_Print( -2, "\t-M <num> : maximum number of critical nodes [default = %d]\n", 100000 );  
+    Abc_Print( -2, "\t           (used to limit the size of critical subgraph)\n" );
     Abc_Print( -2, "\t-o <dir> : output directory for netlist subgraphs [default = \"%s\"]\n", "partitions" );  
     Abc_Print( -2, "\t           (outputs: subgraph_0.v for critical, subgraph_1.v for non-critical)\n" );  
     Abc_Print( -2, "\t-k       : toggle using KaHyPar for partitioning [default = %s]\n", fUseKaHyPar? "yes": "no" );  
@@ -53198,208 +53217,6 @@ usage:
     return 1;
 }
 
-// 内部函数：检查节点是否可以被映射  
-static int CanMapNode( Abc_Obj_t * pNode, st__table * pBoundaryMap, st__table * pProcessedMap )  
-{  
-    Abc_Obj_t * pFanin;  
-    int i;  
-        
-    if ( st__lookup( pProcessedMap, (char *)pNode, NULL ) )  
-        return 0;  
-        
-    Abc_ObjForEachFanin( pNode, pFanin, i ) {  
-        if ( pFanin->pCopy == NULL ) {  
-            if ( strncmp( Abc_ObjName(pFanin), "boundary_", 9 ) == 0 ) {  
-                Abc_Obj_t * pMappedFanin;  
-                if ( !st__lookup( pBoundaryMap, (char *)pFanin, (char **)&pMappedFanin ) )  
-                    return 0;  
-                if ( pMappedFanin->pCopy == NULL )  
-                    return 0;  
-            } else {  
-                return 0;  
-            }  
-        }  
-    }  
-    return 1;  
-}  
-    
-// 内部函数：将节点映射到合并网络  
-static void MapNodeToMerged( Abc_Ntk_t * pMergedNtk, Abc_Obj_t * pNode, st__table * pBoundaryMap )  
-{  
-    Abc_Obj_t * pFanin, * pMappedFanin;  
-    int i;  
-        
-    pNode->pCopy = Abc_NtkDupObj( pMergedNtk, pNode, 0 );  
-        
-    Abc_ObjForEachFanin( pNode, pFanin, i ) {  
-        if ( pFanin->pCopy ) {  
-            Abc_ObjAddFanin( pNode->pCopy, pFanin->pCopy );  
-        } else if ( strncmp( Abc_ObjName(pFanin), "boundary_", 9 ) == 0 ) {  
-            if ( st__lookup( pBoundaryMap, (char *)pFanin, (char **)&pMappedFanin ) ) {  
-                if ( pMappedFanin->pCopy ) {  
-                    Abc_ObjAddFanin( pNode->pCopy, pMappedFanin->pCopy );  
-                }  
-            }  
-        }  
-    }  
-}  
-
-/**Function*************************************************************  
- * Synopsis    [Merge two mapped netlists into a single mapped netlist.]  
- * Description [This function merges two mapped netlists by connecting boundary signals.]  
- ***********************************************************************/
-// Abc_Ntk_t * Abc_NtkMergeMappedNetlists( Abc_Ntk_t * pNtk1, Abc_Ntk_t * pNtk2 )  
-// {  
-//     Abc_Ntk_t * pMergedNtk = NULL;  
-//     Vec_Ptr_t * vNodesToProcess = NULL;  
-//     Abc_Obj_t * pObj, * pFanin;  
-//     int i, k, nIter, nNodesPrev;  
-//     st__table * pBoundaryMap = NULL;  
-//     st__table * pProcessedMap = NULL;  
-      
-//     // 创建合并后的网络  
-//     pMergedNtk = Abc_NtkAlloc( ABC_NTK_LOGIC, ABC_FUNC_MAP, 1 );  
-//     pMergedNtk->pName = Extra_UtilStrsav( "merged_netlist" );  
-//     pMergedNtk->pManFunc = pNtk1->pManFunc;  
-      
-//     // 初始化映射表  
-//     pBoundaryMap = st__init_table(st__ptrcmp, st__ptrhash);  
-//     pProcessedMap = st__init_table(st__ptrcmp, st__ptrhash);  
-//     vNodesToProcess = Vec_PtrAlloc( 100 );  
-      
-//     // 第一阶段：创建所有 PI（处理重复名称）  
-//     Abc_NtkForEachPi( pNtk1, pObj, i ) {  
-//         if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) != 0 ) {  
-//             pObj->pCopy = Abc_NtkCreatePi( pMergedNtk );  
-//             Abc_ObjAssignName( pObj->pCopy, Abc_ObjName(pObj), NULL );  
-//         }  
-//     }  
-      
-//     // 对于 pNtk2，检查是否已存在同名 PI  
-//     Abc_NtkForEachPi( pNtk2, pObj, i ) {  
-//         if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) != 0 ) {  
-//             Abc_Obj_t * pExistingPi = Abc_NtkFindCi( pMergedNtk, Abc_ObjName(pObj) );  
-//             if ( pExistingPi ) {  
-//                 pObj->pCopy = pExistingPi;  
-//             } else {  
-//                 pObj->pCopy = Abc_NtkCreatePi( pMergedNtk );  
-//                 Abc_ObjAssignName( pObj->pCopy, Abc_ObjName(pObj), NULL );  
-//             }  
-//         }  
-//     }  
-      
-//     // 第二阶段：创建 PO 占位符（但不连接）  
-//     Abc_NtkForEachPo( pNtk1, pObj, i ) {  
-//         if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) != 0 ) {  
-//             pObj->pCopy = Abc_NtkCreatePo( pMergedNtk );  
-//             Abc_ObjAssignName( pObj->pCopy, Abc_ObjName(pObj), NULL );  
-//         }  
-//     }  
-      
-//     Abc_NtkForEachPo( pNtk2, pObj, i ) {  
-//         if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) != 0 ) {  
-//             Abc_Obj_t * pExistingPo = Abc_NtkFindCo( pMergedNtk, Abc_ObjName(pObj) );  
-//             if ( pExistingPo ) {  
-//                 pObj->pCopy = pExistingPo;  
-//             } else {  
-//                 pObj->pCopy = Abc_NtkCreatePo( pMergedNtk );  
-//                 Abc_ObjAssignName( pObj->pCopy, Abc_ObjName(pObj), NULL );  
-//             }  
-//         }  
-//     }  
-      
-//     // 建立边界信号映射  
-//     Abc_NtkForEachPo( pNtk1, pObj, i ) {  
-//         if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) == 0 ) {  
-//             char * pSignalName = Abc_ObjName(pObj) + 9;  
-//             Abc_NtkForEachPi( pNtk2, pFanin, k ) {  
-//                 if ( strncmp( Abc_ObjName(pFanin), "boundary_", 9 ) == 0 &&  
-//                      strcmp( Abc_ObjName(pFanin) + 9, pSignalName ) == 0 ) {  
-//                     st__insert( pBoundaryMap, (char *)pFanin, (char *)Abc_ObjFanin0(pObj) );  
-//                     break;  
-//                 }  
-//             }  
-//         }  
-//     }  
-      
-//     Abc_NtkForEachPo( pNtk2, pObj, i ) {  
-//         if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) == 0 ) {  
-//             char * pSignalName = Abc_ObjName(pObj) + 9;  
-//             Abc_NtkForEachPi( pNtk1, pFanin, k ) {  
-//                 if ( strncmp( Abc_ObjName(pFanin), "boundary_", 9 ) == 0 &&  
-//                      strcmp( Abc_ObjName(pFanin) + 9, pSignalName ) == 0 ) {  
-//                     st__insert( pBoundaryMap, (char *)pFanin, (char *)Abc_ObjFanin0(pObj) );  
-//                     break;  
-//                 }  
-//             }  
-//         }  
-//     }  
-
-//     // 第三阶段：多遍处理直到所有节点映射完成  
-//     for ( nIter = 0; nIter < 100000; nIter++ ) { 
-//         printf("Merging iteration %d...\n", nIter + 1); 
-//         nNodesPrev = Abc_NtkNodeNum(pMergedNtk);  
-          
-//         Vec_PtrClear( vNodesToProcess );  
-          
-//         // 收集可处理的节点  
-//         Abc_NtkForEachNode( pNtk1, pObj, i ) {  
-//             if ( pObj->pCopy == NULL && CanMapNode( pObj, pBoundaryMap, pProcessedMap ) ) {  
-//                 Vec_PtrPush( vNodesToProcess, pObj );  
-//             }  
-//         }  
-          
-//         Abc_NtkForEachNode( pNtk2, pObj, i ) {  
-//             if ( pObj->pCopy == NULL && CanMapNode( pObj, pBoundaryMap, pProcessedMap ) ) {  
-//                 Vec_PtrPush( vNodesToProcess, pObj );  
-//             }  
-//         }  
-          
-//         if ( Vec_PtrSize(vNodesToProcess) == 0 )  
-//             break;  
-              
-//         Vec_PtrForEachEntry( Abc_Obj_t *, vNodesToProcess, pObj, i ) {  
-//             MapNodeToMerged( pMergedNtk, pObj, pBoundaryMap );  
-//             st__insert( pProcessedMap, (char *)pObj, (char *)1 );  
-//         }  
-          
-//         // 尝试连接 PO  
-//         Abc_NtkForEachPo( pNtk1, pObj, i ) {  
-//             if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) != 0 ) {  
-//                 if ( Abc_ObjFanin0(pObj)->pCopy && !Abc_ObjFaninNum(pObj->pCopy) ) {  
-//                     Abc_ObjAddFanin( pObj->pCopy, Abc_ObjFanin0(pObj)->pCopy );  
-//                 }  
-//             }  
-//         }  
-          
-//         Abc_NtkForEachPo( pNtk2, pObj, i ) {  
-//             if ( strncmp( Abc_ObjName(pObj), "boundary_", 9 ) != 0 ) {  
-//                 if ( Abc_ObjFanin0(pObj)->pCopy && !Abc_ObjFaninNum(pObj->pCopy) ) {  
-//                     Abc_ObjAddFanin( pObj->pCopy, Abc_ObjFanin0(pObj)->pCopy );  
-//                 }  
-//             }  
-//         }  
-          
-//         if ( Abc_NtkNodeNum(pMergedNtk) == nNodesPrev )  
-//             break;  
-//     }  
-      
-//     // 第四阶段：最终网络检查  
-//     if ( !Abc_NtkCheck( pMergedNtk ) )  
-//     {  
-//         printf("Network check failed after merging\n");  
-//         Abc_NtkDelete( pMergedNtk );  
-//         pMergedNtk = NULL;  
-//     }  
-      
-//     // 清理  
-//     st__free_table( pBoundaryMap );  
-//     st__free_table( pProcessedMap );  
-//     Vec_PtrFree( vNodesToProcess );  
-      
-//     return pMergedNtk;  
-// }  
-
 // ===========================================================================
 // 辅助函数声明
 // ===========================================================================
@@ -53410,7 +53227,6 @@ static char* Abc_MergeGetBoundaryName( Abc_Obj_t * pObj );
 // ===========================================================================
 // 主函数
 // ===========================================================================
-
 Abc_Ntk_t * Abc_NtkMergeMappedNetlists( Abc_Ntk_t * pNtk1, Abc_Ntk_t * pNtk2 )
 {
     Abc_Ntk_t * pMergedNtk = NULL;
@@ -53494,11 +53310,6 @@ Abc_Ntk_t * Abc_NtkMergeMappedNetlists( Abc_Ntk_t * pNtk1, Abc_Ntk_t * pNtk2 )
         // 连接扇入
         Abc_ObjForEachFanin( pObj, pFanin, k ) {
             Abc_Obj_t * pFaninCopy = NULL;
-            
-            // [修正的核心逻辑]
-            // 只有当扇入是 PI 且是边界信号时，才需要查表替换。
-            // 如果扇入是内部节点（如 Netlist 1 中的 g0），即使名字叫 boundary_，
-            // 也是直接逻辑连接，不需要查表。
             if ( Abc_ObjIsPi(pFanin) && Abc_MergeIsBoundary(pFanin) ) {
                 Abc_Obj_t * pDriverInOtherNtk;
                 if ( st__lookup( pBoundaryMap, (char *)pFanin, (char **)&pDriverInOtherNtk ) ) {
@@ -53563,7 +53374,7 @@ static char* Abc_MergeGetBoundaryName( Abc_Obj_t * pObj ) {
 }
 
 /**
- * 建立边界映射表 (安全版)
+ * 建立边界映射表
  * 使用 Extra_UtilStrsav 解决 ABC 静态缓冲区覆盖问题
  */
 static void Abc_MergeBuildBoundaryMap( Abc_Ntk_t * pNtk1, Abc_Ntk_t * pNtk2, st__table * pBoundaryMap )
@@ -53653,6 +53464,533 @@ static void Abc_MergeGlobalDfs_rec( Abc_Obj_t * pObj, Vec_Ptr_t * vSortedNodes, 
 }
 // --------------------------------------netlist partition endin
 
+// --------------------------------------netlist critical extraction begin
+
+/**Function*************************************************************  
+  Synopsis    [Extract critical subgraph with fanin context and shared fanouts]  
+***********************************************************************/  
+Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(       
+    SC_Man * p,       
+    int Window,    
+    int FaninDepth,  
+    int fVerbose  
+)      
+{      
+    Vec_Int_t * vPathPos;    
+    Vec_Int_t * vCriticalNodes;    
+    Vec_Int_t * vExpandedNodes;    
+    Abc_Obj_t * pObj;      
+    int i, iObjId, nInitialSize, nAfterFanin, nAfterFanout;    
+
+    // Step 1: 识别关键输出和节点      
+    vPathPos = Abc_SclFindCriticalCoWindow( p, Window );      
+    if ( fVerbose ) 
+    {
+        Abc_Print( 1, "Step 1: Found %d critical outputs (Window=%d%%)\n", 
+                   Vec_IntSize(vPathPos), Window );
+        
+        // 1. 复制一份 vPathPos，以免破坏原始数据
+        //    我们需要在这个副本上进行“查找并移除”的操作
+        Vec_Int_t * vCopy = Vec_IntDup( vPathPos );
+        
+        int k, i, iObjId, iBestIdx;
+        float fMaxDelay, fDelay;
+        Abc_Obj_t * pObj;
+
+        // 2. 循环最多 10 次 (或者直到数组为空)
+        for ( k = 0; k < 10 && Vec_IntSize(vCopy) > 0; k++ )
+        {
+            fMaxDelay = -1.0;
+            iBestIdx = -1;
+
+            // 2.1 内层循环：遍历当前剩余的所有 PO，找到 Delay 最大的那个
+            Vec_IntForEachEntry( vCopy, iObjId, i )
+            {
+                pObj = Abc_NtkObj( p->pNtk, iObjId );
+                fDelay = Abc_SclObjTimeMax( p, pObj );
+
+                if ( fDelay > fMaxDelay )
+                {
+                    fMaxDelay = fDelay;
+                    iBestIdx = i; // 记录它在 vCopy 中的下标
+                }
+            }
+
+            // 2.2 打印找到的最大值
+            if ( iBestIdx != -1 )
+            {
+                int iBestObjId = Vec_IntEntry( vCopy, iBestIdx );
+                pObj = Abc_NtkObj( p->pNtk, iBestObjId );
+                
+                Abc_Print( 1, "  Critical paths endpoint PO %d(%s): %.2f ps\n", 
+                           iBestObjId, Abc_ObjName(pObj), fMaxDelay );
+
+                // 2.3 核心技巧：从 vCopy 中移除已打印的这个元素
+                //     方法是将最后一个元素覆盖到当前位置，然后数组长度减 1
+                //     (顺序不重要，这样删除是 O(1) 的)
+                Vec_IntWriteEntry( vCopy, iBestIdx, Vec_IntEntryLast(vCopy) );
+                Vec_IntShrink( vCopy, Vec_IntSize(vCopy) - 1 );
+            }
+        }
+
+        // 3. 释放副本
+        Vec_IntFree( vCopy );
+    }
+    vCriticalNodes = Abc_SclFindCriticalNodeWindow( p, vPathPos, Window, 0 );    
+    nInitialSize = Vec_IntSize(vCriticalNodes);    
+      
+    // Step 2: 扩展到完整的扇入锥      
+    vExpandedNodes = Vec_IntDup( vCriticalNodes );      
+    Abc_NtkIncrementTravId( p->pNtk );      
+          
+    Abc_NtkForEachObjVec( vCriticalNodes, p->pNtk, pObj, i ) {      
+        Abc_SclCollectFaninCone_rec( p, pObj, vExpandedNodes, FaninDepth, 0 );      
+    }    
+    nAfterFanin = Vec_IntSize(vExpandedNodes);    
+      
+    if ( fVerbose )  
+        Abc_Print( 1, "Step 2: After fanin expansion (depth=%d): %d nodes (+%d)\n",    
+                   FaninDepth, nAfterFanin, nAfterFanin - nInitialSize );  
+          
+    // Step 3: 添加共享扇出节点    
+    Abc_SclAddSharedFanouts( p, vExpandedNodes );    
+    nAfterFanout = Vec_IntSize(vExpandedNodes);    
+      
+    if ( fVerbose )  
+    {  
+        Abc_Print( 1, "Step 3: After shared fanout addition: %d nodes (+%d)\n",    
+                   nAfterFanout, nAfterFanout - nAfterFanin );  
+        Abc_Print( 1, "Total expansion: %d -> %d nodes (%.1f%% increase)\n",    
+                   nInitialSize, nAfterFanout,     
+                   100.0 * (nAfterFanout - nInitialSize) / nInitialSize );  
+    }  
+          
+    // Step 4: 后处理vExpandedNodes，如果vExpandedNodes中一个PO的Drive是候选点，则将对应的PO也作为候选点
+    Abc_NtkForEachPo( p->pNtk, pObj, i ) {
+        Abc_Obj_t * pDriver = Abc_ObjFanin0(pObj);
+        if ( Vec_IntFind(vExpandedNodes, Abc_ObjId(pDriver)) != -1 ) {
+            Vec_IntPushUnique(vExpandedNodes, Abc_ObjId(pObj));
+        }
+    }
+
+    Vec_IntFree( vPathPos );      
+    Vec_IntFree( vCriticalNodes );      
+          
+    return vExpandedNodes;      
+}
+
+/**Function*************************************************************  
+  Synopsis    [Recursively collect fanin cone with depth limit]  
+***********************************************************************/  
+void Abc_SclCollectFaninCone_rec(   
+    SC_Man * p,   
+    Abc_Obj_t * pObj,   
+    Vec_Int_t * vNodes,   
+    int DepthLimit,  
+    int CurrentDepth   
+)  
+{  
+    Abc_Obj_t * pFanin;  
+    int i;  
+      
+    if ( CurrentDepth >= DepthLimit )  
+        return;  
+    if ( Abc_ObjIsCi(pObj) )  
+        return;  
+    if ( Abc_NodeIsTravIdCurrent(pObj) )  
+        return;  
+          
+    Abc_NodeSetTravIdCurrent( pObj );  
+    Vec_IntPush( vNodes, Abc_ObjId(pObj) );  
+      
+    // 递归收集扇入  
+    Abc_ObjForEachFanin( pObj, pFanin, i ) {  
+        if ( Abc_ObjIsNode(pFanin) ) {  
+            Abc_SclCollectFaninCone_rec( p, pFanin, vNodes, DepthLimit, CurrentDepth + 1 );  
+        }  
+    }  
+}
+
+/**Function*************************************************************
+  Synopsis    [Add shared fanout nodes to reduce cut edges (Fixed-point iteration)]
+  Description [Uses a queue-based approach to recursively add nodes whose 
+               fanins are fully contained in the critical subgraph.]
+***********************************************************************/
+void Abc_SclAddSharedFanouts( SC_Man * p, Vec_Int_t * vNodes )
+{
+    Abc_Obj_t * pObj, * pFanout, * pFanin;
+    unsigned char * pMarks; // 使用字节数组作为快速标记
+    int i, k, m, nObjMax;
+    
+    if ( Vec_IntSize(vNodes) == 0 )
+        return;
+
+    // 1. 初始化标记数组 (O(N) 空间, O(1) 访问)
+    nObjMax = Abc_NtkObjNumMax(p->pNtk);
+    pMarks = ABC_CALLOC( unsigned char, nObjMax ); // 自动初始化为0
+
+    // 2. 标记初始节点
+    Vec_IntForEachEntry( vNodes, i, k )
+    {
+        // 安全检查：防止 vNodes 中包含非法ID导致越界
+        if ( i >= nObjMax ) {
+            printf("Error: Node ID %d out of bound %d\n", i, nObjMax);
+            continue; 
+        }
+        pMarks[i] = 1; // 修正：使用ID作为下标，而不是 k
+    }
+
+    // 3. 基于队列的 BFS 循环
+    // 注意：这里我们直接使用 vNodes 作为队列。
+    // 循环条件是 i < Vec_IntSize(vNodes)，因为 vNodes 会在循环中动态增长，
+    // 所以这个循环会自动处理新加入的节点，直到不再有新节点加入为止。
+    for ( i = 0; i < Vec_IntSize(vNodes); i++ )
+    {
+        // 取出当前队列头的节点ID
+        int iObjId = Vec_IntEntry( vNodes, i );
+        pObj = Abc_NtkObj( p->pNtk, iObjId );
+
+        // 遍历该节点的所有扇出
+        Abc_ObjForEachFanout( pObj, pFanout, k )
+        {
+            // 过滤非逻辑节点 (如 CO, Latch 等)
+            if ( !Abc_ObjIsNode(pFanout) )
+                continue;
+
+            // 快速检查：如果该扇出已经加入，直接跳过
+            if ( pMarks[Abc_ObjId(pFanout)] )
+                continue;
+
+            // 核心逻辑：检查该扇出的**所有**扇入是否都在当前集合中
+            int fAllFaninsInSet = 1;
+            Abc_ObjForEachFanin( pFanout, pFanin, m )
+            {
+                // 如果发现任何一个扇入没有被标记，说明条件不满足
+                if ( !pMarks[Abc_ObjId(pFanin)] )
+                {
+                    fAllFaninsInSet = 0;
+                    break;
+                }
+            }
+
+            // 如果所有扇入都在集合中，将该节点加入队列
+            if ( fAllFaninsInSet )
+            {
+                Vec_IntPush( vNodes, Abc_ObjId(pFanout) ); // 加入队尾，等待后续处理
+                pMarks[Abc_ObjId(pFanout)] = 1;            // 标记为已加入，防止重复
+            }
+        }
+    }
+
+    // 4. 清理内存
+    ABC_FREE( pMarks );
+}
+/**Function*************************************************************  
+  Synopsis    [Extract critical subgraph using global slack threshold]  
+  Description [Still starts from critical POs but expands based on global  
+               slack threshold instead of relative delay-based slack.]  
+***********************************************************************/  
+extern Vec_Int_t * Abc_SclFindCriticalNodeWindowGlobalSlack( SC_Man * p, Vec_Int_t * vPathCos, float fSlackThreshold, int FaninDepth, int fVerbose);  
+extern void Abc_SclFindCriticalNodeWindowGlobalSlack_rec( SC_Man * p, Abc_Obj_t * pObj, Vec_Int_t * vPath, float fSlackThreshold, int fVerbose );
+int Abc_ObjCompareDelayDesc( const void * pp1, const void * pp2 )
+{
+    Abc_Obj_t * pObj1 = *(Abc_Obj_t **)pp1;
+    Abc_Obj_t * pObj2 = *(Abc_Obj_t **)pp2;
+    // 注意：假设 dTemp 已经在外部被赋值为 Delay
+    if ( pObj1->dTemp < pObj2->dTemp ) return 1;
+    if ( pObj1->dTemp > pObj2->dTemp ) return -1;
+    return 0;
+}
+Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContextFull(     
+    SC_Man * p,     
+    int Window,    // Slack window percentage    
+    int FaninDepth,     
+    int fVerbose,
+    int max_critical_num     
+)    
+{    
+    Vec_Int_t * vPathCos, * vCriticalNodes, * vExpandedNodes;    
+    float fMaxArr, fSlackThreshold;    
+    Abc_Obj_t * pObj;    
+    int i, nInitialSize, nAfterFanin, nAfterFanout;    
+    // Step 0: 初始化标准时序分析框架  
+    Abc_SclTimeNtkRecompute( p, &p->SumArea, &p->MaxDelay, 1, 0 );
+
+    // Step 1: 仍然从关键PO开始（保持原有逻辑）    
+    vPathCos = Abc_SclFindCriticalCoWindow( p, Window );    
+    
+    // Step 2: 计算全局Slack阈值    
+    fMaxArr = Abc_SclReadMaxDelay( p );    
+    fSlackThreshold = fMaxArr * Window / 100.0;    
+
+    // 打印关键PO信息（保持原有verbose输出）  
+    if ( fVerbose )   
+    {  
+        Abc_Print( 1, "Step 1: Found %d critical outputs (Window=%d%%)\n",   
+                   Vec_IntSize(vPathCos), Window );  
+          
+        Vec_Int_t * vCopy = Vec_IntDup( vPathCos );  
+        int k, i, iObjId, iBestIdx;  
+        float fMaxDelay, fDelay;  
+        Abc_Obj_t * pObj;  
+  
+        for ( k = 0; k < 10 && Vec_IntSize(vCopy) > 0; k++ )  
+        {  
+            fMaxDelay = -1.0;  
+            iBestIdx = -1;  
+  
+            Vec_IntForEachEntry( vCopy, iObjId, i )  
+            {  
+                pObj = Abc_NtkObj( p->pNtk, iObjId );  
+                fDelay = Abc_SclObjTimeMax( p, pObj );  
+  
+                if ( fDelay > fMaxDelay )  
+                {  
+                    fMaxDelay = fDelay;  
+                    iBestIdx = i;  
+                }  
+            }  
+  
+            if ( iBestIdx != -1 )  
+            {  
+                int iBestObjId = Vec_IntEntry( vCopy, iBestIdx );  
+                pObj = Abc_NtkObj( p->pNtk, iBestObjId );  
+                  
+                Abc_Print( 1, "  Critical paths endpoint PO %d(%s): %.2f ps\n",   
+                           iBestObjId, Abc_ObjName(pObj), fMaxDelay );  
+  
+                Vec_IntWriteEntry( vCopy, iBestIdx, Vec_IntEntryLast(vCopy) );  
+                Vec_IntShrink( vCopy, Vec_IntSize(vCopy) - 1 );  
+            }  
+        }  
+        Vec_IntFree( vCopy );  
+    }  
+      
+    // Step 3: 使用全局Slack阈值提取关键路径  
+    vCriticalNodes = Abc_SclFindCriticalNodeWindowGlobalSlack( p, vPathCos,     
+                                                               fSlackThreshold, 0, fVerbose );    
+
+    nInitialSize = Vec_IntSize(vCriticalNodes);  
+      
+    if ( fVerbose )  
+        Abc_Print( 1, "Step 1: Found %d critical nodes based on global slack\n", nInitialSize );  
+            
+    // Step 4: 扩展到完整的扇入锥（新增）  
+    vExpandedNodes = Vec_IntDup( vCriticalNodes );        
+    Abc_NtkIncrementTravId( p->pNtk );        
+            
+    Abc_NtkForEachObjVec( vCriticalNodes, p->pNtk, pObj, i ) {        
+        Abc_SclCollectFaninCone_rec( p, pObj, vExpandedNodes, FaninDepth, 0 );        
+    }      
+    nAfterFanin = Vec_IntSize(vExpandedNodes);      
+        
+    if ( fVerbose )    
+        Abc_Print( 1, "Step 2: After fanin expansion (depth=%d): %d nodes (+%d)\n",      
+                   FaninDepth, nAfterFanin, nAfterFanin - nInitialSize );    
+            
+    // Step 5: 添加共享扇出节点（新增）  
+    Abc_SclAddSharedFanouts( p, vExpandedNodes );      
+    nAfterFanout = Vec_IntSize(vExpandedNodes);      
+        
+    if ( fVerbose )    
+    {    
+        Abc_Print( 1, "Step 3: After shared fanout addition: %d nodes (+%d)\n",      
+                   nAfterFanout, nAfterFanout - nAfterFanin );    
+        Abc_Print( 1, "Total expansion: %d -> %d nodes (%.1f%% increase)\n",      
+                   nInitialSize, nAfterFanout,       
+                   100.0 * (nAfterFanout - nInitialSize) / nInitialSize );    
+    }    
+            
+    // Step 6: 后处理（保持原有逻辑）  
+    Abc_NtkForEachPo( p->pNtk, pObj, i ) {  
+        Abc_Obj_t * pDriver = Abc_ObjFanin0(pObj);  
+        if ( Vec_IntFind(vExpandedNodes, Abc_ObjId(pDriver)) != -1 ) {  
+            Vec_IntPushUnique(vExpandedNodes, Abc_ObjId(pObj));  
+        }  
+    }  
+
+    // Step 7: 在vExpandedNodes中，按delay从大到小遍历所有PO，从PO反向并在vExpandedNodes中回溯，以这样的顺序保留最多max_critical_num个节点  
+    if ( max_critical_num > 0 && Vec_IntSize(vExpandedNodes) > max_critical_num )
+    {
+        Vec_Int_t * vSelectedNodes = Vec_IntAlloc( max_critical_num );
+        Vec_Ptr_t * vPOs = Vec_PtrAlloc( 100 );
+        Vec_Int_t * vQueue = Vec_IntAlloc( 1000 ); 
+        Abc_Obj_t * pObj, * pNode, * pFanin;
+        int i, k;
+
+        // 1. 标记 vExpandedNodes 中的节点，限定搜索范围 (Candidate Space)
+        Abc_NtkForEachObjVec( vExpandedNodes, p->pNtk, pObj, i )
+            pObj->fMarkA = 1;
+
+        // 2. 收集并在 vExpandedNodes 范围内的 PO，并预存 Delay
+        Abc_NtkForEachPo( p->pNtk, pObj, i )
+        {
+            if ( pObj->fMarkA ) 
+            {
+                pObj->dTemp = Abc_SclObjTimeMax( p, pObj ); // 预存 Delay
+                Vec_PtrPush( vPOs, pObj );
+            }
+        }
+
+        // 3. 快速排序 POs (按 Delay 降序)
+        // 排序的作用：确保在同一逻辑深度下，延时大的路径节点优先进入队列
+        qsort( (void *)Vec_PtrArray(vPOs), Vec_PtrSize(vPOs), sizeof(void *), Abc_ObjCompareDelayDesc );
+
+        // 4. 初始化多源 BFS
+        Abc_NtkIncrementTravId( p->pNtk ); // 更新 TravId 用于标记 "已选中(Visited)"
+        
+        // 4.1 将所有排序后的 PO 的驱动节点加入队列初始层
+        Vec_PtrForEachEntry( Abc_Obj_t *, vPOs, pObj, i )
+        {
+            // 检查名额限制
+            if ( Vec_IntSize(vSelectedNodes) >= max_critical_num )
+                goto finish;
+
+            Abc_Obj_t * pDriver = Abc_ObjFanin0(pObj);
+            
+            // 只有当驱动节点是：(1)在候选集中 (2)未被访问过
+            if ( pDriver->fMarkA && !Abc_NodeIsTravIdCurrent(pDriver) )
+            {
+                Vec_IntPush( vQueue, Abc_ObjId(pDriver) );         // 入队
+                Vec_IntPush( vSelectedNodes, Abc_ObjId(pDriver) ); // 选中
+                Abc_NodeSetTravIdCurrent( pDriver );               // 标记已访问
+            }
+        }
+
+        if ( fVerbose )
+            printf( "  Initialized multi-source BFS with %d roots from POs.\n", Vec_IntSize(vQueue) );
+
+        // 4.2 执行统一的 BFS 循环
+        int head = 0;
+        while( head < Vec_IntSize(vQueue) )
+        {
+            // 检查名额限制
+            if ( Vec_IntSize(vSelectedNodes) >= max_critical_num )
+                break;
+
+            int iNode = Vec_IntEntry( vQueue, head++ );
+            pNode = Abc_NtkObj( p->pNtk, iNode );
+
+            // 遍历扇入
+            Abc_ObjForEachFanin( pNode, pFanin, k )
+            {
+                if ( !Abc_ObjIsNode(pFanin) )
+                    continue;
+
+                // 核心过滤条件：
+                // 1. 必须在原始扩展集中 (fMarkA)
+                // 2. 未被当前筛选选中 (TravId)
+                if ( pFanin->fMarkA && !Abc_NodeIsTravIdCurrent(pFanin) )
+                {
+                    Vec_IntPush( vSelectedNodes, Abc_ObjId(pFanin) ); // 选中
+                    Vec_IntPush( vQueue, Abc_ObjId(pFanin) );         // 入队继续扩展
+                    Abc_NodeSetTravIdCurrent( pFanin );               // 标记已访问
+                    
+                    // 双重检查：如果加完这个节点刚好满了，直接退出
+                    if ( Vec_IntSize(vSelectedNodes) >= max_critical_num )
+                        goto finish;
+                }
+            }
+        }
+
+    finish:
+        // 5. 清理标记
+        Abc_NtkForEachObjVec( vExpandedNodes, p->pNtk, pObj, i )
+            pObj->fMarkA = 0;
+
+        if ( fVerbose )
+            Abc_Print( 1, "Step 7: Selected %d critical nodes (max=%d)\n", 
+                    Vec_IntSize(vSelectedNodes), max_critical_num );
+
+        // 6. 替换 vExpandedNodes
+        Vec_IntFree( vExpandedNodes );
+        vExpandedNodes = vSelectedNodes;
+        Vec_PtrFree( vPOs );
+        Vec_IntFree( vQueue );
+    }
+
+
+    // Step 8: 标记节点  
+    Abc_NtkForEachObjVec( vPathCos, p->pNtk, pObj, i )    
+        pObj->fMarkA = 1;    
+    Abc_NtkForEachObjVec( vExpandedNodes, p->pNtk, pObj, i )    
+        pObj->fMarkA = 1;    
+        
+    Vec_IntFree( vPathCos );    
+    Vec_IntFree( vCriticalNodes );        
+    
+    return vExpandedNodes;    
+}
+  
+/**Function*************************************************************  
+  Synopsis    [Recursive expansion using global slack threshold]  
+***********************************************************************/  
+void Abc_SclFindCriticalNodeWindowGlobalSlack_rec( SC_Man * p, Abc_Obj_t * pObj,   
+                                                   Vec_Int_t * vPath,   
+                                                   float fSlackThreshold,  
+                                                   int fVerbose )   
+{    
+    Abc_Obj_t * pNext;    
+    int i;    
+        
+    if ( Abc_ObjIsCi(pObj) )    
+        return;    
+    if ( Abc_NodeIsTravIdCurrent( pObj ) )    
+        return;    
+    Abc_NodeSetTravIdCurrent( pObj );    
+    assert( Abc_ObjIsNode(pObj) );    
+        
+    // 使用departure time作为required time的近似  
+    float fDeparture = Abc_MaxFloat(Abc_SclObjDept(p, pObj)->rise, Abc_SclObjDept(p, pObj)->fall);
+    float fRequired = p->MaxDelay0 - fDeparture;  
+    float fArrival = Abc_SclObjTimeMax(p, pObj);  
+    float fSlack = fRequired - fArrival;  
+
+        
+    if ( fSlack > fSlackThreshold ) {    
+        return;    
+    }    
+        
+    // 继续向扇入扩展    
+    Abc_ObjForEachFanin( pObj, pNext, i )    
+    {    
+        if ( Abc_ObjIsCi(pNext) || Abc_ObjFaninNum(pNext) == 0 )    
+            continue;    
+        assert( Abc_ObjIsNode(pNext) );    
+        Abc_SclFindCriticalNodeWindowGlobalSlack_rec( p, pNext, vPath,     
+                                                      fSlackThreshold, fVerbose );    
+    }    
+        
+    if ( Abc_ObjFaninNum(pObj) > 0 ) {    
+        Vec_IntPush( vPath, Abc_ObjId(pObj) );    
+    }    
+}
+  
+/**Function*************************************************************  
+  Synopsis    [Find critical nodes using global slack threshold]  
+***********************************************************************/  
+Vec_Int_t * Abc_SclFindCriticalNodeWindowGlobalSlack( SC_Man * p,   
+                                                      Vec_Int_t * vPathCos,   
+                                                      float fSlackThreshold,  
+                                                      int FaninDepth,  
+                                                      int fVerbose )  // 添加verbose参数  
+{  
+    Vec_Int_t * vPath = Vec_IntAlloc( 100 );  
+    Abc_Obj_t * pObj;  
+    int i;  
+      
+    Abc_NtkIncrementTravId( p->pNtk );   
+      
+    // 从每个关键PO开始回溯  
+    Abc_NtkForEachObjVec( vPathCos, p->pNtk, pObj, i )  
+    {  
+        Abc_SclFindCriticalNodeWindowGlobalSlack_rec( p, Abc_ObjFanin0(pObj),   
+                                                      vPath, fSlackThreshold, fVerbose );  
+    }  
+      
+    return vPath;    
+}
+// --------------------------------------netlist critical extraction endin
 
 // --------------------------------------eqn partition begin
 /**Function*************************************************************  
@@ -53801,247 +54139,6 @@ usage:
 }
 
 /**Function*************************************************************  
-  Synopsis    [Extract critical subgraph with fanin context and shared fanouts]  
-***********************************************************************/  
-Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(       
-    SC_Man * p,       
-    int Window,    
-    int FaninDepth,  
-    int fVerbose  
-)      
-{      
-    Vec_Int_t * vPathPos;    
-    Vec_Int_t * vCriticalNodes;    
-    Vec_Int_t * vExpandedNodes;    
-    Abc_Obj_t * pObj;      
-    int i, iObjId, nInitialSize, nAfterFanin, nAfterFanout;    
-
-    // Step 1: 识别关键输出和节点      
-    vPathPos = Abc_SclFindCriticalCoWindow( p, Window );      
-    if ( fVerbose ) 
-    {
-        Abc_Print( 1, "Step 1: Found %d critical outputs (Window=%d%%)\n", 
-                   Vec_IntSize(vPathPos), Window );
-        
-        // 1. 复制一份 vPathPos，以免破坏原始数据
-        //    我们需要在这个副本上进行“查找并移除”的操作
-        Vec_Int_t * vCopy = Vec_IntDup( vPathPos );
-        
-        int k, i, iObjId, iBestIdx;
-        float fMaxDelay, fDelay;
-        Abc_Obj_t * pObj;
-
-        // 2. 循环最多 10 次 (或者直到数组为空)
-        for ( k = 0; k < 10 && Vec_IntSize(vCopy) > 0; k++ )
-        {
-            fMaxDelay = -1.0;
-            iBestIdx = -1;
-
-            // 2.1 内层循环：遍历当前剩余的所有 PO，找到 Delay 最大的那个
-            Vec_IntForEachEntry( vCopy, iObjId, i )
-            {
-                pObj = Abc_NtkObj( p->pNtk, iObjId );
-                fDelay = Abc_SclObjTimeMax( p, pObj );
-
-                if ( fDelay > fMaxDelay )
-                {
-                    fMaxDelay = fDelay;
-                    iBestIdx = i; // 记录它在 vCopy 中的下标
-                }
-            }
-
-            // 2.2 打印找到的最大值
-            if ( iBestIdx != -1 )
-            {
-                int iBestObjId = Vec_IntEntry( vCopy, iBestIdx );
-                pObj = Abc_NtkObj( p->pNtk, iBestObjId );
-                
-                Abc_Print( 1, "  Critical paths endpoint PO %d(%s): %.2f ps\n", 
-                           iBestObjId, Abc_ObjName(pObj), fMaxDelay );
-
-                // 2.3 核心技巧：从 vCopy 中移除已打印的这个元素
-                //     方法是将最后一个元素覆盖到当前位置，然后数组长度减 1
-                //     (顺序不重要，这样删除是 O(1) 的)
-                Vec_IntWriteEntry( vCopy, iBestIdx, Vec_IntEntryLast(vCopy) );
-                Vec_IntShrink( vCopy, Vec_IntSize(vCopy) - 1 );
-            }
-        }
-
-        // 3. 释放副本
-        Vec_IntFree( vCopy );
-    }
-    vCriticalNodes = Abc_SclFindCriticalNodeWindow( p, vPathPos, Window, 0 );    
-    nInitialSize = Vec_IntSize(vCriticalNodes);    
-      
-    // if ( fVerbose )  {
-    //     Abc_Print( 1, "Step 1: Found %d critical nodes\n", nInitialSize );  
-    //     // 打印关键节点列表
-    //     int iNodeId;
-    //     Vec_IntForEachEntry( vCriticalNodes, iNodeId, i ) {
-    //         Abc_Obj_t * pNodeObj = Abc_NtkObj( p->pNtk, iNodeId );
-    //         float fNodeTime = Abc_SclObjTimeMax( p, pNodeObj );
-    //         Abc_Print( 1, "  Node %d (%s: %.2f ps)\n", 
-    //                    iNodeId, Abc_ObjName(pNodeObj), fNodeTime );
-    //     }
-    // }
-          
-    // Step 2: 扩展到完整的扇入锥      
-    vExpandedNodes = Vec_IntDup( vCriticalNodes );      
-    Abc_NtkIncrementTravId( p->pNtk );      
-          
-    Abc_NtkForEachObjVec( vCriticalNodes, p->pNtk, pObj, i ) {      
-        Abc_SclCollectFaninCone_rec( p, pObj, vExpandedNodes, FaninDepth, 0 );      
-    }    
-    nAfterFanin = Vec_IntSize(vExpandedNodes);    
-      
-    if ( fVerbose )  
-        Abc_Print( 1, "Step 2: After fanin expansion (depth=%d): %d nodes (+%d)\n",    
-                   FaninDepth, nAfterFanin, nAfterFanin - nInitialSize );  
-          
-    // Step 3: 添加共享扇出节点    
-    Abc_SclAddSharedFanouts( p, vExpandedNodes );    
-    nAfterFanout = Vec_IntSize(vExpandedNodes);    
-      
-    if ( fVerbose )  
-    {  
-        Abc_Print( 1, "Step 3: After shared fanout addition: %d nodes (+%d)\n",    
-                   nAfterFanout, nAfterFanout - nAfterFanin );  
-        Abc_Print( 1, "Total expansion: %d -> %d nodes (%.1f%% increase)\n",    
-                   nInitialSize, nAfterFanout,     
-                   100.0 * (nAfterFanout - nInitialSize) / nInitialSize );  
-    }  
-          
-    // Step 4: 后处理vExpandedNodes，如果vExpandedNodes中一个PO的Drive是候选点，则将对应的PO也作为候选点
-    Abc_NtkForEachPo( p->pNtk, pObj, i ) {
-        Abc_Obj_t * pDriver = Abc_ObjFanin0(pObj);
-        if ( Vec_IntFind(vExpandedNodes, Abc_ObjId(pDriver)) != -1 ) {
-            Vec_IntPushUnique(vExpandedNodes, Abc_ObjId(pObj));
-        }
-    }
-
-    Vec_IntFree( vPathPos );      
-    Vec_IntFree( vCriticalNodes );      
-          
-    return vExpandedNodes;      
-}
-
-/**Function*************************************************************  
- * Synopsis    [Recursively find the full critical path from a given node]
- *  Description [This function traces back from a given node to the primary inputs,
- *                following the path of maximum arrival times to construct the critical path.]
- ******************************************************************/
-void Abc_SclFindCriticalPathFull_rec( SC_Man * p, Abc_Obj_t * pObj, 
-                                      Vec_Int_t * vPath, float fSlack, int fDept ) 
-{
-    // 1. Base Case: 如果到达 PI (Primary Input) 或 Latch Output，直接加入路径并返回
-    if ( Abc_ObjIsCi(pObj) ) 
-    { 
-        Vec_IntPush( vPath, Abc_ObjId(pObj) ); 
-        return; 
-    }
-    
-    // 确保对象是内部节点
-    assert( Abc_ObjIsNode(pObj) );
-    
-    // 2. 寻找由于它是最关键路径，我们需要找到导致当前节点延迟的那个“罪魁祸首”Fanin
-    //    策略：寻找 Arrival Time 最大的 Fanin
-    Abc_Obj_t * pNext;
-    Abc_Obj_t * pMaxFanin = NULL;
-    float fMaxArr = -1.0;
-    int i;
-    
-    Abc_ObjForEachFanin( pObj, pNext, i )
-    {
-        // 获取该 Fanin 的 Arrival Time
-        // 注意：Abc_SclObjTimeMax 返回的是该节点的最大到达时间
-        float fArr = Abc_SclObjTimeMax(p, pNext);
-        
-        // 更新最大值，记录对应的 Fanin
-        if ( pMaxFanin == NULL || fArr > fMaxArr ) 
-        {
-            fMaxArr = fArr;
-            pMaxFanin = pNext;
-        }
-    }
-    
-    // 3. 递归步骤：只针对那个导致最大延迟的 Fanin 进行回溯
-    if ( pMaxFanin != NULL )
-    {
-        // 这里的 Slack 传递逻辑简化了：
-        // 因为我们选的是 Max Arrival Path，所以我们沿着最差路径走，
-        // 将当前的 fSlack 继续透传下去即可（或者根据具体模型减去 Gate Delay，
-        // 但为了追踪最长路径，直接追踪 Max Fanin 即可保证拓扑正确性）。
-        // 只有当 Fanin 有效时才递归
-        Abc_SclFindCriticalPathFull_rec( p, pMaxFanin, vPath, fSlack, fDept );
-    }
-    
-    // 4. 将当前节点加入路径 (后序加入，这样 vPath 里的顺序是 PI -> ... -> PO)
-    //    (注：因为你的主函数用了 Vec_IntReverseOrder，所以这里 Push 的顺序正好)
-    Vec_IntPush( vPath, Abc_ObjId(pObj) );
-}
-
-/**Function*************************************************************  
-  Synopsis    [Recursively collect fanin cone with depth limit]  
-***********************************************************************/  
-void Abc_SclCollectFaninCone_rec(   
-    SC_Man * p,   
-    Abc_Obj_t * pObj,   
-    Vec_Int_t * vNodes,   
-    int DepthLimit,  
-    int CurrentDepth   
-)  
-{  
-    Abc_Obj_t * pFanin;  
-    int i;  
-      
-    if ( CurrentDepth >= DepthLimit )  
-        return;  
-    if ( Abc_ObjIsCi(pObj) )  
-        return;  
-    if ( Abc_NodeIsTravIdCurrent(pObj) )  
-        return;  
-          
-    Abc_NodeSetTravIdCurrent( pObj );  
-    Vec_IntPush( vNodes, Abc_ObjId(pObj) );  
-      
-    // 递归收集扇入  
-    Abc_ObjForEachFanin( pObj, pFanin, i ) {  
-        if ( Abc_ObjIsNode(pFanin) ) {  
-            Abc_SclCollectFaninCone_rec( p, pFanin, vNodes, DepthLimit, CurrentDepth + 1 );  
-        }  
-    }  
-}
-
-/**Function*************************************************************  
-  Synopsis    [Add shared fanout nodes to reduce cut edges]  
-***********************************************************************/  
-void Abc_SclAddSharedFanouts( SC_Man * p, Vec_Int_t * vNodes )  
-{  
-    Abc_Obj_t * pObj, * pFanout;  
-    Vec_Int_t * vOriginalNodes;  
-    int i, k, FanoutCount;  
-      
-    // 保存原始节点列表  
-    vOriginalNodes = Vec_IntDup( vNodes );  
-      
-    // 遍历所有关键节点的扇出  
-    Abc_NtkForEachObjVec( vOriginalNodes, p->pNtk, pObj, i ) {  
-        Abc_ObjForEachFanout( pObj, pFanout, k ) {  
-            if ( !Abc_ObjIsNode(pFanout) )  
-                continue;  
-                  
-            // 如果扇出节点的多个扇入都在关键子图中,则添加它  
-            FanoutCount = Abc_SclCountFaninsInSet( pFanout, vOriginalNodes );  
-            if ( FanoutCount >= 3 ) {  // 至少2个扇入在关键子图中  
-                Vec_IntPushUnique( vNodes, Abc_ObjId(pFanout) );  
-            }  
-        }  
-    }  
-      
-    Vec_IntFree( vOriginalNodes );  
-}
-
-/**Function*************************************************************  
   Synopsis    [Timing-driven binary partitioning using hMETIS]  
 ***********************************************************************/  
 void Abc_SclTimingDrivenPartition(     
@@ -54140,7 +54237,6 @@ int * Abc_SclGenerateInitialPartition(
     }
     return partition; 
 }
-
 
 void Abc_SclConnectCriticalMarksOptimal( Abc_Ntk_t * pNtkAig, int MaxDepth )  
 {  
@@ -54557,7 +54653,6 @@ void Abc_SclWritePartitionedEqns(
     } // 结束分区循环
 
 }
-
 
 /**Function*************************************************************
   Synopsis    [Generate hypergraph representation from AIG network.]

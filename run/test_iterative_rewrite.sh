@@ -1,4 +1,5 @@
 readonly LIB_FILE="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl"
+readonly CACHE_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/cache"
 EXTRACTIONS=("fastest-greedy-delay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
 work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works"
 target_dir="EPFL"
@@ -6,6 +7,13 @@ target_eqn="hyp.eqn"
 target="${target_dir}/${target_eqn}"
 mode="delay"
 extraction_mode=${EXTRACTIONS[0]}
+is_baseline=0 # 0: Ecompile  1: Ecompile_baseline  2: E-morphic
+
+# WireLoad = "none"  Gates = 185773 ( 18.5 %)   Cap =  1.0 ff ( 15.7 %)   Area =   261455.09 ( 53.0 %)   Delay =138402.70 ps  (  4.1 %)   Effort =     2.22
+# WireLoad = "none"  Gates = 145335 (  8.5 %)   Cap =  1.2 ff ( 18.4 %)   Area =   232322.16 ( 54.1 %)   Delay =194326.42 ps  (  6.4 %)   Effort =     2.28
+
+# WireLoad = "none"  Gates =  14064 ( 10.9 %)   Cap =  1.1 ff ( 14.2 %)   Area =    21733.76 ( 60.4 %)   Delay =  2192.92 ps  ( 10.0 %)   Effort =     2.77
+# WireLoad = "none"  Gates =  14324 ( 11.2 %)   Cap =  1.1 ff ( 13.8 %)   Area =    21951.65 ( 61.5 %)   Delay =  1992.00 ps  ( 10.3 %)   Effort =     2.77
 
 # 清理工作区
 rm -rf ${work_dir}/*
@@ -51,21 +59,34 @@ else
 
     rewrite_mode="node_sum_cost"
 fi
-abc -c "$command"
+# 先从$CACHE_DIR查看是否有${target_dir}_${target_eqn%.eqn}.v和${target_dir}_${target_eqn%.eqn}.eqn，有的话直接复制到work_dir下面
+if [ -f ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.v ] && [ -f ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.eqn ]; then
+    cp ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.v ${work_dir}/best.v
+    cp ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.eqn ${work_dir}/ori.eqn
+else
+    abc -c "$command" 
+    # 将best.v和ori.eqn以${target_dir}_${target_eqn}命名复制到readonly下面，方便后续批量脚本收集结果
+    cp ${work_dir}/best.v ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.v
+    cp ${work_dir}/ori.eqn ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.eqn
+fi
+
 
 # E-morphic
-# /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
-#         --input ${work_dir}/ori.eqn  \
-#         --work-dir ${work_dir} \
-#         --ref-eqn ${work_dir}/ref.eqn \
-#         --extract-mode random-sim-ann-based-faster-bottom-up-fast-par \
-#         --rewrite-mode $rewrite_mode \
-#         --saturate-times 50 \
-#         --ann-iterations 20 \
-#         --outer-iterations 1 \
-#         --node-limit-ratio 50
+if [ ${is_baseline} -eq 2 ]; then
+/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
+        --input ${work_dir}/ori.eqn  \
+        --work-dir ${work_dir} \
+        --ref-eqn ${work_dir}/ref.eqn \
+        --extract-mode random-sim-ann-based-faster-bottom-up-fast-par \
+        --rewrite-mode $rewrite_mode \
+        --saturate-times 50 \
+        --ann-iterations 50 \
+        --outer-iterations 1 \
+        --node-limit-ratio 20
+fi
 
-# Ecompile
+# Ecompile_baseline
+if [ ${is_baseline} -eq 1 ]; then
 /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
         --input ${work_dir}/ori.eqn  \
         --work-dir ${work_dir} \
@@ -74,10 +95,28 @@ abc -c "$command"
         --extract-mode $extraction_mode \
         --saturate-times 60 \
         --ann-iterations 2 \
-        --outer-iterations 20 \
+        --outer-iterations 50 \
+        --node-limit-ratio 20 \
+        --use-subgraph \
+        --last-global-opt \
+        --baseline
+fi
+
+# Ecompile
+if [ ${is_baseline} -eq 0 ]; then
+/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
+        --input ${work_dir}/ori.eqn  \
+        --work-dir ${work_dir} \
+        --ref-eqn ${work_dir}/ref.eqn \
+        --rewrite-mode $rewrite_mode \
+        --extract-mode $extraction_mode \
+        --saturate-times 60 \
+        --ann-iterations 2 \
+        --outer-iterations 10 \
         --node-limit-ratio 20 \
         --use-subgraph \
         --last-global-opt
+fi
 
 abc -c "read_scl ${LIB_FILE}; read -m ${work_dir}/best.v; topo; stime; ps; st; write_eqn ${work_dir}/best4cec.eqn;"
 
