@@ -521,26 +521,6 @@ fn string_to_unique_id(s: &str) -> u64 {
 //     expression
 // }
 
-/// 辅助函数：预先统计所有节点的引用计数 (Fan-out)
-fn count_references(
-    nodes: &FxHashMap<String, Node>, 
-    node_id: &str, 
-    counts: &mut FxHashMap<String, usize>
-) {
-    let counter = counts.entry(node_id.to_string()).or_insert(0);
-    *counter += 1;
-
-    // 剪枝：如果当前节点已经被访问过（说明其子树已被统计），不再下探。
-    if *counter > 1 {
-        return;
-    }
-    
-    if let Some(node) = nodes.get(node_id) {
-        for child in &node.children {
-            count_references(nodes, child, counts);
-        }
-    }
-}
 // ==================================================
 // Core: DAG to Equation String
 // ==================================================

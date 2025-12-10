@@ -158,7 +158,9 @@ pub fn run_iterative_rewrite_baseline(mut config: IterativeRewriteConfig) -> Res
         println!("{}", "进行简单改写...".cyan());   
         let abc_command;
         if config.rewrite_mode == "node_depth_cost" {
-            abc_command = format!("read_eqn {}/rewrite_result.eqn; resyn2; &get -n; &st; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display());
+            // abc_command = format!("read_eqn {}/rewrite_result.eqn; resyn2; &get -n; &st; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display());
+            abc_command = format!("read_eqn {}/rewrite_result.eqn; &get -n; &st; &if -K 6 -g -C 8; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display());
+
         } else if config.rewrite_mode == "node_sum_cost" {
             abc_command = format!("read_eqn {}/rewrite_result.eqn; compress2rs; &get -n; &st; &dch; &nf -a; &put; topo; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display());
         } else {
@@ -182,7 +184,15 @@ pub fn run_iterative_rewrite_baseline(mut config: IterativeRewriteConfig) -> Res
                 let io_start = Instant::now();  
                 println!("{}", "进行关键路径子图合并...".cyan());   
                 // ------------------------- 调用abc将改写后的.v网表和非关键路径子图合并为完整网表，并覆盖rewrite_result.v
-                let mut abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
+                let abc_command;
+                if (config.merge_opt_efforts == 1) {
+                    abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
+                } else if (config.merge_opt_efforts == 0) {
+                    abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
+                } else {
+                    return Err(anyhow::anyhow!("不支持的子图合并优化努力参数: {}", config.merge_opt_efforts));
+
+                }
                 match call_abc_external_with_mode_with_command(&abc_command, Some(config.rewrite_mode.as_str())) { 
                     Ok((abc_metric, _)) => {  
                         current_cost = abc_metric as f64;  

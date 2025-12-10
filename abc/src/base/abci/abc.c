@@ -615,6 +615,8 @@ static int Abc_CommandWriteHierBlif( Abc_Frame_t * pAbc, int argc, char **argv )
 static int Abc_CommandExtractCriticalPartition( Abc_Frame_t * pAbc, int argc, char ** argv ); 
 static int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, char ** argv ); 
 static int Abc_CommandReadMergedNetlists( Abc_Frame_t * pAbc, int argc, char ** argv );
+static int Abc_CommandCleanupMapped( Abc_Frame_t * pAbc, int argc, char ** argv );
+
 extern int glo_fMapped;
 // ----------------------------------my function endin---------------------------------
 
@@ -1409,7 +1411,8 @@ void Abc_Init( Abc_Frame_t * pAbc )
     Cmd_CommandAdd( pAbc, "Timing", "extract_critical_partition", Abc_CommandExtractCriticalPartition, 0 );
     Cmd_CommandAdd( pAbc, "Timing", "extract_critical_partition_netlist", Abc_CommandExtractCriticalPartition_Netlist, 0 );
     Cmd_CommandAdd( pAbc, "I/O", "read_merged_netlists", Abc_CommandReadMergedNetlists, 0 );
-
+    Cmd_CommandAdd( pAbc, "Mapping", "cleanup_mapped", Abc_CommandCleanupMapped, 0 );
+    
     // ---------------------------------------my function endin-------------------------------------------
 
 }
@@ -50958,7 +50961,163 @@ usage:
     return 1;  
 }
 
-
+/**Function*************************************************************  
+  
+  Synopsis    [Removes dangling PIs and POs in mapped netlists.]  
+  
+  Description [Specifically designed for mapped/SOP networks after   
+               technology mapping. Removes:  
+               1. PIs without any fanout  
+               2. POs driven by constant 0/1  
+               3. Resulting dangling internal nodes]  
+                 
+  SideEffects []  
+  
+  SeeAlso     []  
+  
+***********************************************************************/  
+int Abc_NtkCleanupMappedNetlist( Abc_Ntk_t * pNtk, int fVerbose )  
+{  
+    Abc_Obj_t * pObj;  
+    Vec_Ptr_t * vNodesToRemove;  
+    int i, nRemovedPIs = 0, nRemovedPOs = 0;  
+  
+    // 只适用于 Logic 网络（mapping后的网表）  
+    if ( !Abc_NtkIsLogic(pNtk) )  
+    {  
+        Abc_Print( -1, "Abc_NtkCleanupMappedNetlist: Only applicable to Logic networks (mapped netlists).\n" );  
+        return 0;  
+    }  
+  
+    // 初始化删除容器  
+    vNodesToRemove = Vec_PtrAlloc( 100 );  
+  
+    // ---------------------------------------------------------  
+    // 第一步：标记并删除悬空的 PO  
+    // ---------------------------------------------------------  
+    Abc_NtkForEachPo( pNtk, pObj, i )  
+    {  
+        Abc_Obj_t * pDriver = Abc_ObjFanin0(pObj);  
+          
+        // 删除常数驱动的PO  
+        if ( Abc_ObjFaninNum(pDriver) == 0 )  
+        {  
+            Vec_PtrPush( vNodesToRemove, pObj );  
+            if ( fVerbose )  
+                Abc_Print( 0, "Marking constant-driven PO \"%s\"\n", Abc_ObjName(pObj) );  
+        }  
+    }  
+  
+    // 删除标记的PO  
+    if ( Vec_PtrSize(vNodesToRemove) > 0 )  
+    {  
+        Abc_Obj_t * pNode;  
+        int k;  
+        Vec_PtrForEachEntry( Abc_Obj_t *, vNodesToRemove, pNode, k )  
+        {  
+            Abc_NtkDeleteObj( pNode );  
+            nRemovedPOs++;  
+        }  
+    }  
+    Vec_PtrClear( vNodesToRemove );  
+  
+    // ---------------------------------------------------------  
+    // 第二步：标记并删除悬空的 PI  
+    // ---------------------------------------------------------  
+    Abc_NtkForEachPi( pNtk, pObj, i )  
+    {  
+        if ( Abc_ObjFanoutNum(pObj) == 0 )  
+        {  
+            Vec_PtrPush( vNodesToRemove, pObj );  
+            if ( fVerbose )  
+                Abc_Print( 0, "Marking dangling PI \"%s\"\n", Abc_ObjName(pObj) );  
+        }  
+    }  
+  
+    // 删除标记的PI  
+    if ( Vec_PtrSize(vNodesToRemove) > 0 )  
+    {  
+        Abc_Obj_t * pNode;  
+        int k;  
+        Vec_PtrForEachEntry( Abc_Obj_t *, vNodesToRemove, pNode, k )  
+        {  
+            Abc_NtkDeleteObj( pNode );  
+            nRemovedPIs++;  
+        }  
+    }  
+    Vec_PtrFree( vNodesToRemove );  
+  
+    // ---------------------------------------------------------  
+    // 第三步：清理悬空的内部节点  
+    // ---------------------------------------------------------  
+    if ( nRemovedPIs > 0 || nRemovedPOs > 0 )  
+    {  
+        int nDangling = Abc_NtkCleanup( pNtk, fVerbose );  
+        if ( fVerbose )  
+            Abc_Print( 0, "Cleanup removed %d dangling internal nodes.\n", nDangling );  
+    }  
+  
+    if ( fVerbose )  
+        Abc_Print( 0, "Removed %d dangling PIs and %d dangling POs.\n",   
+                   nRemovedPIs, nRemovedPOs );  
+  
+    return 1;  
+}  
+  
+/**Function*************************************************************  
+  
+  Synopsis    [Command interface for mapped netlist cleanup.]  
+  
+***********************************************************************/  
+int Abc_CommandCleanupMapped( Abc_Frame_t * pAbc, int argc, char ** argv )  
+{  
+    Abc_Ntk_t * pNtk;  
+    int c;  
+    int fVerbose = 0;  
+  
+    pNtk = Abc_FrameReadNtk(pAbc);  
+    Extra_UtilGetoptReset();  
+    while ( ( c = Extra_UtilGetopt( argc, argv, "vh" ) ) != EOF )  
+    {  
+        switch ( c )  
+        {  
+        case 'v':  
+            fVerbose ^= 1;  
+            break;  
+        case 'h':  
+            goto usage;  
+        default:  
+            goto usage;  
+        }  
+    }  
+  
+    if ( pNtk == NULL )  
+    {  
+        Abc_Print( -1, "Empty network.\n" );  
+        return 1;  
+    }  
+  
+    if ( !Abc_NtkIsLogic(pNtk) )  
+    {  
+        Abc_Print( -1, "This command is only applicable to Logic networks (mapped netlists).\n" );  
+        return 1;  
+    }  
+  
+    if ( !Abc_NtkCleanupMappedNetlist(pNtk, fVerbose) )  
+    {  
+        Abc_Print( -1, "Cleanup of mapped netlist has failed.\n" );  
+        return 1;  
+    }  
+  
+    return 0;  
+  
+usage:  
+    Abc_Print( -2, "usage: cleanup_mapped [-vh]\n" );  
+    Abc_Print( -2, "\t         removes dangling PIs/POs in mapped netlists\n" );  
+    Abc_Print( -2, "\t-v     : toggle verbose printout [default = %s]\n", fVerbose? "yes": "no" );  
+    Abc_Print( -2, "\t-h     : print the command usage\n");  
+    return 1;  
+}
 // --------------------------------------- FFR begin------------------------------------
 int Abc_CommandWriteFfr( Abc_Frame_t * pAbc, int argc, char ** argv )  
 {  

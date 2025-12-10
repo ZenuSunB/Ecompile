@@ -70,7 +70,7 @@ Abc_Obj_t * Abc_SclFindCriticalCo( SC_Man * p, int * pfRise )
 Abc_Obj_t * Abc_SclFindMostCriticalFanin2( SC_Man * p, int * pfRise, Abc_Obj_t * pNode )
 {
     Abc_Obj_t * pFanin, * pPivot = NULL;
-    float fMaxArr = 0;
+    float fMaxArr = -1.0;
     int i;
     Abc_ObjForEachFanin( pNode, pFanin, i )
     {
@@ -203,10 +203,10 @@ void Abc_SclPrintCriticalPathDiagnostic( SC_Man * p, Vec_Ptr_t * vPath )
     float totalCout = 0.0;
     int maxFanout = 0;
     
-    printf( "\n=== Critical Path Electrical Diagnostic ===\n" ); 
-    printf( "%-20s %-10s %-10s %-10s %-10s %-10s %-10s\n", 
-            "Cell Name", "Drive", "MaxDrive", "Fanout", "Cin(fF)", "Cout(fF)", "Gain(h)" );
-    printf( "--------------------------------------------------------------------------\n" );
+    // printf( "\n=== Critical Path Electrical Diagnostic ===\n" ); 
+    // printf( "%-20s %-10s %-10s %-10s %-10s %-10s %-10s\n", 
+    //         "Cell Name", "Drive", "MaxDrive", "Fanout", "Cin(fF)", "Cout(fF)", "Gain(h)" );
+    // printf( "--------------------------------------------------------------------------\n" );
 
     // 遍历关键路径上的所有单元  
     Vec_PtrForEachEntry( Abc_Obj_t *, vPath, pObj, i )  
@@ -249,18 +249,18 @@ void Abc_SclPrintCriticalPathDiagnostic( SC_Man * p, Vec_Ptr_t * vPath )
 
         // 打印详细条目 (调试时很有用，生产环境可注释)
         // 只打印前5个或特别异常的
-        if ( Gain < 0.8 || Gain > 4.0 ) {
-            printf( "%-20s x%-9d x%-9d %-10d %-10.2f %-10.2f %-10.2f %s\n", 
-                pCell->pName, 
-                pCell->Order, // 或者 pCell->drive_strength_index
-                pCell->nGates-1,
-                Fanout,
-                Cin, 
-                Cout, 
-                Gain,
-                (Gain < 0.8) ? "<-- Light" : (Gain > 3.0 ? "<-- Heavy" : "")
-            );
-        }
+        // if ( Gain < 0.8 || Gain > 4.0 ) {
+        //     printf( "%-20s x%-9d x%-9d %-10d %-10.2f %-10.2f %-10.2f %s\n", 
+        //         pCell->pName, 
+        //         pCell->Order, // 或者 pCell->drive_strength_index
+        //         pCell->nGates-1,
+        //         Fanout,
+        //         Cin, 
+        //         Cout, 
+        //         Gain,
+        //         (Gain < 0.8) ? "<-- Light" : (Gain > 3.0 ? "<-- Heavy" : "")
+        //     );
+        // }
 
     }  
       
@@ -300,9 +300,11 @@ static inline void Abc_SclTimeNodePrint( SC_Man * p, Abc_Obj_t * pObj, int fRise
 {
     SC_Cell * pCell = Abc_ObjIsNode(pObj) ? Abc_SclObjCell(pObj) : NULL;
     printf( "%8d : ",           Abc_ObjId(pObj) );
+    // 打印名称
+    printf( "%-*s ",            Length, Abc_ObjName(pObj) );
     printf( "%d ",              Abc_ObjFaninNum(pObj) );
     printf( "%4d ",             Abc_ObjFanoutNum(pObj) );
-    printf( "%-*s ",            Length, pCell ? pCell->pName : "pi" );
+    printf( "%-*s ",            Length, pCell ? pCell->pName : "pi/po" );
     printf( "A =%7.2f  ",       pCell ? pCell->area : 0.0 );
     printf( "D%s =",            fRise ? "r" : "f" );
     printf( "%6.1f",            Abc_SclObjTimeMax(p, pObj) );
@@ -409,7 +411,7 @@ void Abc_SclTimeNtkPrint( SC_Man * p, int fShowAll, int fPrintPath )
         {
             i++;
             nLength = Abc_MaxInt( nLength, strlen(Abc_SclObjCell(pObj)->pName) );
-            pObj = Abc_SclFindMostCriticalFanin( p, &fRise, pObj );
+            pObj = Abc_SclFindMostCriticalFanin2( p, &fRise, pObj );
         }
 
         // print timing
@@ -422,7 +424,7 @@ void Abc_SclTimeNtkPrint( SC_Man * p, int fShowAll, int fPrintPath )
                 printf( "Path%3d --", i-- );
                 Abc_SclTimeNodePrint( p, pObj, fRise, nLength, maxDelay );
                 pPrev = pObj;
-                pObj = Abc_SclFindMostCriticalFanin( p, &fRise, pObj );
+                pObj = Abc_SclFindMostCriticalFanin2( p, &fRise, pObj );
             }
         }
         else
@@ -431,34 +433,37 @@ void Abc_SclTimeNtkPrint( SC_Man * p, int fShowAll, int fPrintPath )
             vPath = Vec_PtrAlloc( 100 );
             Vec_PtrPush( vPath, pPivot );
             pObj = Abc_ObjFanin0(pPivot);
+            int max_print_nodes = 1000000; // 最多打印的节点数
             while ( pObj )//&& Abc_ObjIsNode(pObj) )
             {
                 Vec_PtrPush( vPath, pObj );
                 pPrev = pObj;
-                pObj = Abc_SclFindMostCriticalFanin( p, &fRise, pObj );
+                pObj = Abc_SclFindMostCriticalFanin2( p, &fRise, pObj );
             }
+
             Vec_PtrForEachEntryReverse( Abc_Obj_t *, vPath, pObj, i )
             {
+                max_print_nodes--;
+                if (max_print_nodes <= 0)
+                {
+                    if (max_print_nodes==0){
+                        printf( "Path%3d -- ... (truncated)\n", Vec_PtrSize(vPath)-i-1);
+                        continue;
+                    }
+                    else if (i != 0 && i != 1 && i != 2)
+                        continue;
+                }
                 printf( "Path%3d --", Vec_PtrSize(vPath)-1-i );
                 Abc_SclTimeNodePrint( p, pObj, fRise, nLength, maxDelay );
-                if ( i == 1 )
-                    break;
             }
             Abc_SclPrintCriticalPathDriveStats( p, vPath );  
             Abc_SclPrintCriticalPathDiagnostic( p, vPath );
             Vec_PtrFree( vPath );
         }
         
-        // print start-point and end-point
-        Abc_NtkForEachPi( p->pNtk, pTemp, iStart )
-            if ( pTemp == pPrev )
-                break;
-        Abc_NtkForEachPo( p->pNtk, pTemp, iEnd )
-            if ( pTemp == pPivot )
-                break;
-        printf( "Start-point = pi%0*d.  End-point = po%0*d.\n", 
-            Abc_Base10Log( Abc_NtkPiNum(p->pNtk) ), iStart, 
-            Abc_Base10Log( Abc_NtkPoNum(p->pNtk) ), iEnd );
+        printf( "Start-point = %s.  End-point = %s.\n", 
+            Abc_ObjName(pPrev), 
+            Abc_ObjName(pPivot) );
     }
 }
 

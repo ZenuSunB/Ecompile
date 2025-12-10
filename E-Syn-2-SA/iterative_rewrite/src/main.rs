@@ -10,6 +10,7 @@ mod iterative_rewrite_baseline;
 use iterative_rewrite::{run_iterative_rewrite, IterativeRewriteConfig, TopologyDistanceMethod};
 use iterative_rewrite_baseline::{run_iterative_rewrite_baseline};
 use profile::run_iterative_rewrite_profile;
+use std::thread;
 
 #[cfg(not(target_env = "msvc"))]
 use jemallocator::Jemalloc;
@@ -70,16 +71,16 @@ struct Args {
     temperature_ratio: f64,
 
     /// 是否使用子图模式  
-    #[arg(long)]
+    #[arg(long, action = clap::ArgAction::Set)]
     use_subgraph: bool,
 
     /// 子图数量（弃用）  
     #[arg(long, default_value = "2")]
     num_subgraphs: usize,
 
-    /// 子图合并优化努力    0： 仅进行buffer/upsize/dnsize优化
-    ///                    1： 进行快速mapping
-    #[arg(long, default_value = "0")]
+    /// 子图合并优化努力    0:  仅进行合并
+    ///                    1: 进行buffer/upsize/dnsize优化
+    #[arg(long, default_value = "1")]
     merge_opt_efforts: usize,
 
     /// 子图切分参数W   
@@ -95,7 +96,7 @@ struct Args {
     subgraph_m: usize,
 
     /// 最后一次是否启用全局优化
-    #[arg(long)]
+    #[arg(long, action = clap::ArgAction::Set)]
     last_global_opt: bool,
 
     /// 启用性能分析和指标收集  
@@ -203,29 +204,59 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
     Ok(())
 }
 
-fn main() -> Result<()> {  
+// fn main() -> Result<()> {  
+//     env_logger::Builder::from_default_env()  
+//         .filter_level(log::LevelFilter::Off)  
+//         .init();  
+  
+//     let args = Args::parse();  
+  
+//     // 验证输入文件存在  
+//     if !args.input.exists() {  
+//         anyhow::bail!("输入文件不存在: {:?}", args.input);  
+//     }  
+  
+//     // 创建新线程，增加栈大小到 128MB  
+//     let handle = std::thread::Builder::new()  
+//         .stack_size(128 * 1024 * 1024) // 128MB 栈  
+//         .spawn(move || -> Result<()> {  
+//             // 原有的 main 逻辑移到这里  
+//             run_iterative_rewrite_logic(args)  
+//         })  
+//         .unwrap();  
+  
+//     // 等待线程完成并获取结果  
+//     handle.join().unwrap()?;  
+  
+//     Ok(())  
+// }
+
+
+fn main() -> Result<()> {
+    // 1. 初始化日志
     env_logger::Builder::from_default_env()  
         .filter_level(log::LevelFilter::Off)  
         .init();  
-  
-    let args = Args::parse();  
-  
-    // 验证输入文件存在  
-    if !args.input.exists() {  
-        anyhow::bail!("输入文件不存在: {:?}", args.input);  
-    }  
-  
-    // 创建新线程，增加栈大小到 128MB  
-    let handle = std::thread::Builder::new()  
-        .stack_size(128 * 1024 * 1024) // 128MB 栈  
-        .spawn(move || -> Result<()> {  
-            // 原有的 main 逻辑移到这里  
-            run_iterative_rewrite_logic(args)  
-        })  
-        .unwrap();  
-  
-    // 等待线程完成并获取结果  
-    handle.join().unwrap()?;  
-  
-    Ok(())  
+
+    let args = Args::parse();
+
+    // 2. 验证输入
+    if !args.input.exists() {
+        anyhow::bail!("输入文件不存在: {:?}", args.input);
+    }
+
+    // 3. 防止 Stack Overflow
+    let builder = thread::Builder::new()
+        .name("worker-thread".into())
+        .stack_size(128 * 1024 * 1024); // 128MB
+
+    let handle = builder.spawn(move || -> Result<()> {
+        run_iterative_rewrite_logic(args)
+    })?;
+
+    // 4. 更优雅地处理线程 Panic
+    match handle.join() {
+        Ok(result) => result,
+        Err(e) => std::panic::resume_unwind(e),
+    }
 }

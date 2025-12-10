@@ -6,9 +6,11 @@ readonly LIB_FILE="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_c
 readonly ROOT_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile"
 readonly CACHE_DIR="${ROOT_DIR}/tmp/iterative_rewrite/cache"
 readonly SEARCH_ROOT="${ROOT_DIR}/converted_circuit_strash"
+baseline_version="baseline_if" #baseline_resyn2 baseline_if
+shortname="ITB2"
 
 # 2. [修改点] 自定义的基础根目录 (baseline_resyn2)
-readonly CUSTOM_BASE_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/baseline_resyn2"
+readonly CUSTOM_BASE_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/${baseline_version}"
 
 # 3. [修改点] 独立工作区与结果目录
 readonly WORK_DIR_BASE="${CUSTOM_BASE_DIR}/batch_works"
@@ -18,6 +20,10 @@ readonly FINAL_OUTPUT_CSV="${RESULT_BASE_DIR}/rewrite_results.csv"
 
 # 4. 历史基准数据源 (用于终端对比，保持原路径以便对比历史数据)
 readonly ALL_RESULTS_CSV="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/batch_synthesis/synthesis_results.csv"
+
+# [新增] 重跑列表文件
+readonly RERUN_LIST="" # /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/failed_circuits.txt
+
 
 # 5. 算法参数
 EXTRACTIONS=("fastest-greedy-delay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
@@ -30,7 +36,7 @@ is_baseline=1
 iterations=20
 subgraph_w=2
 subgraph_d=5
-subgraph_m=20000
+subgraph_m=0
 
 # 确保目录存在
 mkdir -p "${CACHE_DIR}"
@@ -70,8 +76,28 @@ echo "Work Dir Base: ${WORK_DIR_BASE}"
 echo "Logs -> ${LOG_DIR}"
 echo "Results -> ${FINAL_OUTPUT_CSV}"
 
+# [新增] 判断输入源
+if [ -f "${RERUN_LIST}" ]; then
+    echo "检测到重跑列表，仅运行失败案例..."
+    input_source="cat ${RERUN_LIST}"       # 读取文件内容
+    is_rerun_mode=1
+else
+    echo "全量扫描模式..."
+    input_source="find ${SEARCH_ROOT} -type f -name *.eqn | sort" # 原来的逻辑
+    is_rerun_mode=0
+fi
+
 # 递归查找所有 .eqn 文件
-find "${SEARCH_ROOT}" -type f -name "*.eqn" | sort | while read full_path; do
+eval "$input_source" | while read line_item; do
+    
+    # [新增] 路径处理逻辑
+    if [ "${is_rerun_mode}" -eq 1 ]; then
+        # 如果是重跑模式，line_item 是相对路径，需要拼接 SEARCH_ROOT
+        full_path="${SEARCH_ROOT}/${line_item}"
+    else
+        # 如果是全量模式，line_item 已经是绝对路径了
+        full_path="${line_item}"
+    fi
     
     # --- 1. 解析路径与环境准备 ---
     filename=$(basename "${full_path}")
@@ -108,7 +134,6 @@ find "${SEARCH_ROOT}" -type f -name "*.eqn" | sort | while read full_path; do
         if [ "${mode}" == "delay" ]; then
             command="read_scl ${LIB_FILE}; \
                     read_eqn ${full_path}; \
-                    short_names; \
                     &get -n; \
                     &st; \
                     &if -K 6 -g -C 8; &st; \
@@ -116,13 +141,14 @@ find "${SEARCH_ROOT}" -type f -name "*.eqn" | sort | while read full_path; do
                     &dch; &nf; &st; \
                     &dch; &nf; \
                     &put; \
+                    cleanup_mapped -v; \
+                    short_names; \
                     write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; print_stats;"
             rewrite_mode="node_depth_cost"
         else
             command="read_scl ${LIB_FILE}; \
                     read_eqn ${full_path}; \
-                    short_names; \
-                    &get -n; \
+                    st; \
                     if -K 6 -g -C 8; st; \
                     compress2rs; \
                     compress2rs; \
@@ -131,6 +157,8 @@ find "${SEARCH_ROOT}" -type f -name "*.eqn" | sort | while read full_path; do
                     &dch; &nf -a; &st; \
                     &dch; &nf -a; \
                     &put; \
+                    cleanup_mapped -v; \
+                    short_names; \
                     write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; print_stats;"
             rewrite_mode="node_sum_cost"
         fi
@@ -166,16 +194,15 @@ find "${SEARCH_ROOT}" -type f -name "*.eqn" | sort | while read full_path; do
                 ${COMMON_ARGS} \
                 --extract-mode random-sim-ann-based-faster-bottom-up-fast-par \
                 --ann-iterations ${iterations} \
-                --outer-iterations 1 
+                --outer-iterations 1
                 
         elif [ ${is_baseline} -eq 1 ]; then
             /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
                 ${COMMON_ARGS} \
                 --extract-mode ${extraction_mode} \
-                --ann-iterations 2 \
                 --outer-iterations ${iterations} \
-                --use-subgraph \
-                --last-global-opt \
+                --use-subgraph true \
+                --last-global-opt true \
                 --subgraph-w ${subgraph_w} \
                 --subgraph-d ${subgraph_d} \
                 --subgraph-m ${subgraph_m} \
@@ -186,11 +213,11 @@ find "${SEARCH_ROOT}" -type f -name "*.eqn" | sort | while read full_path; do
                 ${COMMON_ARGS} \
                 --extract-mode ${extraction_mode} \
                 --outer-iterations ${iterations} \
-                --use-subgraph \
+                --use-subgraph true \
+                --last-global-opt true \
                 --subgraph-w ${subgraph_w} \
                 --subgraph-d ${subgraph_d} \
-                --subgraph-m ${subgraph_m} \
-                --last-global-opt
+                --subgraph-m ${subgraph_m}
         fi
 
         # --- 5. 后处理与验证 ---
@@ -228,7 +255,7 @@ find "${SEARCH_ROOT}" -type f -name "*.eqn" | sort | while read full_path; do
         current_time=$(date '+%Y-%m-%d %H:%M:%S')
         
         # [修改点] 将工具名称命名为 ITB_delay
-        tool_name="ITB_${mode}"
+        tool_name="${shortname}_${mode}"
         
         final_csv_line="${circuit_name},${tool_name},${mode},${m_area},${m_delay},${m_depth},${m_gates},${cec_status_simple},${runtime},${current_time}"
         
