@@ -253,8 +253,9 @@ pub fn parse_critic_po(text: &str) -> Option<String> {
     // :\s+                         -> 冒号 + 空格
     // [\d\.]+                      -> 延迟数值 (如 140693.58)
     // \s+\w+                       -> 单位 (如 ps)
-    let re = Regex::new(r"Critical paths endpoint PO\s+\d+\(.*\):\s+[\d\.]+\s+\w+").unwrap();
-
+    //修改这个，匹配Critical paths endpoint PO [后面任意] 对应的行和后面的字符
+    // let re = Regex::new(r"Critical paths endpoint PO\s+\d+\(.*\):\s+[\d\.]+\s+\w+").unwrap();
+    let re = Regex::new(r"Critical paths endpoint PO.*").ok()?;
     // find_iter 会返回所有匹配到的子串 (Match对象)
     let matches: Vec<&str> = re
         .find_iter(text)

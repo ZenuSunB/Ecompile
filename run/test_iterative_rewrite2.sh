@@ -1,26 +1,27 @@
 readonly LIB_FILE="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl"
 readonly CACHE_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/cache"
-EXTRACTIONS=("fastest-greedy-delay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
+EXTRACTIONS=("fastest-greedy-delay" "fastest-greedy-slewdelay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
 DATAFOLD="converted_circuit_strash"
 work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works2"
+is_use_cache="true"
 # benchmark选择
 target_dir="EPFL"
-target_eqn="adder.eqn"
+target_eqn="hyp.eqn"
 target="${target_dir}/${target_eqn}"
 # 提取模式和提取器
 mode="delay"
-extraction_mode=${EXTRACTIONS[0]}
+extraction_mode=${EXTRACTIONS[1]}
 # baseline选择 0: Ecompile  1: Ecompile_baseline  2: E-morphic
 is_baseline=0
 # 迭代次数
 iterations=20
 # 子图划分参数
-subgraph_w=1
-subgraph_d=1
-subgraph_m=0
+subgraph_w=2
+subgraph_d=5
+subgraph_m=100000
 # 改写参数
 saturate_times=60
-node_limit_ratio=10
+node_limit_ratio=20
 is_use_subgraph="true"
 last_global_opt="true"
 merge_opt_efforts=1
@@ -40,7 +41,7 @@ if [ "${mode}" == "delay" ]; then
             read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/${DATAFOLD}/${target}; \
             &get -n; \
             &st; \
-            &if -K 6 -g -C 8 -E 0.1; &st; \
+            &if -K 6 -g -C 8; &st; \
             &dch; &nf; &st; \
             &dch; &nf; &st; \
             &dch; &nf; \
@@ -83,7 +84,7 @@ else
     rewrite_mode="node_sum_cost"
 fi
 # 先从$CACHE_DIR查看是否有${target_dir}_${target_eqn%.eqn}.v和${target_dir}_${target_eqn%.eqn}.eqn，有的话直接复制到work_dir下面
-if [ -f ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.v ] && [ -f ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.eqn ]; then
+if [ -f ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.v ] && [ -f ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.eqn ] && [ "$is_use_cache" == "true" ]; then
     cp ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.v ${work_dir}/best.v
     cp ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.eqn ${work_dir}/ori.eqn
 else
@@ -148,7 +149,9 @@ if [ ${is_baseline} -eq 0 ]; then
         --merge-opt-efforts $merge_opt_efforts
 fi
 
-abc -c "read_scl ${LIB_FILE}; read -m ${work_dir}/best.v; topo; stime; ps; st; write_eqn ${work_dir}/best4cec.eqn;"
+abc -c "read_scl ${LIB_FILE}; read -m ${work_dir}/best.v; \
+        topo; stime; ps; \
+        st; write_eqn ${work_dir}/best4cec.eqn;"
 
 abc -c "read_eqn ${work_dir}/ori.eqn; miter ${work_dir}/best4cec.eqn; &get; &cec -m"
 

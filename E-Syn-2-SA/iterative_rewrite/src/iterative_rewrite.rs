@@ -28,6 +28,7 @@ use extraction_gym::extract::faster_bottom_up::{
 use extraction_gym::extract::ExtractionResult;
 use extraction_gym::extract::Extractor;
 use extraction_gym::extract::faster_greedy_dag::FasterGreedyDagExtractor;  
+use extraction_gym::extract::fastest_slewdelay_greedy::FastestSlewDelayGreedyExtractor;  
 use extraction_gym::extract::fastest_delay_greedy::FastestDelayGreedyExtractor;  
 use extraction_gym::extract::cost_conversion::call_abc_external_area;
 use extraction_gym::extract::cost_conversion::call_abc_external_delay;
@@ -379,10 +380,13 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
                 println!("{}", "进行关键路径子图合并...".cyan());   
                 // ------------------------- 调用abc将改写后的.v网表和非关键路径子图合并为完整网表，并覆盖rewrite_result.v
                 let abc_command;
-                if (config.merge_opt_efforts == 1) {
+                if (config.merge_opt_efforts == 2) {
+                    abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; &get -n; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
+                }
+                else if (config.merge_opt_efforts == 1) {
                     abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
                 } else if (config.merge_opt_efforts == 0) {
-                    abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
+                    abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; buffer; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
                 } else {
                     return Err(anyhow::anyhow!("不支持的子图合并优化努力参数: {}", config.merge_opt_efforts));
 
@@ -834,6 +838,34 @@ fn perform_extraction(
         "fastest-greedy-delay" => {      
             // 同上修改  
             let extractor: Box<dyn Extractor> = Box::new(FastestDelayGreedyExtractor);    
+              
+            let extract_start = Instant::now();    
+            let mut extraction_result = extract_result(      
+                &extractor,      
+                serialized_egraph,      
+                root_eclasses,      
+                &cost_function,      
+            );      
+              
+            let (dag_cost, dag_cost_extraction_result) = extraction_result      
+                .calculate_dag_cost_with_extraction_result(serialized_egraph, root_eclasses);      
+            extraction_result.dag_cost_json = Some(      
+                serde_json::to_string_pretty(&dag_cost_extraction_result)      
+                    .map_err(|e| anyhow::anyhow!("Failed to serialize dag_cost_json: {}", e))?      
+            );    
+            let extract_duration = extract_start.elapsed();  
+            // 打印 extract_duration
+            let synthesis_duration = perform_synthesis_task(  
+                &mut extraction_result,   
+                config,   
+                serialized_egraph  // 传递结构化数据  
+            )?;  
+  
+            (extraction_result, extract_duration, synthesis_duration)    
+        }  
+        "fastest-greedy-slewdelay" => {      
+            // 同上修改  
+            let extractor: Box<dyn Extractor> = Box::new(FastestSlewDelayGreedyExtractor);    
               
             let extract_start = Instant::now();    
             let mut extraction_result = extract_result(      

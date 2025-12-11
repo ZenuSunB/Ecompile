@@ -28,6 +28,7 @@ pub mod fastest_delay_greedy;
 pub mod greedy_dag;
 pub mod cost_conversion;
 pub mod circuit_conversion;
+pub mod fastest_slewdelay_greedy;
 
 mod lib;
 mod demo;

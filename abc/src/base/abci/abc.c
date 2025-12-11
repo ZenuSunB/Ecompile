@@ -6012,8 +6012,10 @@ int Abc_CommandMfs3( Abc_Frame_t * pAbc, int argc, char ** argv )
         Abc_Print( -1, "This command can only be applied to a mapped logic network.\n" );
         return 1;
     }
+    Abc_Print( -2, "MFS3 started...\n" );
     // modify the current network
     Abc_NtkPerformMfs3( pNtk, pPars );
+    Abc_Print( -2, "MFS3 completed.\n" );
     return 0;
 
 usage:
@@ -52853,7 +52855,8 @@ void _CollectCutNodes_rec( Abc_Obj_t * pNode, Vec_Ptr_t * vNodes )
 // --------------------------------------- KfeasibleCuts endin------------------------------------
 
 // --------------------------------------- KeyTimingPath begin------------------------------------
-static Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(SC_Man * p, int Window, int FaninDepth, int fVerbose);
+extern Vec_Int_t * Abc_SclRefineSubgraphWithKaHyPar( SC_Man * p, Vec_Int_t * vCandidates, int targetSize );
+static Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(SC_Man * p, int Window, int FaninDepth, int fVerbose, int max_critical_num);  
 static Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContextFull(SC_Man * p, int Window, int FaninDepth, int fVerbose, int max_critical_num);  
 static int * Abc_SclGenerateInitialPartition(Abc_Ntk_t * pNtk, int nvtxs);  
 static int * Abc_SclGenerateEdgeWeights(Abc_Ntk_t * pNtk, int nhedges, size_t * eptr, int * eind, int nvtxs);
@@ -52974,11 +52977,11 @@ int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, c
     Abc_SclTimeNtkRecompute( p, NULL, NULL, 0, 0 );  
       
     // 提取关键节点  
-    if (max_critical_num <= 0) {
-        vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContext( p, Window, FaninDepth, fVerbose );  
-    } else {
-        vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContextFull(p, Window, FaninDepth, fVerbose, max_critical_num);
-    }
+    // if (max_critical_num <= 0) {
+    vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContext( p, Window, FaninDepth, fVerbose, max_critical_num);  
+    // } else {
+    //     vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContextFull(p, Window, FaninDepth, fVerbose, max_critical_num);
+    // }
     if ( vCriticalNodes == NULL )  
     {  
         Abc_Print( -1, "Failed to extract critical nodes.\n" );  
@@ -53626,41 +53629,62 @@ static void Abc_MergeGlobalDfs_rec( Abc_Obj_t * pObj, Vec_Ptr_t * vSortedNodes, 
 /**Function*************************************************************  
   Synopsis    [Extract critical subgraph with fanin context and shared fanouts]  
 ***********************************************************************/  
-Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(       
+extern Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(       
     SC_Man * p,       
     int Window,    
     int FaninDepth,  
-    int fVerbose  
-)      
+    int fVerbose,
+    int max_critical_num
+)     
 {      
     Vec_Int_t * vPathPos;    
-    Vec_Int_t * vCriticalNodes;    
+    Vec_Int_t * vCriticalNodes;   
     Vec_Int_t * vExpandedNodes;    
     Abc_Obj_t * pObj;      
+    Abc_Obj_t * pMostCriticalPo;    
+
     int i, iObjId, nInitialSize, nAfterFanin, nAfterFanout;    
 
     // Step 1: 识别关键输出和节点      
-    vPathPos = Abc_SclFindCriticalCoWindow( p, Window );      
+    bool is_Dept = 0;
+    if (max_critical_num == 0) {
+        is_Dept = 1;
+    }
+    Abc_SclTimeNtkRecompute( p, &p->SumArea, &p->MaxDelay, 1, 0 ); 
+    vPathPos = Abc_SclFindCriticalCoWindow( p, Window );     
+    vCriticalNodes = Abc_SclFindCriticalNodeWindow( p, vPathPos, Window, is_Dept );    
+
     if ( fVerbose ) 
     {
         Abc_Print( 1, "Step 1: Found %d critical outputs (Window=%d%%)\n", 
                    Vec_IntSize(vPathPos), Window );
         
-        // 1. 复制一份 vPathPos，以免破坏原始数据
-        //    我们需要在这个副本上进行“查找并移除”的操作
+        // =========================================================
+        // [新增 1] 预处理：构建 O(1) 查找表 mCriticalNodes
+        // =========================================================
+        // 假设 vCriticalNodes 是该作用域内已存在的变量（由前面代码生成）
+        int iEntry, iIter;
+        Vec_Int_t * mCriticalNodes = Vec_IntStart( Abc_NtkObjNumMax(p->pNtk) + 1 );
+        Vec_IntForEachEntry( vCriticalNodes, iEntry, iIter )
+            Vec_IntWriteEntry( mCriticalNodes, iEntry, 1 );
+
+        // 引入需要的外部函数声明
+        extern Abc_Obj_t * Abc_SclFindMostCriticalFanin2( SC_Man * p, int * pfRise, Abc_Obj_t * pNode );
+
+        // 复制一份 vPathPos
         Vec_Int_t * vCopy = Vec_IntDup( vPathPos );
         
         int k, i, iObjId, iBestIdx;
         float fMaxDelay, fDelay;
         Abc_Obj_t * pObj;
 
-        // 2. 循环最多 10 次 (或者直到数组为空)
+        // 循环最多 10 次
         for ( k = 0; k < 10 && Vec_IntSize(vCopy) > 0; k++ )
         {
             fMaxDelay = -1.0;
             iBestIdx = -1;
 
-            // 2.1 内层循环：遍历当前剩余的所有 PO，找到 Delay 最大的那个
+            // 2.1 寻找当前剩余中最慢的 PO
             Vec_IntForEachEntry( vCopy, iObjId, i )
             {
                 pObj = Abc_NtkObj( p->pNtk, iObjId );
@@ -53669,31 +53693,60 @@ Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(
                 if ( fDelay > fMaxDelay )
                 {
                     fMaxDelay = fDelay;
-                    iBestIdx = i; // 记录它在 vCopy 中的下标
+                    iBestIdx = i; 
                 }
             }
 
-            // 2.2 打印找到的最大值
+            // 2.2 处理找到的最优节点
             if ( iBestIdx != -1 )
             {
                 int iBestObjId = Vec_IntEntry( vCopy, iBestIdx );
-                pObj = Abc_NtkObj( p->pNtk, iBestObjId );
+                pObj = Abc_NtkObj( p->pNtk, iBestObjId ); // 这是当前的 Critical PO
                 
-                Abc_Print( 1, "  Critical paths endpoint PO %d(%s): %.2f ps\n", 
-                           iBestObjId, Abc_ObjName(pObj), fMaxDelay );
+                if (k == 0) {
+                    pMostCriticalPo = pObj;
+                }
 
-                // 2.3 核心技巧：从 vCopy 中移除已打印的这个元素
-                //     方法是将最后一个元素覆盖到当前位置，然后数组长度减 1
-                //     (顺序不重要，这样删除是 O(1) 的)
+                // =========================================================
+                // [新增 2] 即时计算当前 PO 的覆盖率
+                // =========================================================
+                float covered_cnt = 0.0;
+                int total_cnt = 0;
+                int fRise = 0;
+                Abc_Obj_t * pTemp = Abc_ObjFanin0(pObj); // 从 PO 的驱动端开始
+
+                while ( pTemp && Abc_ObjIsNode(pTemp) )
+                {
+                    // 查表判断是否在优化窗口内
+                    if ( Vec_IntEntry( mCriticalNodes, Abc_ObjId(pTemp) ) )
+                        covered_cnt += 1.0;
+                    
+                    total_cnt++;
+                    // 回溯最关键扇入
+                    pTemp = Abc_SclFindMostCriticalFanin2( p, &fRise, pTemp );
+                }
+                
+                float ratio = (total_cnt > 0) ? (covered_cnt * 100.0 / total_cnt) : 0.0;
+
+                // =========================================================
+                // [修改] 合并打印 Delay 和 Coverage
+                // =========================================================
+                Abc_Print( 1, "  Critical paths endpoint PO %-4d(%s): %7.2f ps, Coverage: %5.2f %% (%d/%d)\n", 
+                           iBestObjId, Abc_ObjName(pObj), fMaxDelay, 
+                           ratio, (int)covered_cnt, total_cnt );
+
+                // 2.3 从 vCopy 中移除
                 Vec_IntWriteEntry( vCopy, iBestIdx, Vec_IntEntryLast(vCopy) );
                 Vec_IntShrink( vCopy, Vec_IntSize(vCopy) - 1 );
             }
         }
-
-        // 3. 释放副本
+        
+        // =========================================================
+        // [新增 3] 清理内存
+        // =========================================================
+        Vec_IntFree( mCriticalNodes );
         Vec_IntFree( vCopy );
     }
-    vCriticalNodes = Abc_SclFindCriticalNodeWindow( p, vPathPos, Window, 0 );    
     nInitialSize = Vec_IntSize(vCriticalNodes);    
       
     // Step 2: 扩展到完整的扇入锥      
@@ -53727,6 +53780,31 @@ Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(
         Abc_Obj_t * pDriver = Abc_ObjFanin0(pObj);
         if ( Vec_IntFind(vExpandedNodes, Abc_ObjId(pDriver)) != -1 ) {
             Vec_IntPushUnique(vExpandedNodes, Abc_ObjId(pObj));
+        }
+    }
+
+    // Step 5: 使用超图划分 (KaHyPar) 进行精细化筛选
+    // 如果当前的候选节点数量超过了最大限制，启用 KaHyPar 进行基于最小割的缩减
+    if ( max_critical_num > 0 && Vec_IntSize(vExpandedNodes) > max_critical_num )
+    {
+        if ( fVerbose )
+            Abc_Print( 1, "Step 5: Refining subgraph with KaHyPar (Size: %d -> Target: %d)...\n", 
+                    Vec_IntSize(vExpandedNodes), max_critical_num );
+        // 1. 调用超图划分辅助函数
+        // 该函数利用 Slack 权重保护关键路径，利用 Min-Cut 保持逻辑簇的完整性
+        Vec_Int_t * vSelectedNodes = Abc_SclRefineSubgraphWithKaHyPar( p, vExpandedNodes, max_critical_num );
+        
+        // 2. 结果替换
+        if ( vSelectedNodes && Vec_IntSize(vSelectedNodes) > 0 )
+        {
+            if ( fVerbose )
+                Abc_Print( 1, "  KaHyPar selected %d nodes (Reduction: %.1f%%).\n", 
+                           Vec_IntSize(vSelectedNodes), 
+                           100.0 * (Vec_IntSize(vExpandedNodes) - Vec_IntSize(vSelectedNodes)) / Vec_IntSize(vExpandedNodes) );
+
+            // 释放旧列表，替换为新列表
+            Vec_IntFree( vExpandedNodes );
+            vExpandedNodes = vSelectedNodes;
         }
     }
 
@@ -53873,7 +53951,7 @@ void Abc_SclAddSharedFanouts( SC_Man * p, Vec_Int_t * vNodes )
 ***********************************************************************/  
 extern Vec_Int_t * Abc_SclFindCriticalNodeWindowGlobalSlack( SC_Man * p, Vec_Int_t * vPathCos, float fSlackThreshold, int FaninDepth, int fVerbose);  
 extern void Abc_SclFindCriticalNodeWindowGlobalSlack_rec( SC_Man * p, Abc_Obj_t * pObj, Vec_Int_t * vPath, float fSlackThreshold, int fVerbose );
-extern Vec_Int_t * Abc_SclRefineSubgraphWithKaHyPar( SC_Man * p, Vec_Int_t * vCandidates, int targetSize );
+
 int Abc_ObjCompareDelayDesc( const void * pp1, const void * pp2 )
 {
     Abc_Obj_t * pObj1 = *(Abc_Obj_t **)pp1;
@@ -54397,7 +54475,7 @@ int Abc_CommandExtractCriticalPartition( Abc_Frame_t * pAbc, int argc, char ** a
     Abc_SclTimeNtkRecompute( p, NULL, NULL, 0, 0 );      
           
     // 识别并扩展关键路径子图      
-    vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContext( p, Window, FaninDepth, fVerbose);      
+    vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContext( p, Window, FaninDepth, fVerbose, 1000000);      
         
     if ( fVerbose )    
     {    

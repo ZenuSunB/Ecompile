@@ -8,10 +8,10 @@ readonly CACHE_DIR="${ROOT_DIR}/tmp/iterative_rewrite/cache"
 readonly SEARCH_ROOT="${ROOT_DIR}/converted_circuit_strash"
 
 # 独立的工作区基础路径
-readonly WORK_DIR_BASE="${ROOT_DIR}/tmp/iterative_rewrite/all_results/iterative_rewrite/batch_works"
+readonly WORK_DIR_BASE="${ROOT_DIR}/tmp/iterative_rewrite/all_results/iterative_rewrite2/batch_works"
 
 # 结果输出目录
-readonly RESULT_BASE_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/iterative_rewrite/result"
+readonly RESULT_BASE_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/iterative_rewrite2/result"
 readonly LOG_DIR="${RESULT_BASE_DIR}/logs"
 readonly FINAL_OUTPUT_CSV="${RESULT_BASE_DIR}/rewrite_results.csv"
 
@@ -19,13 +19,13 @@ readonly FINAL_OUTPUT_CSV="${RESULT_BASE_DIR}/rewrite_results.csv"
 readonly ALL_RESULTS_CSV="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/batch_synthesis/synthesis_results.csv"
 
 # [新增] 重跑列表文件
-readonly RERUN_LIST="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/failed_circuits.txt"
+readonly RERUN_LIST=""
 
 # 算法参数
 EXTRACTIONS=("fastest-greedy-delay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
 mode="delay"
 extraction_mode=${EXTRACTIONS[0]}
-is_baseline=0 
+is_baseline=0
 iterations=20
 subgraph_w=2
 subgraph_d=5
@@ -175,12 +175,12 @@ eval "$input_source" | while read line_item; do
                      --work-dir ${work_dir} \
                      --ref-eqn ${work_dir}/ref.eqn \
                      --rewrite-mode ${rewrite_mode} \
-                     --saturate-times 60 \
+                     --saturate-times 80 \
                      --node-limit-ratio 20"
 
         echo "[Step 2] Running iterative-rewrite tool..."
         
-        # 根据 is_baseline=1 进入此分支
+      
         if [ ${is_baseline} -eq 2 ]; then
             /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
                 ${COMMON_ARGS} \
