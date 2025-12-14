@@ -201,6 +201,7 @@ pub struct IterativeRewriteConfig {
     pub subgraph_w: usize,
     pub subgraph_d: usize,
     pub subgraph_m: usize,
+    pub subgraph_f: usize,
     pub profile: bool,
     pub topo_method: TopologyDistanceMethod,
     pub ref_eqn: PathBuf,
@@ -294,7 +295,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
             if(outer_iter < config.outer_iterations-1 || config.last_global_opt != true) {
                 let split_start = Instant::now();  
                 println!("{}", "进行关键路径子图拆分...".cyan());   
-                let abc_command = format!("read -m {}/best.v; topo; extract_critical_partition_netlist -v -W {} -D {} -M {} -o {}/subgraphs/;", config.work_dir.display(), config.subgraph_w, config.subgraph_d, config.subgraph_m, config.work_dir.display());  
+                let abc_command = format!("read -m {}/best.v; topo; extract_critical_partition_netlist -v -W {} -D {} -M {} -F {} -o {}/subgraphs/;", config.work_dir.display(), config.subgraph_w, config.subgraph_d, config.subgraph_m, config.subgraph_f, config.work_dir.display());  
                 match call_abc_external_with_mode_with_command(&abc_command, Some("critic_po")) { 
                     Ok((_, critic_po_mesg)) => {  
                         for line in critic_po_mesg.lines() {

@@ -1,12 +1,14 @@
 readonly LIB_FILE="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl"
 readonly CACHE_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/cache"
-EXTRACTIONS=("fastest-greedy-delay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
+EXTRACTIONS=("fastest-greedy-delay" "fastest-greedy-slewdelay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
 DATAFOLD="converted_circuit_strash_huge"
 work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works"
+is_use_cache="true"
 # benchmark选择
 target_dir="EPFL"
 target_eqn="sixteen.eqn"
 target="${target_dir}/${target_eqn}"
+is_huge="true"
 # 提取模式和提取器
 mode="delay"
 extraction_mode=${EXTRACTIONS[0]}
@@ -16,11 +18,12 @@ is_baseline=0 # 0: Ecompile  1: Ecompile_baseline  2: E-morphic
 iterations=20
 # 子图划分参数
 subgraph_w=1
-subgraph_d=2
-subgraph_m=0
+subgraph_d=1
+subgraph_m=20000
+subgraph_f=3
 # 改写参数
 saturate_times=60
-node_limit_ratio=10
+node_limit_ratio=20
 is_use_subgraph="true"
 last_global_opt="true"
 merge_opt_efforts=1 
@@ -36,7 +39,19 @@ merge_opt_efforts=1
 # 清理工作区
 rm -rf ${work_dir}/*
 if [ "${mode}" == "delay" ]; then
-    command="read_scl ${LIB_FILE}; \
+    if [ "${is_huge}" == "true" ]; then
+        command="read_scl ${LIB_FILE}; \
+            read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/${DATAFOLD}/${target}; \
+            st; \
+            resyn2; \
+            &get -n; \
+            &nf; \
+            &put; \
+            cleanup_mapped -v; \
+            short_names; \
+            write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; print_stats;"
+    else
+        command="read_scl ${LIB_FILE}; \
             read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/${DATAFOLD}/${target}; \
             &get -n; \
             &st; \
@@ -48,6 +63,7 @@ if [ "${mode}" == "delay" ]; then
             cleanup_mapped -v; \
             short_names; \
             write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; print_stats;"
+    fi
     rewrite_mode="node_depth_cost"
 else
     # Version 0: map
@@ -83,7 +99,7 @@ else
     rewrite_mode="node_sum_cost"
 fi
 # 先从$CACHE_DIR查看是否有${target_dir}_${target_eqn%.eqn}.v和${target_dir}_${target_eqn%.eqn}.eqn，有的话直接复制到work_dir下面
-if [ -f ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.v ] && [ -f ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.eqn ]; then
+if [ -f ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.v ] && [ -f ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.eqn ] && [ "$is_use_cache" == "true" ]; then
     cp ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.v ${work_dir}/best.v
     cp ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.eqn ${work_dir}/ori.eqn
 else
@@ -123,6 +139,7 @@ if [ ${is_baseline} -eq 1 ]; then
         --subgraph-w $subgraph_w \
         --subgraph-d $subgraph_d \
         --subgraph-m $subgraph_m \
+        --subgraph-f $subgraph_f \
         --last-global-opt $last_global_opt \
         --merge-opt-efforts $merge_opt_efforts \
         --baseline
@@ -143,6 +160,7 @@ if [ ${is_baseline} -eq 0 ]; then
         --subgraph-w $subgraph_w \
         --subgraph-d $subgraph_d \
         --subgraph-m $subgraph_m \
+        --subgraph-f $subgraph_f \
         --last-global-opt $last_global_opt \
         --merge-opt-efforts $merge_opt_efforts
 fi

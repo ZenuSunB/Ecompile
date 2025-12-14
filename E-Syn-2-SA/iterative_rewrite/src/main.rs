@@ -95,6 +95,10 @@ struct Args {
     #[arg(long, default_value = "0")]
     subgraph_m: usize,
 
+    /// 子图切分参数F
+    #[arg(long, default_value = "3")]
+    subgraph_f: usize,
+
     /// 最后一次是否启用全局优化
     #[arg(long, action = clap::ArgAction::Set)]
     last_global_opt: bool,
@@ -153,6 +157,7 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         subgraph_w: args.subgraph_w,
         subgraph_d: args.subgraph_d,
         subgraph_m: args.subgraph_m,
+        subgraph_f: args.subgraph_f,
         profile: args.profile,
         topo_method: match args.topo_method.as_str() {
             "simple_node_count" => TopologyDistanceMethod::SimpleNodeCount,

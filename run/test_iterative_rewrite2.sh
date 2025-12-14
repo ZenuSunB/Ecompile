@@ -6,11 +6,11 @@ work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrit
 is_use_cache="true"
 # benchmark选择
 target_dir="EPFL"
-target_eqn="hyp.eqn"
+target_eqn="div.eqn"
 target="${target_dir}/${target_eqn}"
 # 提取模式和提取器
 mode="delay"
-extraction_mode=${EXTRACTIONS[1]}
+extraction_mode=${EXTRACTIONS[0]}
 # baseline选择 0: Ecompile  1: Ecompile_baseline  2: E-morphic
 is_baseline=0
 # 迭代次数
@@ -19,16 +19,25 @@ iterations=20
 subgraph_w=2
 subgraph_d=5
 subgraph_m=100000
+subgraph_f=30
 # 改写参数
 saturate_times=60
 node_limit_ratio=20
 is_use_subgraph="true"
 last_global_opt="true"
 merge_opt_efforts=1
-
+# 采用RVT还是RVT/LVT/SVT
+is_rvt="true"
+if [ "${is_rvt}" == "true" ]; then
+  cp -r /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/pdk/asap7_clean.scl.rvt ${LIB_FILE}
+else
+  cp -r /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/pdk/asap7_merged_TT_scaled.scl.all ${LIB_FILE}
+fi
 # hyp
+# WireLoad = "none"  Gates = 193684 ( 19.6 %)   Cap =  0.9 ff ( 14.6 %)   Area =   263968.22 ( 53.5 %)   Delay =131101.53 ps  (  3.9 %)   Effort =     2.21
 # WireLoad = "none"  Gates = 185773 ( 18.5 %)   Cap =  1.0 ff ( 15.7 %)   Area =   261455.09 ( 53.0 %)   Delay =138402.70 ps  (  4.1 %)   Effort =     2.22
 # WireLoad = "none"  Gates = 145335 (  8.5 %)   Cap =  1.2 ff ( 18.4 %)   Area =   232322.16 ( 54.1 %)   Delay =194326.42 ps  (  6.4 %)   Effort =     2.28
+# WireLoad = "none"  Gates = 170842 ( 15.7 %)   Cap =  1.0 ff ( 15.9 %)   Area =   249043.89 ( 53.8 %)   Delay =154466.17 ps  (  4.7 %)   Effort =     2.25
 
 # multiplier
 # WireLoad = "none"  Gates =  14324 ( 11.2 %)   Cap =  1.1 ff ( 13.8 %)   Area =    21951.65 ( 61.5 %)   Delay =  1992.00 ps  ( 10.3 %)   Effort =     2.77
@@ -125,6 +134,7 @@ if [ ${is_baseline} -eq 1 ]; then
         --subgraph-w $subgraph_w \
         --subgraph-d $subgraph_d \
         --subgraph-m $subgraph_m \
+        --subgraph-f $subgraph_f \
         --last-global-opt $last_global_opt \
         --merge-opt-efforts $merge_opt_efforts \
         --baseline
@@ -145,6 +155,7 @@ if [ ${is_baseline} -eq 0 ]; then
         --subgraph-w $subgraph_w \
         --subgraph-d $subgraph_d \
         --subgraph-m $subgraph_m \
+        --subgraph-f $subgraph_f \
         --last-global-opt $last_global_opt \
         --merge-opt-efforts $merge_opt_efforts
 fi
