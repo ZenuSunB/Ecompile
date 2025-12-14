@@ -59,16 +59,20 @@ struct Args {
     extract_mode: String,
 
     /// 模拟退火并行数量  
-    #[arg(long, default_value = "16")]
+    #[arg(long, default_value = "24")]
     parallel_ann_num: usize,
 
     /// 模拟退火迭代次数  
-    #[arg(long, default_value = "2")]
+    #[arg(long, default_value = "6")]
     ann_iterations: usize,
 
     /// 模拟退火初始温度比例  
     #[arg(long, default_value = "0.8")]
     temperature_ratio: f64,
+
+    /// 模拟退火estimate delay全权重
+    #[arg(long, default_value = "1")]
+    delay_weight: f64,
 
     /// 是否使用子图模式  
     #[arg(long, action = clap::ArgAction::Set)]
@@ -152,6 +156,7 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         parallel_ann_num: args.parallel_ann_num,
         ann_iterations: args.ann_iterations,
         temperature_ratio: args.temperature_ratio,
+        delay_weight: args.delay_weight,
         use_subgraph: args.use_subgraph,
         num_subgraphs: args.num_subgraphs,
         subgraph_w: args.subgraph_w,
@@ -260,8 +265,18 @@ fn main() -> Result<()> {
     })?;
 
     // 4. 更优雅地处理线程 Panic
-    match handle.join() {
-        Ok(result) => result,
-        Err(e) => std::panic::resume_unwind(e),
+    match handle.join() {  
+        Ok(result) => result,  
+        Err(e) => {  
+            // 捕获panic信息并打印  
+            if let Some(panic_msg) = e.downcast_ref::<&str>() {  
+                println!("Thread panicked: {}", panic_msg);  
+            } else if let Some(panic_msg) = e.downcast_ref::<String>() {  
+                println!("Thread panicked: {}", panic_msg);  
+            } else {  
+                println!("Thread panicked with unknown error");  
+            }  
+            std::panic::resume_unwind(e);  
+        }  
     }
 }

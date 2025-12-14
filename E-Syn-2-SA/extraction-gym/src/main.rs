@@ -15,7 +15,7 @@ use crate::faster_bottom_up::FasterBottomUpExtractorRandomIncremental;
 use crate::faster_bottom_up::FasterBottomUpFastSimulatedAnnealingExtractorParallel;
 use crate::faster_greedy_dag::FasterGreedyDagExtractor;
 use crate::fastest_delay_greedy::FastestDelayGreedyExtractor;
-use crate::fastest_slewdelay_greedy::FastestSlewDelayGreedyExtractor;
+use crate::fastest_slewdelay_greedy::FastestSlewDelayParallelSA;
 
 
 use anyhow::Context;

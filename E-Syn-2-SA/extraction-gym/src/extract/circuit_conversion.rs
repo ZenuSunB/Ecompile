@@ -142,33 +142,64 @@ fn update_root_eclasses(graph_json: &str, target_json: &str) -> Result<String, B
 // ==================================================
 // Step 4: Convert JSON to Equation Format
 // ==================================================
-/// Converts JSON representation to equation format
+// fn json_to_eqn(json_str: &str, prefix_mapping_path: &str, is_large: bool) -> Result<String, Box<dyn StdError>> {
+//     let graph: Graph = serde_json::from_str(json_str)?;
+
+//     if is_cyclic_graph(&graph.nodes) {
+//         return Err("The graph is cyclic.".into());
+//     }
+
+//     let prefix_mapping = read_prefix_mapping(prefix_mapping_path);
+//     //println!("prefix mapping: {:?}", prefix_mapping);
+//     let mut final_content = String::with_capacity(graph.root_eclasses.len() * 1000);
+
+//     for root in &graph.root_eclasses {
+//         let mut visited = FxHashMap::default();
+//         let mut visit_count = FxHashMap::default();
+
+//         let equation = dag_to_equations(&graph.nodes, root, &mut visited, &mut visit_count, is_large);
+
+//         let variables: Vec<String> = graph.nodes.values()
+//             .filter(|node| node.children.is_empty() && node.op != "1" && node.op != "0")
+//             .map(|node| node.op.clone())
+//             .collect::<HashSet<_>>()
+//             .into_iter()
+//             .collect();
+
+//         let parts: Vec<String> = equation.split('&').map(str::trim).map(String::from).collect();
+
+//         let content = generate_eqn_content(&variables, parts, "p", visited, &prefix_mapping);
+//         final_content.push_str(&content);
+//         final_content.push('\n');
+//     }
+
+//     Ok(final_content)
+// }
+
 fn json_to_eqn(json_str: &str, prefix_mapping_path: &str, is_large: bool) -> Result<String, Box<dyn StdError>> {
     let graph: Graph = serde_json::from_str(json_str)?;
 
     if is_cyclic_graph(&graph.nodes) {
+        println!("The graph is cyclic, shutdowning down the process...");
         return Err("The graph is cyclic.".into());
     }
 
     let prefix_mapping = read_prefix_mapping(prefix_mapping_path);
-    //println!("prefix mapping: {:?}", prefix_mapping);
     let mut final_content = String::with_capacity(graph.root_eclasses.len() * 1000);
 
     for root in &graph.root_eclasses {
         let mut visited = FxHashMap::default();
         let mut visit_count = FxHashMap::default();
-
+        calculate_ref_counts(&graph.nodes, root, &mut visit_count);
         let equation = dag_to_equations(&graph.nodes, root, &mut visited, &mut visit_count, is_large);
-
         let variables: Vec<String> = graph.nodes.values()
             .filter(|node| node.children.is_empty() && node.op != "1" && node.op != "0")
             .map(|node| node.op.clone())
             .collect::<HashSet<_>>()
             .into_iter()
             .collect();
-
-        let parts: Vec<String> = equation.split('&').map(str::trim).map(String::from).collect();
-
+        // 处理拼接符
+        let parts: Vec<String> = equation.split(" & ").map(str::trim).map(String::from).collect();
         let content = generate_eqn_content(&variables, parts, "p", visited, &prefix_mapping);
         final_content.push_str(&content);
         final_content.push('\n');
@@ -177,6 +208,28 @@ fn json_to_eqn(json_str: &str, prefix_mapping_path: &str, is_large: bool) -> Res
     Ok(final_content)
 }
 
+// ✅ 新增辅助函数：递归计算引用计数
+fn calculate_ref_counts(
+    nodes: &FxHashMap<String, Node>,
+    current_id: &str,
+    counts: &mut FxHashMap<String, usize>,
+) {
+    // 获取当前计数并加 1
+    let count = counts.entry(current_id.to_string()).or_insert(0);
+    *count += 1;
+
+    // 如果计数 > 1，说明该节点已经被访问过，不需要再次遍历其子节点
+    if *count > 1 {
+        return;
+    }
+
+    // 如果是第一次访问，则递归遍历子节点
+    if let Some(node) = nodes.get(current_id) {
+        for child_id in &node.children {
+            calculate_ref_counts(nodes, child_id, counts);
+        }
+    }
+}
 
 fn stage1_choices(dag_cost_json: &str, saturated: &str) -> Result<String, Box<dyn StdError>> {
     process_json_with_choices(dag_cost_json, saturated)
@@ -286,7 +339,6 @@ pub fn build_eqns_pipeline_light(
     // ===== 直接使用结构化数据，无需解析 =====    
     let nodes = &saturated_graph.nodes; 
     let root_eclasses = &saturated_graph.root_eclasses;  
-    
     // -------- 阶段 1：准备 DAG JSON ---------------------------------    
     let p0: Vec<&str> = extractions    
         .iter()    
@@ -297,7 +349,6 @@ pub fn build_eqns_pipeline_light(
                 .ok_or_else(|| format!("[{idx}] missing dag_cost_json"))    
         })    
         .collect::<Result<_, _>>()?;    
-    
     // -------- 阶段 2：并行 choices（使用预解析数据）----------------    
     let p1: Vec<String> = p0    
         .par_iter()    
@@ -308,8 +359,6 @@ pub fn build_eqns_pipeline_light(
         .collect::<Vec<_>>()    
         .into_iter()    
         .collect::<Result<_, _>>()?;    
-
-    
     // -------- 阶段 3：并行 simplify（不变）-------------------------    
     let p2: Vec<String> = p1    
         .par_iter()    
@@ -317,7 +366,6 @@ pub fn build_eqns_pipeline_light(
         .collect::<Vec<_>>()    
         .into_iter()    
         .collect::<Result<_, _>>()?;    
-    
     // -------- 阶段 4：并行 add roots（使用预解析数据）--------------    
     let p3: Vec<String> = p2    
         .par_iter()    
@@ -326,7 +374,6 @@ pub fn build_eqns_pipeline_light(
         .collect::<Vec<_>>()    
         .into_iter()    
         .collect::<Result<_, _>>()?;    
-    
     // -------- 阶段 5：并行 to .eqn（不变）-------------------------    
     let pairs: Vec<(String, String)> = p3    
         .par_iter()    
@@ -338,7 +385,6 @@ pub fn build_eqns_pipeline_light(
         .collect::<Vec<_>>()    
         .into_iter()    
         .collect::<Result<_, _>>()?;    
-      
     Ok(pairs)    
 }
 // 优化后的阶段函数，直接使用预解析的数据  
@@ -593,6 +639,7 @@ fn dag_to_equations(
         expression
     }
 }
+
 
 
 // ===================================================

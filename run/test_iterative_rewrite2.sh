@@ -6,11 +6,11 @@ work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrit
 is_use_cache="true"
 # benchmark选择
 target_dir="EPFL"
-target_eqn="div.eqn"
+target_eqn="hyp.eqn"
 target="${target_dir}/${target_eqn}"
 # 提取模式和提取器
 mode="delay"
-extraction_mode=${EXTRACTIONS[0]}
+extraction_mode=${EXTRACTIONS[1]}
 # baseline选择 0: Ecompile  1: Ecompile_baseline  2: E-morphic
 is_baseline=0
 # 迭代次数
@@ -19,13 +19,17 @@ iterations=20
 subgraph_w=2
 subgraph_d=5
 subgraph_m=100000
-subgraph_f=30
+subgraph_f=300
 # 改写参数
 saturate_times=60
 node_limit_ratio=20
 is_use_subgraph="true"
 last_global_opt="true"
 merge_opt_efforts=1
+# 模拟退火参数
+parallel_ann_num=32
+ann_iterations=4
+delay_weight=1
 # 采用RVT还是RVT/LVT/SVT
 is_rvt="true"
 if [ "${is_rvt}" == "true" ]; then
@@ -104,7 +108,6 @@ else
 fi
 
 
-
 # E-morphic
 if [ ${is_baseline} -eq 2 ]; then
 /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
@@ -157,7 +160,10 @@ if [ ${is_baseline} -eq 0 ]; then
         --subgraph-m $subgraph_m \
         --subgraph-f $subgraph_f \
         --last-global-opt $last_global_opt \
-        --merge-opt-efforts $merge_opt_efforts
+        --merge-opt-efforts $merge_opt_efforts \
+        --parallel-ann-num $parallel_ann_num \
+        --ann-iterations $ann_iterations \
+        --delay-weight $delay_weight
 fi
 
 abc -c "read_scl ${LIB_FILE}; read -m ${work_dir}/best.v; \

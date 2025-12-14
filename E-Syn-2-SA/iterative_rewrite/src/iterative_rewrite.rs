@@ -28,7 +28,7 @@ use extraction_gym::extract::faster_bottom_up::{
 use extraction_gym::extract::ExtractionResult;
 use extraction_gym::extract::Extractor;
 use extraction_gym::extract::faster_greedy_dag::FasterGreedyDagExtractor;  
-use extraction_gym::extract::fastest_slewdelay_greedy::FastestSlewDelayGreedyExtractor;  
+use extraction_gym::extract::fastest_slewdelay_greedy::FastestSlewDelayParallelSA;  
 use extraction_gym::extract::fastest_delay_greedy::FastestDelayGreedyExtractor;  
 use extraction_gym::extract::cost_conversion::call_abc_external_area;
 use extraction_gym::extract::cost_conversion::call_abc_external_delay;
@@ -196,6 +196,7 @@ pub struct IterativeRewriteConfig {
     pub parallel_ann_num: usize,
     pub ann_iterations: usize,
     pub temperature_ratio: f64,
+    pub delay_weight: f64,
     pub use_subgraph: bool,
     pub num_subgraphs: usize,
     pub subgraph_w: usize,
@@ -865,8 +866,19 @@ fn perform_extraction(
             (extraction_result, extract_duration, synthesis_duration)    
         }  
         "fastest-greedy-slewdelay" => {      
-            // 同上修改  
-            let extractor: Box<dyn Extractor> = Box::new(FastestSlewDelayGreedyExtractor);    
+            let sa_extractor = FastestSlewDelayParallelSA {
+                // 模拟退火特定参数
+                num_samples: config.parallel_ann_num, // CLI: --parallel-ann-num
+                total_iters: config.ann_iterations,   // CLI: --ann-iterations
+                cooling_rate: 0.5, // CLI: --temperature-ratio 
+                initial_temp: 10.0,  // 初始温度通常固定
+                random_prob: 0.80, 
+                delay_weight: config.delay_weight,
+                // w1_critical_fanout: 1.0,
+                // w2_all_fanout: 1.0,  
+            };
+            // 装箱
+            let extractor: Box<dyn Extractor> = Box::new(sa_extractor);
               
             let extract_start = Instant::now();    
             let mut extraction_result = extract_result(      

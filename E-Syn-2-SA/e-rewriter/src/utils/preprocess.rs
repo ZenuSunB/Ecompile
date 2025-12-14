@@ -272,7 +272,6 @@ pub fn process_file(file_name: &str) -> (egg::Id, Vec<Id>, i32) {
     for line in reader.lines() {
         let line = line.expect("Unable to read line");
         let line = line.trim().trim_end_matches(';');
-        //print!("line:  {}\n",line);
         if line.starts_with('#') || line.is_empty() {
             continue;
         } else if line.starts_with("INORDER") {
