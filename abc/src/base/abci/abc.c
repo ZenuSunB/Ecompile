@@ -616,6 +616,8 @@ static int Abc_CommandExtractCriticalPartition( Abc_Frame_t * pAbc, int argc, ch
 static int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, char ** argv ); 
 static int Abc_CommandReadMergedNetlists( Abc_Frame_t * pAbc, int argc, char ** argv );
 static int Abc_CommandCleanupMapped( Abc_Frame_t * pAbc, int argc, char ** argv );
+static int Abc_CommandBaBuffer( Abc_Frame_t * pAbc, int argc, char ** argv );
+static int Abc_CommandBaBufferCrit( Abc_Frame_t * pAbc, int argc, char ** argv );
 
 extern int glo_fMapped;
 // ----------------------------------my function endin---------------------------------
@@ -1412,6 +1414,10 @@ void Abc_Init( Abc_Frame_t * pAbc )
     Cmd_CommandAdd( pAbc, "Timing", "extract_critical_partition_netlist", Abc_CommandExtractCriticalPartition_Netlist, 0 );
     Cmd_CommandAdd( pAbc, "I/O", "read_merged_netlists", Abc_CommandReadMergedNetlists, 0 );
     Cmd_CommandAdd( pAbc, "Mapping", "cleanup_mapped", Abc_CommandCleanupMapped, 0 );
+    
+    Cmd_CommandAdd( pAbc, "SCL mapping",  "babuffer",      Abc_CommandBaBuffer,       0 );
+    Cmd_CommandAdd( pAbc, "SCL mapping",  "babuffer_crit",      Abc_CommandBaBufferCrit,       0 );
+
     
     // ---------------------------------------my function endin-------------------------------------------
 
@@ -54888,6 +54894,162 @@ void Abc_SclGenerateHypergraph(
 // --------------------------------------eqn partition endin
 
 // --------------------------------------- KeyTimingPath endin------------------------------------
+
+
+
+
+// ----------------------------------------自定义buffer tree begin---------------------------------------------
+int Abc_CommandBaBuffer( Abc_Frame_t * pAbc, int argc, char ** argv )  
+{  
+    Abc_Ntk_t * pNtkRes, * pNtk = Abc_FrameReadNtk(pAbc);  
+    int c, FanLimit = 10, fVerbose = 0;  
+    Extra_UtilGetoptReset();  
+    while ( ( c = Extra_UtilGetopt( argc, argv, "Fvh" ) ) != EOF )  
+    {  
+        switch ( c )  
+        {  
+        case 'F':  
+            if ( globalUtilOptind >= argc )  
+            {  
+                Abc_Print( -1, "Command line switch \"-F\" should be followed by a positive integer.\n" );  
+                goto usage;  
+            }  
+            FanLimit = atoi(argv[globalUtilOptind]);  
+            globalUtilOptind++;  
+            if ( FanLimit < 1 )   
+                goto usage;  
+            break;  
+        case 'v':  
+            fVerbose ^= 1;  
+            break;  
+        case 'h':  
+            goto usage;  
+        default:  
+            goto usage;  
+        }  
+    }  
+  
+    if ( pNtk == NULL )  
+    {  
+        Abc_Print( -1, "Empty network.\n" );  
+        return 1;  
+    }  
+    if ( !Abc_NtkIsLogic(pNtk) )  
+    {  
+        Abc_Print( -1, "This command can only be applied to a logic network.\n" );  
+        return 1;  
+    }  
+    if ( !pAbc->pLibScl || !Abc_SclHasDelayInfo(pAbc->pLibScl) )  
+    {  
+        Abc_Print( -1, "Library delay info is not available.\n" );  
+        return 1;  
+    }  
+  
+    // 调用强制平衡buffer算法  
+    pNtkRes = Abc_SclBaBufferPerform( pNtk, FanLimit, fVerbose );  
+    if ( pNtkRes == NULL )  
+    {  
+        Abc_Print( -1, "The command has failed.\n" );  
+        return 1;  
+    }  
+    Abc_FrameReplaceCurrentNetwork( pAbc, pNtkRes );  
+    return 0;  
+  
+usage:  
+    fprintf( pAbc->Err, "usage: babuffer [-F <num>] [-vh]\n" );  
+    fprintf( pAbc->Err, "\t           forces balanced buffer trees for high-fanout nets\n" );  
+    fprintf( pAbc->Err, "\t-F <num> : fanout threshold for forced balancing [default = %d]\n", FanLimit );  
+    fprintf( pAbc->Err, "\t-v       : toggle printing verbose information [default = %s]\n", fVerbose? "yes": "no" );  
+    fprintf( pAbc->Err, "\t-h       : print the command usage\n");  
+    return 1;  
+}
+
+int Abc_CommandBaBufferCrit( Abc_Frame_t * pAbc, int argc, char ** argv )  
+{  
+    Abc_Ntk_t * pNtkRes, * pNtk = Abc_FrameReadNtk(pAbc);  
+    int c, FanLimit = 10, fVerbose = 0;  
+    SC_Lib * pLib;  
+  
+    Extra_UtilGetoptReset();  
+    while ( ( c = Extra_UtilGetopt( argc, argv, "Fvh" ) ) != EOF )  
+    {  
+        switch ( c )  
+        {  
+        case 'F':  
+            if ( globalUtilOptind >= argc )  
+            {  
+                Abc_Print( -1, "Command line switch \"-F\" should be followed by a positive integer.\n" );  
+                goto usage;  
+            }  
+            FanLimit = atoi(argv[globalUtilOptind]);  
+            globalUtilOptind++;  
+            if ( FanLimit < 1 )   
+                goto usage;  
+            break;  
+        case 'v':  
+            fVerbose ^= 1;  
+            break;  
+        case 'h':  
+            goto usage;  
+        default:  
+            goto usage;  
+        }  
+    }  
+  
+    if ( pNtk == NULL )  
+    {  
+        Abc_Print( -1, "Empty network.\n" );  
+        return 1;  
+    }  
+  
+    if ( !Abc_NtkIsMappedLogic(pNtk) )  
+    {  
+        Abc_Print( -1, "This command can only be applied to a mapped logic network.\n" );  
+        return 1;  
+    }  
+  
+    // 修复：正确转换 pLibScl 类型  
+    pLib = (SC_Lib *)pAbc->pLibScl;  
+    if ( !pLib || !Abc_SclHasDelayInfo(pLib) )  
+    {  
+        Abc_Print( -1, "Library delay info is not available. Please use 'read_scl' first.\n" );  
+        return 1;  
+    }  
+  
+    // 修复：添加库标准化检查  
+    if ( pLib->unit_time != 12 )  
+    {  
+        Abc_SclLibNormalize( pLib );  
+        if ( pLib->unit_time != 12 )  
+        {  
+            Abc_Print( -1, "Failed to normalize library time unit.\n" );  
+            return 1;  
+        }  
+    }  
+  
+    // 调用函数  
+    pNtkRes = Abc_SclBaBufferPerformIterative( pNtk, pLib, FanLimit, fVerbose, 5 );
+    if ( pNtkRes == NULL )  
+    {  
+        Abc_Print( -1, "The command has failed.\n" );  
+        return 1;  
+    }  
+  
+    Abc_FrameReplaceCurrentNetwork( pAbc, pNtkRes );  
+      
+    return 0;  
+  
+usage:  
+    fprintf( pAbc->Err, "usage: babuffer_crit [-F <num>] [-vh]\n" );  
+    fprintf( pAbc->Err, "\t          forces balanced buffer trees ONLY for high-fanout nets on critical paths\n" );  
+    fprintf( pAbc->Err, "\t          (requires a mapped network and SCL library)\n" );  
+    fprintf( pAbc->Err, "\t-F <num> : fanout threshold for forced balancing [default = %d]\n", FanLimit );  
+    fprintf( pAbc->Err, "\t-v       : toggle printing verbose information [default = %s]\n", fVerbose? "yes": "no" );  
+    fprintf( pAbc->Err, "\t-h       : print the command usage\n");  
+    return 1;  
+}
+// ----------------------------------------自定义buffer tree endin---------------------------------------------
+
 
 // ----------------------------------------------------------------------------------#
 // ----------------------------- my function endin-----------------------------------#

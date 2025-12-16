@@ -325,6 +325,56 @@ static inline void Abc_SclTimeNodePrint( SC_Man * p, Abc_Obj_t * pObj, int fRise
     }
     printf( "\n" );
 }
+
+void Abc_SclPrintBufferTreeFromNode( SC_Man * p, Abc_Obj_t * pObj, int nOffset, int * pIsLast, int nLevel )  
+{  
+    Abc_Obj_t * pFanout;  
+    int i, nBuffers = 0, nCurrent = 0;  
+      
+    // 统计buffer扇出数量  
+    Abc_ObjForEachFanout( pObj, pFanout, i )  
+        if ( Abc_ObjIsBuffer(pFanout) )  
+            nBuffers++;  
+      
+    // 打印当前节点前的树形线  
+    for ( i = 0; i < nLevel; i++ )  
+    {  
+        if ( i == nLevel - 1 )  
+        {  
+            // 最后一层，根据是否是最后一个节点选择连接符  
+            if ( pIsLast[i] )  
+                printf( "└── " );  
+            else  
+                printf( "├── " );  
+        }  
+        else  
+        {  
+            // 中间层，根据该层是否需要继续画竖线  
+            if ( pIsLast[i] )  
+                printf( "    " );  
+            else  
+                printf( "│   " );  
+        }  
+    }  
+      
+    // 打印当前buffer节点信息  
+    printf( "%6d: %-16s (fanout=%2d) delay=%6.0f ps\n",   
+        Abc_ObjId(pObj),   
+        Abc_ObjIsPi(pObj) ? "pi" : Mio_GateReadName((Mio_Gate_t *)pObj->pData),   
+        Abc_ObjFanoutNum(pObj),  
+        Abc_SclObjTimeOne(p, pObj, 1) );  
+      
+    // 递归打印buffer扇出  
+    Abc_ObjForEachFanout( pObj, pFanout, i )  
+        if ( Abc_ObjIsBuffer(pFanout) )  
+        {  
+            nCurrent++;  
+            // 更新isLast数组  
+            pIsLast[nLevel] = (nCurrent == nBuffers);  
+            Abc_SclPrintBufferTreeFromNode( p, pFanout, nOffset + 1, pIsLast, nLevel + 1 );  
+        }  
+}
+
 void Abc_SclTimeNtkPrint( SC_Man * p, int fShowAll, int fPrintPath )
 {
     int fReversePath = 1;
@@ -433,7 +483,7 @@ void Abc_SclTimeNtkPrint( SC_Man * p, int fShowAll, int fPrintPath )
             vPath = Vec_PtrAlloc( 100 );
             Vec_PtrPush( vPath, pPivot );
             pObj = Abc_ObjFanin0(pPivot);
-            int max_print_nodes = 1000000; // 最多打印的节点数
+            int max_print_nodes = 100000; // 最多打印的节点数
             while ( pObj )//&& Abc_ObjIsNode(pObj) )
             {
                 Vec_PtrPush( vPath, pObj );
@@ -453,6 +503,19 @@ void Abc_SclTimeNtkPrint( SC_Man * p, int fShowAll, int fPrintPath )
                     else if (i != 0 && i != 1 && i != 2)
                         continue;
                 }
+
+                // 检查当前节点是否是buffer    
+                if ( Abc_ObjIsBuffer(pObj) )    
+                {    
+                    printf( "\n=== BUFFER TREE ANALYSIS (Node %d) ===\n", Abc_ObjId(pObj) );    
+                    
+                    // 创建isLast数组用于树形绘制  
+                    int isLast[100]; // 假设最多100层  
+                    Abc_SclPrintBufferTreeFromNode( p, pObj, 0, isLast, 0 );  
+                    
+                    printf( "=== END BUFFER TREE ===\n\n" );    
+                }
+
                 printf( "Path%3d --", Vec_PtrSize(vPath)-1-i );
                 Abc_SclTimeNodePrint( p, pObj, fRise, nLength, maxDelay );
             }
@@ -974,7 +1037,7 @@ void Abc_SclPrintFaninPairs( SC_Man * p, Abc_Ntk_t * pNtk )
   SeeAlso     []
 
 ***********************************************************************/
-static inline int Abc_ObjIsBuffer( Abc_Obj_t * pObj ) { return Abc_ObjIsNode(pObj) && Abc_ObjFaninNum(pObj) == 1; }
+inline int Abc_ObjIsBuffer( Abc_Obj_t * pObj ) { return Abc_ObjIsNode(pObj) && Abc_ObjFaninNum(pObj) == 1; }
 int Abc_SclHasBufferFanout( Abc_Obj_t * pObj )
 {
     Abc_Obj_t * pFanout;

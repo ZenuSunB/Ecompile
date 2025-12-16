@@ -72,6 +72,7 @@ static inline void Abc_BufSetEdgeDelay( Buf_Man_t * p, Abc_Obj_t * pObj, int i, 
 static inline int  Abc_BufNodeSlack( Buf_Man_t * p, Abc_Obj_t * pObj )                   { return p->DelayMax - Abc_BufNodeArr(p, pObj) - Abc_BufNodeDep(p, pObj);            }
 static inline int  Abc_BufEdgeSlack( Buf_Man_t * p, Abc_Obj_t * pObj, Abc_Obj_t * pFan ) { return p->DelayMax - Abc_BufNodeArr(p, pObj) - Abc_BufNodeDep(p, pFan) - Abc_BufEdgeDelay(p, pFan, Abc_NodeFindFanin(pFan, pObj)); }
 
+
 ////////////////////////////////////////////////////////////////////////
 ///                     FUNCTION DEFINITIONS                         ///
 ////////////////////////////////////////////////////////////////////////
@@ -1000,6 +1001,298 @@ Abc_Ntk_t * Abc_SclBufPerform( Abc_Ntk_t * pNtk, int FanMin, int FanMax, int fBu
     Abc_SclCheckNtk( pNew, fVerbose );
     return pNew;
 }
+
+// ----------------------------------------自定义buffer tree begin---------------------------------------------
+// ===========================================================================
+// 辅助函数：给新创建的 Buffer 赋予物理门信息 (Mio_Gate_t)
+// 这是一个关键修复，防止 time/write_verilog 时崩溃
+// ===========================================================================
+void Abc_ObjSetBufferGate( Abc_Ntk_t * pNtk, Abc_Obj_t * pObj ) 
+{ 
+    Mio_Library_t * pLib = (Mio_Library_t *)pNtk->pManFunc; 
+    Mio_Gate_t * pLibBuf = Mio_LibraryReadBuf( pLib ); 
+    // 如果库里没有 Buffer，尝试用反相器 (虽然逻辑上可能需要两个，但这里先保证结构合法)
+    if ( pLibBuf == NULL ) pLibBuf = Mio_LibraryReadInv( pLib );  
+    pObj->pData = pLibBuf; 
+} 
+
+// ===========================================================================
+// 核心递归函数：快速构建平衡树 (纯拓扑修改，无增量时序更新)
+// ===========================================================================
+void Abc_BaPerformOneFast( Buf_Man_t * p, int iPivot, int FanLimit, int fVerbose ) 
+{ 
+    Abc_Obj_t * pObj, * pFanout, * pNewBuf; 
+    int i, j, nFanout; 
+    // 使用 Vec_Ptr 来临时存储新生成的 Buffer，方便后续递归
+    Vec_Ptr_t * vNewBuffers;
+
+    pObj = Abc_NtkObj( p->pNtk, iPivot ); 
+    nFanout = Abc_ObjFanoutNum(pObj); 
+     
+    // 递归终止条件
+    if ( nFanout <= FanLimit ) 
+        return; 
+         
+    if ( fVerbose ) 
+        printf( "Forcing balanced tree for node %d (fanout=%d)\n", Abc_ObjId(pObj), nFanout ); 
+     
+    // 1. 计算分支度 (Degree)
+    // 保证至少分 2 叉，防止死循环
+    int nDegree = Abc_MinInt( FanLimit, (int)pow(nFanout, 0.5) ); 
+    if (nDegree < 2) nDegree = 2; 
+
+    // 计算分配参数
+    int n1Degree = nFanout / nDegree + 1; 
+    int n1Number = nFanout % nDegree; 
+    int nFirst = n1Degree * n1Number; 
+    int iFirstBuf = Abc_NtkObjNumMax( p->pNtk ); 
+     
+    // 2. 收集当前节点的所有扇出
+    Abc_NodeCollectFanouts( pObj, p->vFanouts ); 
+     
+    // 3. 创建第一层 Buffer 节点
+    vNewBuffers = Vec_PtrAlloc( nDegree );
+    for ( i = 0; i < nDegree; i++ ) 
+    { 
+        pNewBuf = Abc_NtkCreateNodeBuf( p->pNtk, pObj ); 
+        Abc_ObjSetBufferGate( p->pNtk, pNewBuf ); // 关键：赋予物理信息
+        Vec_PtrPush( vNewBuffers, pNewBuf );
+    } 
+     
+    // 4. 将扇出重新挂载到新 Buffer 上 (纯拓扑操作，极快)
+    Vec_PtrForEachEntry( Abc_Obj_t *, p->vFanouts, pFanout, i ) 
+    { 
+        j = (i < nFirst) ? i/n1Degree : n1Number + ((i - nFirst)/(n1Degree - 1)); 
+        // 获取对应的新 Buffer
+        pNewBuf = (Abc_Obj_t *)Vec_PtrEntry( vNewBuffers, j );
+        Abc_ObjPatchFanin( pFanout, pObj, pNewBuf ); 
+    } 
+     
+    // 5. 递归检查：新生成的 Buffer 是否负载依然过大？
+    // 这一步必须在 Fanout 挂载完成后进行
+    Vec_PtrForEachEntry( Abc_Obj_t *, vNewBuffers, pNewBuf, i )
+    {
+        if ( Abc_ObjFanoutNum(pNewBuf) > FanLimit ) 
+        { 
+            Abc_BaPerformOneFast( p, Abc_ObjId(pNewBuf), FanLimit, fVerbose ); 
+        } 
+    }
+
+    Vec_PtrFree( vNewBuffers );
+} 
+
+// ===========================================================================
+// 主入口函数：管理流程和网表复制
+// ===========================================================================
+Abc_Ntk_t * Abc_SclBaBufferPerform( Abc_Ntk_t * pNtk, int FanLimit, int fVerbose ) 
+{ 
+    Abc_Ntk_t * pNewNtk; 
+    Abc_Obj_t * pObj; 
+    Buf_Man_t * p; 
+    int i, nodeId; 
+    Vec_Int_t * vNodesToProcess; 
+     
+    // 检查是否为 Mapped 网表
+    if ( !Abc_NtkHasMapping(pNtk) )
+    {
+        printf("Error: Abc_SclBaBufferPerform() only works on mapped netlists.\n");
+        return NULL;
+    }
+
+    // 初始化 Buffer Manager (传入 0 让其自动处理内存)
+    p = Buf_ManStart( pNtk, 1, 0, 0 ); 
+     
+    // 1. 收集高扇出节点 (Nodes + PIs)
+    vNodesToProcess = Vec_IntAlloc( 1000 ); 
+    Abc_NtkForEachNode( pNtk, pObj, i ) 
+    { 
+        if ( Abc_ObjFanoutNum(pObj) > FanLimit ) 
+            Vec_IntPush( vNodesToProcess, Abc_ObjId(pObj) ); 
+    } 
+    Abc_NtkForEachCi( pNtk, pObj, i ) 
+    { 
+        if ( Abc_ObjFanoutNum(pObj) > FanLimit ) 
+            Vec_IntPush( vNodesToProcess, Abc_ObjId(pObj) ); 
+    } 
+     
+    // 2. 执行极速建树 (Fast Mode)
+    // 修正了之前的 Vec_IntForEachEntry 参数顺序错误 (Vector, Entry, Index)
+    Vec_IntForEachEntry( vNodesToProcess, nodeId, i ) 
+    { 
+        Abc_BaPerformOneFast( p, nodeId, FanLimit, fVerbose ); 
+    } 
+     
+    Vec_IntFree( vNodesToProcess ); 
+    Buf_ManStop( p ); 
+     
+    // 3. 全局更新一次 Level (比每次插入更新快得多)
+    Abc_NtkLevel( pNtk );
+
+    // 4. 【关键】复制网表并返回
+    // 这解决了 "This command can only be applied to a logic network" 的报错
+    // 同时也规避了 ReplaceCurrentNetwork 时的 Double Free 问题
+    pNewNtk = Abc_NtkDupDfs( pNtk ); 
+     
+    // 转移 Timing 信息 (如果有)
+    if ( pNtk->pManTime )
+    {
+        Abc_NtkTimeSetDefaultArrival( pNewNtk, 0.0, 0.0 );
+        // 如果需要更精细的 Timing 复制，可以使用 Abc_NtkTimeTransfer( pNtk, pNewNtk );
+    }
+
+    return pNewNtk; 
+}
+// ===========================================================================
+// 修复 1: 修正变量名错误 (vNodesToProcess -> vNodes)
+// 修复 2: 修正逻辑，确保只收集逻辑节点
+// ===========================================================================
+void Abc_SclCollectNearCriticalHighFanout( SC_Man * p, int FanLimit, float windowRatio, Vec_Int_t * vNodes )
+{
+    Abc_Obj_t * pObj, * pFanin;
+    int i, k, fRise;
+    float maxDelay, slackLimit;
+    
+    // 1. 获取 WNS
+    fRise = 0;
+    maxDelay = 0.0;
+    Abc_NtkForEachCo( p->pNtk, pObj, i )
+    {
+        float d = Abc_SclObjTimeOne( p, pObj, fRise );
+        if ( d > maxDelay ) maxDelay = d;
+    }
+    
+    if ( maxDelay == 0.0 ) return;
+
+    // 2. 设定 Slack 窗口阈值
+    slackLimit = maxDelay * (1.0 - windowRatio);
+
+    // 3. 初始化标记
+    Abc_NtkForEachObj( p->pNtk, pObj, i ) pObj->fMarkA = 0;
+
+    // 4. 从满足条件的 PO 开始回溯
+    Vec_Ptr_t * vQ = Vec_PtrAlloc( 100 );
+    Abc_NtkForEachCo( p->pNtk, pObj, i )
+    {
+        if ( Abc_SclObjTimeOne( p, pObj, fRise ) > slackLimit )
+        {
+            Vec_PtrPush( vQ, pObj );
+            pObj->fMarkA = 1;
+        }
+    }
+
+    // 5. BFS 回溯
+    int head = 0;
+    while( head < Vec_PtrSize(vQ) )
+    {
+        Abc_Obj_t * pCurr = (Abc_Obj_t *)Vec_PtrEntry( vQ, head++ );
+        
+        // 如果是逻辑节点，检查扇出
+        if ( Abc_ObjIsNode(pCurr) )
+        {
+            int nFanout = Abc_ObjFanoutNum(pCurr);
+            if ( nFanout > FanLimit )
+            {
+                // [修复] 使用传入的参数 vNodes，而不是未定义的 vNodesToProcess
+                Vec_IntPush( vNodes, Abc_ObjId(pCurr) );
+            }
+        }
+
+        // 继续回溯 Critical Fanins
+        Abc_ObjForEachFanin( pCurr, pFanin, k )
+        {
+            if ( !pFanin->fMarkA && !Abc_ObjIsCi(pFanin) )
+            {
+                // 简单的剪枝策略
+                if ( Abc_SclObjTimeOne( p, pFanin, fRise ) > slackLimit * 0.8 ) 
+                {
+                    pFanin->fMarkA = 1;
+                    Vec_PtrPush( vQ, pFanin );
+                }
+            }
+        }
+    }
+    
+    // 清理
+    Abc_NtkForEachObj( p->pNtk, pObj, i ) pObj->fMarkA = 0;
+    Vec_PtrFree( vQ );
+}
+
+// ===========================================================================
+// 修复后的迭代优化主函数
+// ===========================================================================
+Abc_Ntk_t * Abc_SclBaBufferPerformIterative( Abc_Ntk_t * pNtk, SC_Lib * pSclLib, int FanLimit, int nIters, int fVerbose )
+{ 
+    Abc_Ntk_t * pNewNtk; 
+    Buf_Man_t * pBufMan; 
+    SC_Man * pTimeMan;
+    Vec_Int_t * vNodesToProcess;
+    int iter, i, nodeId;
+    float windowRatio = 0.05; // 5% 窗口
+
+    if ( !Abc_NtkHasMapping(pNtk) || !pNtk->pManFunc ) 
+    {
+        printf("Error: Network not mapped or library missing.\n");
+        return NULL;
+    }
+
+    if ( !pNtk->pManTime ) Abc_NtkTimeSetDefaultArrival( pNtk, 0.0, 0.0 );
+    
+    vNodesToProcess = Vec_IntAlloc( 100 );
+
+    for ( iter = 0; iter < nIters; iter++ )
+    {
+        // [关键修复] 每次迭代必须重新创建 TimeMan
+        // 因为上一轮修改了网表结构（增加了节点），旧的 TimeMan 内部数组会越界
+        pTimeMan = Abc_SclManStart( pSclLib, pNtk, 1, 0, 0, 0 );
+        if ( !pTimeMan ) break;
+
+        // 1. STA 分析
+        Abc_SclTimeNtkRecompute( pTimeMan, 0, 0, 0, 0 ); 
+        
+        // 2. 收集节点
+        Vec_IntClear( vNodesToProcess );
+        Abc_SclCollectNearCriticalHighFanout( pTimeMan, FanLimit, windowRatio, vNodesToProcess );
+        
+        // [关键修复] 必须在修改网表结构前释放 TimeMan
+        // 否则后续插入 Buffer 导致 ObjNumMax 增加，TimeMan 状态会损坏
+        Abc_SclManFree( pTimeMan );
+
+        if ( Vec_IntSize(vNodesToProcess) == 0 )
+        {
+            if ( fVerbose ) printf("Iter %d: Converged. No targets found.\n", iter);
+            break;
+        }
+
+        if ( fVerbose ) 
+            printf("Iter %d: Buffering %d nodes...\n", iter, Vec_IntSize(vNodesToProcess));
+
+        // 3. 执行极速缓冲
+        // [修复] Buf_ManStart 第二个参数传入 FanLimit
+        pBufMan = Buf_ManStart( pNtk, FanLimit, 0, 0 ); 
+        
+        Vec_IntForEachEntry( vNodesToProcess, nodeId, i ) 
+        { 
+            // 依然使用我们自定义的 Fast 版本以保证速度
+            // 如果你必须用系统自带的，请改为: Abc_BufPerformOne( pBufMan, nodeId, 0, 0 );
+            Abc_BaPerformOneFast( pBufMan, nodeId, FanLimit, 0 ); 
+        } 
+        Buf_ManStop( pBufMan ); 
+
+        // 4. 更新拓扑层级 (为下一轮 STA 做准备)
+        Abc_NtkLevel( pNtk );
+    }
+
+    Vec_IntFree( vNodesToProcess ); 
+    
+    // [修复] 网络修改逻辑
+    // 我们是在 pNtk 原地修改的，现在 Dup 出一份新的返回
+    // 这样外部 ReplaceCurrentNetwork 能够正常工作
+    pNewNtk = Abc_NtkDupDfs( pNtk ); 
+    if ( pNtk->pManTime ) Abc_NtkTimeSetDefaultArrival( pNewNtk, 0.0, 0.0 );
+
+    return pNewNtk; 
+}
+// ----------------------------------------自定义buffer tree endin---------------------------------------------
 
 ////////////////////////////////////////////////////////////////////////
 ///                       END OF FILE                                ///

@@ -10,11 +10,11 @@ target_eqn="hyp.eqn"
 target="${target_dir}/${target_eqn}"
 # 提取模式和提取器
 mode="delay"
-extraction_mode=${EXTRACTIONS[1]}
+extraction_mode=${EXTRACTIONS[0]}
 # baseline选择 0: Ecompile  1: Ecompile_baseline  2: E-morphic
 is_baseline=0
 # 迭代次数
-iterations=20
+iterations=50
 # 子图划分参数
 subgraph_w=2
 subgraph_d=5
@@ -29,7 +29,7 @@ merge_opt_efforts=1
 # 模拟退火参数
 parallel_ann_num=32
 ann_iterations=4
-delay_weight=1
+delay_weight=0.1
 # 采用RVT还是RVT/LVT/SVT
 is_rvt="true"
 if [ "${is_rvt}" == "true" ]; then

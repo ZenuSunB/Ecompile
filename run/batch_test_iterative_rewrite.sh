@@ -8,10 +8,10 @@ readonly CACHE_DIR="${ROOT_DIR}/tmp/iterative_rewrite/cache"
 readonly SEARCH_ROOT="${ROOT_DIR}/converted_circuit_strash"
 
 # 独立的工作区基础路径
-readonly WORK_DIR_BASE="${ROOT_DIR}/tmp/iterative_rewrite/all_results/iterative_rewrite2/batch_works"
+readonly WORK_DIR_BASE="${ROOT_DIR}/tmp/iterative_rewrite/all_results/iterative_rewrite3/batch_works"
 
 # 结果输出目录
-readonly RESULT_BASE_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/iterative_rewrite2/result"
+readonly RESULT_BASE_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/iterative_rewrite3/result"
 readonly LOG_DIR="${RESULT_BASE_DIR}/logs"
 readonly FINAL_OUTPUT_CSV="${RESULT_BASE_DIR}/rewrite_results.csv"
 
@@ -22,14 +22,27 @@ readonly ALL_RESULTS_CSV="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/
 readonly RERUN_LIST=""
 
 # 算法参数
-EXTRACTIONS=("fastest-greedy-delay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
+EXTRACTIONS=("fastest-greedy-delay" "fastest-greedy-slewdelay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
 mode="delay"
 extraction_mode=${EXTRACTIONS[0]}
 is_baseline=0
 iterations=20
+# 子图划分参数
 subgraph_w=2
 subgraph_d=5
-subgraph_m=0
+subgraph_m=100000
+subgraph_f=300
+# 改写参数
+saturate_times=60
+node_limit_ratio=20
+is_use_subgraph="true"
+last_global_opt="true"
+merge_opt_efforts=1
+# 模拟退火参数
+parallel_ann_num=32
+ann_iterations=4
+delay_weight=0.1
+
 
 # 确保目录存在
 mkdir -p "${CACHE_DIR}"
@@ -198,6 +211,7 @@ eval "$input_source" | while read line_item; do
                 --subgraph-w ${subgraph_w} \
                 --subgraph-d ${subgraph_d} \
                 --subgraph-m ${subgraph_m} \
+                --subgraph-f ${subgraph_f} \
                 --baseline
 
         elif [ ${is_baseline} -eq 0 ]; then
@@ -209,7 +223,8 @@ eval "$input_source" | while read line_item; do
                 --last-global-opt true \
                 --subgraph-w ${subgraph_w} \
                 --subgraph-d ${subgraph_d} \
-                --subgraph-m ${subgraph_m}
+                --subgraph-m ${subgraph_m} \
+                --subgraph-f ${subgraph_f}
         fi
 
         # --- 5. 后处理与验证 ---
