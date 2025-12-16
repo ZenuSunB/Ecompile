@@ -3,6 +3,7 @@ out.csv
 out.tsv
 output/
 converted_circuit_strash/
+converted_circuit_strash_huge/
 tmp/
 *.eqn
 *.json
@@ -16,4 +17,5 @@ tmp/
 *.abc
 *.hgr
 /abc/third
+pdk/
 *.a

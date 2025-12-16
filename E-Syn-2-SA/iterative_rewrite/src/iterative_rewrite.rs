@@ -420,7 +420,26 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
                     return Err(anyhow::anyhow!("ABC 获取AIG深度失败: {}", e));  
                 }  
             }  
+
+            println!("{}", "计算改写后表达式深度...".cyan());  
+            // 读取 rewrite_result.v 转换为 temp.eqn，并转换为 e-graph 计算深度
+            let temp_eqn_path = config.work_dir.join("temp_depth.eqn");  
+            let abc_command = format!("read -m {}/rewrite_result.v; strash; write_eqn {};", config.work_dir.display(), temp_eqn_path.display());  
+            match call_abc_external_with_mode_with_command(&abc_command, None) { 
+                Ok((_, _)) => {  
+                    let (temp_egraph, temp_root_ids) = read_eqn_to_egraph(&temp_eqn_path)      
+                        .context("读取 temp_depth.eqn 文件失败")?;  
+                    let temp_roots: Vec<Id> = temp_root_ids.iter().map(|&id| Id::from(id)).collect();  
+                    let expr_depth = calculate_egraph_depth(&temp_egraph, &temp_roots);  
+                    println!("  >> [表达式深度] {}", expr_depth.to_string().purple());    
+                }
+                Err(e) => {  
+                    return Err(anyhow::anyhow!("ABC 获取表达式深度失败: {}", e));  
+                }  
+            }
         }
+
+
 
         // -----------------------------debug cec检验
         // {
@@ -1079,48 +1098,105 @@ pub fn parse_node_to_prop(op: &str, children: &[Id]) -> Result<Prop> {
 
   
 // 辅助函数: 直接在 E-graph 上计算深度  
-pub fn calculate_egraph_depth(egraph: &egg::EGraph<Prop, ()>, roots: &[Id]) -> usize {  
-    let mut depths = HashMap::new();  
-    let mut max_depth = 0;  
+// pub fn calculate_egraph_depth(egraph: &egg::EGraph<Prop, ()>, roots: &[Id]) -> usize {  
+//     let mut depths = HashMap::new();  
+//     let mut max_depth = 0;  
       
-    fn compute_depth(  
-        egraph: &egg::EGraph<Prop, ()>,  
-        id: Id,  
-        depths: &mut HashMap<Id, usize>,  
-    ) -> usize {  
-        let id = egraph.find(id);  
+//     fn compute_depth(  
+//         egraph: &egg::EGraph<Prop, ()>,  
+//         id: Id,  
+//         depths: &mut HashMap<Id, usize>,  
+//     ) -> usize {  
+//         let id = egraph.find(id);  
           
-        if let Some(&depth) = depths.get(&id) {  
-            return depth;  
-        }  
+//         if let Some(&depth) = depths.get(&id) {  
+//             return depth;  
+//         }  
           
-        // 通过索引获取 EClass  
-        let class = &egraph[id];  
-        let mut min_depth = usize::MAX;  
+//         // 通过索引获取 EClass  
+//         let class = &egraph[id];  
+//         let mut min_depth = usize::MAX;  
           
-        // 遍历该 E-class 的所有节点  
-        for node in &class.nodes {  
-            // 使用 node.children() 获取子节点  
-            if node.children().is_empty() {  
-                min_depth = min_depth.min(1);  
-            } else {  
-                let mut max_child_depth = 0;  
-                for &child_id in node.children() {  
-                    let child_depth = compute_depth(egraph, child_id, depths);  
-                    max_child_depth = max_child_depth.max(child_depth);  
-                }  
-                min_depth = min_depth.min(max_child_depth + 1);  
-            }  
-        }  
+//         // 遍历该 E-class 的所有节点  
+//         for node in &class.nodes {  
+//             // 使用 node.children() 获取子节点  
+//             if node.children().is_empty() {  
+//                 min_depth = min_depth.min(1);  
+//             } else {  
+//                 let mut max_child_depth = 0;  
+//                 for &child_id in node.children() {  
+//                     let child_depth = compute_depth(egraph, child_id, depths);  
+//                     max_child_depth = max_child_depth.max(child_depth);  
+//                 }  
+//                 min_depth = min_depth.min(max_child_depth + 1);  
+//             }  
+//         }  
           
-        depths.insert(id, min_depth);  
-        min_depth  
-    }  
+//         depths.insert(id, min_depth);  
+//         min_depth  
+//     }  
       
-    for &root in roots {  
-        let depth = compute_depth(egraph, root, &mut depths);  
-        max_depth = max_depth.max(depth);  
-    }  
+//     for &root in roots {  
+//         let depth = compute_depth(egraph, root, &mut depths);  
+//         max_depth = max_depth.max(depth);  
+//     }  
       
-    max_depth  
+//     max_depth  
+// }
+
+pub fn calculate_egraph_depth(egraph: &egg::EGraph<Prop, ()>, roots: &[Id]) -> usize 
+{
+    let mut depths = HashMap::new();
+    let mut max_overall_depth = 0;
+
+    // 内部递归函数
+    fn compute_depth(
+        egraph: &egg::EGraph<Prop, ()>,
+        id: Id,
+        depths: &mut HashMap<Id, usize>,
+    ) -> usize 
+    {
+        // 1. 获取规范化的 ID (Canonical Id)
+        let id = egraph.find(id);
+
+        // 2. 记忆化检查 (Memoization)
+        if let Some(&depth) = depths.get(&id) {
+            return depth;
+        }
+
+        let class = &egraph[id];
+        // 【关键点 1】初始化为 0，因为我们要找最大值
+        let mut max_eclass_depth = 0;
+
+        // 3. 遍历该 E-class 中的所有等价节点
+        for node in &class.nodes {
+            // 计算当前节点的深度
+            let node_depth = if node.children().is_empty() {
+                1 // 叶子节点深度为 1
+            } else {
+                let mut max_child_depth = 0;
+                // 遍历子节点，找出子节点中最深的那个
+                for &child_id in node.children() {
+                    let child_depth = compute_depth(egraph, child_id, depths);
+                    max_child_depth = max_child_depth.max(child_depth);
+                }
+                max_child_depth + 1 // 当前层 + 1
+            };
+
+            // 【关键点 2】在同一个等价类中，取所有写法中 **最深** 的那个
+            max_eclass_depth = max_eclass_depth.max(node_depth);
+        }
+
+        // 4. 存入缓存并返回
+        depths.insert(id, max_eclass_depth);
+        max_eclass_depth
+    }
+
+    // 遍历所有根节点，取最大值
+    for &root in roots {
+        let depth = compute_depth(egraph, root, &mut depths);
+        max_overall_depth = max_overall_depth.max(depth);
+    }
+
+    max_overall_depth
 }

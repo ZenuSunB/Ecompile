@@ -6,15 +6,16 @@ work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrit
 is_use_cache="true"
 # benchmark选择
 target_dir="EPFL"
-target_eqn="hyp.eqn"
+target_eqn="multiplier.eqn"
 target="${target_dir}/${target_eqn}"
 # 提取模式和提取器
 mode="delay"
 extraction_mode=${EXTRACTIONS[0]}
 # baseline选择 0: Ecompile  1: Ecompile_baseline  2: E-morphic
 is_baseline=0
+is_if_baseline="false"
 # 迭代次数
-iterations=50
+iterations=10
 # 子图划分参数
 subgraph_w=2
 subgraph_d=5
@@ -46,6 +47,9 @@ fi
 # multiplier
 # WireLoad = "none"  Gates =  14324 ( 11.2 %)   Cap =  1.1 ff ( 13.8 %)   Area =    21951.65 ( 61.5 %)   Delay =  1992.00 ps  ( 10.3 %)   Effort =     2.77
 # WireLoad = "none"  Gates =  14064 ( 10.9 %)   Cap =  1.1 ff ( 14.2 %)   Area =    21733.76 ( 60.4 %)   Delay =  2192.92 ps  ( 10.0 %)   Effort =     2.77
+
+# Sha256_comb
+# WireLoad = "none"  Gates =  10776 (  8.5 %)   Cap =  0.8 ff (  5.9 %)   Area =    13733.89 ( 83.6 %)   Delay =  1334.45 ps  (  7.3 %)   Effort =     2.32   
 
 # 清理工作区
 rm -rf ${work_dir}/*
@@ -124,23 +128,44 @@ fi
 
 # Ecompile_baseline
 if [ ${is_baseline} -eq 1 ]; then
-/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
-        --input ${work_dir}/ori.eqn  \
-        --work-dir ${work_dir} \
-        --ref-eqn ${work_dir}/ref.eqn \
-        --rewrite-mode $rewrite_mode \
-        --extract-mode $extraction_mode \
-        --saturate-times $saturate_times \
-        --outer-iterations $iterations \
-        --node-limit-ratio $node_limit_ratio \
-        --use-subgraph $is_use_subgraph \
-        --subgraph-w $subgraph_w \
-        --subgraph-d $subgraph_d \
-        --subgraph-m $subgraph_m \
-        --subgraph-f $subgraph_f \
-        --last-global-opt $last_global_opt \
-        --merge-opt-efforts $merge_opt_efforts \
-        --baseline
+    if [ "${is_if_baseline}" == "true" ]; then
+        /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
+            --input ${work_dir}/ori.eqn  \
+            --work-dir ${work_dir} \
+            --ref-eqn ${work_dir}/ref.eqn \
+            --rewrite-mode $rewrite_mode \
+            --extract-mode $extraction_mode \
+            --saturate-times $saturate_times \
+            --outer-iterations $iterations \
+            --node-limit-ratio $node_limit_ratio \
+            --use-subgraph $is_use_subgraph \
+            --subgraph-w $subgraph_w \
+            --subgraph-d $subgraph_d \
+            --subgraph-m $subgraph_m \
+            --subgraph-f $subgraph_f \
+            --last-global-opt $last_global_opt \
+            --merge-opt-efforts $merge_opt_efforts \
+            --baseline \
+            --temp-flag
+        else
+            /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
+                --input ${work_dir}/ori.eqn  \
+                --work-dir ${work_dir} \
+                --ref-eqn ${work_dir}/ref.eqn \
+                --rewrite-mode $rewrite_mode \
+                --extract-mode $extraction_mode \
+                --saturate-times $saturate_times \
+                --outer-iterations $iterations \
+                --node-limit-ratio $node_limit_ratio \
+                --use-subgraph $is_use_subgraph \
+                --subgraph-w $subgraph_w \
+                --subgraph-d $subgraph_d \
+                --subgraph-m $subgraph_m \
+                --subgraph-f $subgraph_f \
+                --last-global-opt $last_global_opt \
+                --merge-opt-efforts $merge_opt_efforts \
+                --baseline
+    fi
 fi
 
 # Ecompile

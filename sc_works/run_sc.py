@@ -21,6 +21,8 @@ def run_pnr_and_report(design_name, netlist_file, sdc_file, build_dir):
     if os.path.exists(build_dir)==False:
         os.makedirs(build_dir)
     chip.set('option', 'builddir',build_dir, clobber=True)
+    # 设置多线程加速流程
+    chip.set('option', 'threads', 64)
     
     # 3. 加载 ASAP7 目标配置  
     # 这会自动配置 OpenROAD、Yosys 等工具以及 ASAP7 的 PDK  
