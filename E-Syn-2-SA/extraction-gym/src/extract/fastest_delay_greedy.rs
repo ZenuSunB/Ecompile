@@ -48,6 +48,7 @@ impl Extractor for FastestDelayGreedyExtractor {
                 if node.children.is_empty() {
                     // 叶子节点，直接推入队列
                     worklist.insert(node_id.clone(), node.cost);
+                    // worklist.insert(node_id.clone(), Cost::new(1.0).unwrap());
                 }
             }
         }
@@ -83,6 +84,7 @@ impl Extractor for FastestDelayGreedyExtractor {
             }
 
             let new_cost = node.cost + max_child_delay;
+            // let new_cost = Cost::new(1.0).unwrap() + max_child_delay;
 
             // 4.2 检查是否比当前 Class 已知的最好结果更好
             let current_best = best_costs.get(class_id).copied().unwrap_or(Cost::new(INFINITY).unwrap());

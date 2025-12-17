@@ -3,6 +3,27 @@ from siliconcompiler.targets import asap7_demo
 import os
 import re  
 import json
+import sys
+
+def set_threads_for_all_flows(chip, max_threads=32):  
+    """为所有流程步骤设置线程限制"""  
+    flow = chip.get('option', 'flow')  
+      
+    if not flow:  
+        print("错误：流程未设置")  
+        return  
+      
+    # 遍历所有流程步骤  
+    for step in chip.getkeys('flowgraph', flow):  
+        for index in chip.getkeys('flowgraph', flow, step):  
+            tool = chip.get('flowgraph', flow, step, index, 'tool')  
+            task = chip.get('flowgraph', flow, step, index, 'task')  
+              
+            if tool and task:  
+                chip.set('tool', tool, 'task', task, 'threads', max_threads,   
+                        step=step, index=index)  
+                print(f"已设置 {step}.{index} ({tool}/{task}) 线程数为 {max_threads}") 
+
 def run_pnr_and_report(design_name, netlist_file, sdc_file, build_dir):  
     """  
     使用 SiliconCompiler 读取已映射的 Verilog 网表，  
@@ -21,9 +42,7 @@ def run_pnr_and_report(design_name, netlist_file, sdc_file, build_dir):
     if os.path.exists(build_dir)==False:
         os.makedirs(build_dir)
     chip.set('option', 'builddir',build_dir, clobber=True)
-    # 设置多线程加速流程
-    chip.set('option', 'threads', 64)
-    
+
     # 3. 加载 ASAP7 目标配置  
     # 这会自动配置 OpenROAD、Yosys 等工具以及 ASAP7 的 PDK  
     chip.use(asap7_demo)  
@@ -31,6 +50,10 @@ def run_pnr_and_report(design_name, netlist_file, sdc_file, build_dir):
     # 4. 配置流程选项  
     chip.set('option', 'quiet', True)  # 减少终端输出干扰  
       
+    # 设置多线程加速流程
+    # 为主要工具设置32线程限制  
+    set_threads_for_all_flows(chip, max_threads=24)
+
     # 5. 运行流程  
     # 对于已映射网表，Yosys 会将其作为直通处理  
     chip.run()  
@@ -192,10 +215,16 @@ def print_metrics_table(metrics, design_name):
 if __name__ == "__main__":  
     # 请根据实际情况修改文件名  
     # benchmark
-    BENCHMARK_SUITE = "EPFL" 
-    BENCHMARK_EQN = "hyp"  
     ALGOS=["baseline_if", "baseline_resyn2", "iterative_rewrite"]
+    BENCHMARK_SUITE = "EPFL" 
+    BENCHMARK_EQN = "multiplier"  
     ALGO_NAME = ALGOS[0]
+    # ALGO_NAME的序号、BENCHMARK_EQN 和 BENCHMARK_SUITE从命令行参数获取
+    if len(sys.argv) > 3:
+        BENCHMARK_SUITE = sys.argv[1]
+        BENCHMARK_EQN = sys.argv[2]
+        ALGO_NAME = ALGOS[int(sys.argv[3])]
+    print(f"选择的算法: {ALGO_NAME}, 基准套件: {BENCHMARK_SUITE}, 基准电路: {BENCHMARK_EQN}")
     BASE_DIR = f"/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/{ALGO_NAME}/batch_works/{BENCHMARK_SUITE}/{BENCHMARK_EQN}/"
     # 网表文件路径
     DESIGN_NAME = "merged_netlist"        

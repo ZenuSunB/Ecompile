@@ -6,7 +6,7 @@ work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrit
 is_use_cache="true"
 # benchmark选择
 target_dir="EPFL"
-target_eqn="multiplier.eqn"
+target_eqn="hyp.eqn"
 target="${target_dir}/${target_eqn}"
 # 提取模式和提取器
 mode="delay"
@@ -15,7 +15,7 @@ extraction_mode=${EXTRACTIONS[0]}
 is_baseline=0
 is_if_baseline="false"
 # 迭代次数
-iterations=10
+iterations=100
 # 子图划分参数
 subgraph_w=2
 subgraph_d=5

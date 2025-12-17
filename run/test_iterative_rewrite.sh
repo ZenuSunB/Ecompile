@@ -1,61 +1,72 @@
 readonly LIB_FILE="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl"
 readonly CACHE_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/cache"
 EXTRACTIONS=("fastest-greedy-delay" "fastest-greedy-slewdelay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
-DATAFOLD="converted_circuit_strash_huge"
+DATAFOLD="converted_circuit_strash"
 work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works"
 is_use_cache="true"
 # benchmark选择
 target_dir="EPFL"
-target_eqn="sixteen.eqn"
+target_eqn="adder.eqn"
 target="${target_dir}/${target_eqn}"
-is_huge="true"
 # 提取模式和提取器
 mode="delay"
 extraction_mode=${EXTRACTIONS[0]}
-# baseline选择
-is_baseline=0 # 0: Ecompile  1: Ecompile_baseline  2: E-morphic
+# baseline选择 0: Ecompile  1: Ecompile_baseline  2: E-morphic
+is_baseline=0
+is_if_baseline="false"
 # 迭代次数
 iterations=20
 # 子图划分参数
-subgraph_w=1
-subgraph_d=1
-subgraph_m=20000
-subgraph_f=3
+subgraph_w=2
+subgraph_d=5
+subgraph_m=100000
+subgraph_f=300
 # 改写参数
 saturate_times=60
-node_limit_ratio=20
-is_use_subgraph="true"
+node_limit_ratio=10
+is_use_subgraph="false"
 last_global_opt="true"
-merge_opt_efforts=1 
-
+merge_opt_efforts=1
+# 模拟退火参数
+parallel_ann_num=32
+ann_iterations=4
+delay_weight=0.1
+# 采用RVT还是RVT/LVT/SVT
+is_rvt="true"
+if [ "${is_rvt}" == "true" ]; then
+  cp -r /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/pdk/asap7_clean.scl.rvt ${LIB_FILE}
+else
+  cp -r /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/pdk/asap7_merged_TT_scaled.scl.all ${LIB_FILE}
+fi
 # hyp
+# WireLoad = "none"  Gates = 259172 ( 14.0 %)   Cap =  1.0 ff ( 14.6 %)   Area =   372530.91 ( 61.4 %)   Delay = 75153.41 ps  (  2.8 %)   Effort =     2.27
+# WireLoad = "none"  Gates = 193684 ( 19.6 %)   Cap =  0.9 ff ( 14.6 %)   Area =   263968.22 ( 53.5 %)   Delay =131101.53 ps  (  3.9 %)   Effort =     2.21
 # WireLoad = "none"  Gates = 185773 ( 18.5 %)   Cap =  1.0 ff ( 15.7 %)   Area =   261455.09 ( 53.0 %)   Delay =138402.70 ps  (  4.1 %)   Effort =     2.22
 # WireLoad = "none"  Gates = 145335 (  8.5 %)   Cap =  1.2 ff ( 18.4 %)   Area =   232322.16 ( 54.1 %)   Delay =194326.42 ps  (  6.4 %)   Effort =     2.28
+# WireLoad = "none"  Gates = 170842 ( 15.7 %)   Cap =  1.0 ff ( 15.9 %)   Area =   249043.89 ( 53.8 %)   Delay =154466.17 ps  (  4.7 %)   Effort =     2.25
 
 # multiplier
 # WireLoad = "none"  Gates =  14324 ( 11.2 %)   Cap =  1.1 ff ( 13.8 %)   Area =    21951.65 ( 61.5 %)   Delay =  1992.00 ps  ( 10.3 %)   Effort =     2.77
 # WireLoad = "none"  Gates =  14064 ( 10.9 %)   Cap =  1.1 ff ( 14.2 %)   Area =    21733.76 ( 60.4 %)   Delay =  2192.92 ps  ( 10.0 %)   Effort =     2.77
 
+# Sha256_comb
+# WireLoad = "none"  Gates =  10776 (  8.5 %)   Cap =  0.8 ff (  5.9 %)   Area =    13733.89 ( 83.6 %)   Delay =  1334.45 ps  (  7.3 %)   Effort =     2.32   
+
+# VexRiscv_secure_comb
+# WireLoad = "none"  Gates = 178367 ( 30.8 %)   Cap =  0.6 ff ( 10.0 %)   Area =   228165.11 ( 78.2 %)   Delay =   882.48 ps  (  0.8 %)   Effort =     2.73            
+# merged_netlist                : i/o =74442/74445  lat =    0  nd =178367  edge = 526056  area =228131.43  delay =45.00  lev = 45
+# WireLoad = "none"  Gates = 176411 ( 31.0 %)   Cap =  0.6 ff ( 10.0 %)   Area =   228111.22 ( 78.6 %)   Delay =   861.84 ps  (  0.6 %)   Effort =     2.77            
+# merged_netlist                : i/o =74442/74445  lat =    0  nd =176411  edge = 525535  area =228058.63  delay =32.00  lev = 32
+
+
 # 清理工作区
 rm -rf ${work_dir}/*
 if [ "${mode}" == "delay" ]; then
-    if [ "${is_huge}" == "true" ]; then
-        command="read_scl ${LIB_FILE}; \
-            read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/${DATAFOLD}/${target}; \
-            st; \
-            resyn2; \
-            &get -n; \
-            &nf; \
-            &put; \
-            cleanup_mapped -v; \
-            short_names; \
-            write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; print_stats;"
-    else
-        command="read_scl ${LIB_FILE}; \
+    command="read_scl ${LIB_FILE}; \
             read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/${DATAFOLD}/${target}; \
             &get -n; \
             &st; \
-            &if -K 6 -g -C 8 -E 0.1; &st; \
+            &if -K 6 -g -C 8; &st; \
             &dch; &nf; &st; \
             &dch; &nf; &st; \
             &dch; &nf; \
@@ -63,7 +74,6 @@ if [ "${mode}" == "delay" ]; then
             cleanup_mapped -v; \
             short_names; \
             write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; print_stats;"
-    fi
     rewrite_mode="node_depth_cost"
 else
     # Version 0: map
@@ -126,23 +136,44 @@ fi
 
 # Ecompile_baseline
 if [ ${is_baseline} -eq 1 ]; then
-/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
-        --input ${work_dir}/ori.eqn  \
-        --work-dir ${work_dir} \
-        --ref-eqn ${work_dir}/ref.eqn \
-        --rewrite-mode $rewrite_mode \
-        --extract-mode $extraction_mode \
-        --saturate-times $saturate_times \
-        --outer-iterations $iterations \
-        --node-limit-ratio $node_limit_ratio \
-        --use-subgraph $is_use_subgraph \
-        --subgraph-w $subgraph_w \
-        --subgraph-d $subgraph_d \
-        --subgraph-m $subgraph_m \
-        --subgraph-f $subgraph_f \
-        --last-global-opt $last_global_opt \
-        --merge-opt-efforts $merge_opt_efforts \
-        --baseline
+    if [ "${is_if_baseline}" == "true" ]; then
+        /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
+            --input ${work_dir}/ori.eqn  \
+            --work-dir ${work_dir} \
+            --ref-eqn ${work_dir}/ref.eqn \
+            --rewrite-mode $rewrite_mode \
+            --extract-mode $extraction_mode \
+            --saturate-times $saturate_times \
+            --outer-iterations $iterations \
+            --node-limit-ratio $node_limit_ratio \
+            --use-subgraph $is_use_subgraph \
+            --subgraph-w $subgraph_w \
+            --subgraph-d $subgraph_d \
+            --subgraph-m $subgraph_m \
+            --subgraph-f $subgraph_f \
+            --last-global-opt $last_global_opt \
+            --merge-opt-efforts $merge_opt_efforts \
+            --baseline \
+            --temp-flag
+        else
+            /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
+                --input ${work_dir}/ori.eqn  \
+                --work-dir ${work_dir} \
+                --ref-eqn ${work_dir}/ref.eqn \
+                --rewrite-mode $rewrite_mode \
+                --extract-mode $extraction_mode \
+                --saturate-times $saturate_times \
+                --outer-iterations $iterations \
+                --node-limit-ratio $node_limit_ratio \
+                --use-subgraph $is_use_subgraph \
+                --subgraph-w $subgraph_w \
+                --subgraph-d $subgraph_d \
+                --subgraph-m $subgraph_m \
+                --subgraph-f $subgraph_f \
+                --last-global-opt $last_global_opt \
+                --merge-opt-efforts $merge_opt_efforts \
+                --baseline
+    fi
 fi
 
 # Ecompile
@@ -162,10 +193,15 @@ if [ ${is_baseline} -eq 0 ]; then
         --subgraph-m $subgraph_m \
         --subgraph-f $subgraph_f \
         --last-global-opt $last_global_opt \
-        --merge-opt-efforts $merge_opt_efforts
+        --merge-opt-efforts $merge_opt_efforts \
+        --parallel-ann-num $parallel_ann_num \
+        --ann-iterations $ann_iterations \
+        --delay-weight $delay_weight
 fi
 
-abc -c "read_scl ${LIB_FILE}; read -m ${work_dir}/best.v; topo; stime; ps; st; write_eqn ${work_dir}/best4cec.eqn;"
+abc -c "read_scl ${LIB_FILE}; read -m ${work_dir}/best.v; \
+        topo; stime; ps; \
+        st; write_eqn ${work_dir}/best4cec.eqn;"
 
 abc -c "read_eqn ${work_dir}/ori.eqn; miter ${work_dir}/best4cec.eqn; &get; &cec -m"
 

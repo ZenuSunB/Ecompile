@@ -20,6 +20,7 @@ use e_rewriter::utils::preprocess::{
 };
 use e_rewriter::utils::runner_modified::Runner as ModifiedRunner;
 use e_rewriter::utils::runner_modified::Report as Report;
+use e_rewriter::utils::runner_modified::BackoffScheduler as BackoffScheduler;
 
 // 从 extraction-gym 导入
 use extraction_gym::extract::faster_bottom_up::{
@@ -89,6 +90,10 @@ pub struct RewriteProfileRecord {
     pub saturation_time_ms: u128,
     // saturation_rules记录了一个饱和过程中的各个规则的应用时间，是一个字典
     pub saturation_rules: IndexMap<Symbol, f64>,
+    // rule_ban_counts记录了各个规则被禁止应用的次数，是一个字典
+    pub rule_ban_counts: IndexMap<Symbol, usize>,  
+    pub total_rule_bans: usize,  
+
 
     pub eqn_depth: f64,
     pub extracted_cost: f64,
@@ -112,6 +117,8 @@ impl Default for RewriteProfileRecord {
             saturation_rebuild_time_ms: 0,
             saturation_time_ms: 0,
             saturation_rules: IndexMap::new(),
+            rule_ban_counts: IndexMap::new(),
+            total_rule_bans: 0,
             eqn_depth: 0.0,
             extracted_cost: 0.0,
             ori_egraph_nodes: 0,
@@ -139,6 +146,8 @@ impl RewriteProfileRecord {
         self.saturation_rules = report.rule_search_times.clone();
         self.sat_egraph_nodes = report.egraph_nodes;
         self.sat_egraph_classes = report.egraph_classes;
+        self.rule_ban_counts = report.ban_statistics.clone();
+        self.total_rule_bans = report.ban_statistics.values().sum();
     }
 }
 
@@ -221,7 +230,6 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
     // ---------------------------- 0. 创建并清理工作目录  ----------------------------
     // 不要清理干净工作区，留下工作目录中的 best.v 和 ori.eqn 供后续使用
     println!("{} {:?}", "准备工作目录:".cyan(), config.work_dir);
-
     // 先在内存中保留要保留的文件内容（如果存在）
     let mut preserved_best: Option<Vec<u8>> = None;
     let mut preserved_ori: Option<Vec<u8>> = None;
@@ -293,7 +301,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
         // ---------------------------- 4.0 判断是否进行子图改写 ----------------------------
         if config.use_subgraph {  
             // ------------------------- 拆分子图 -------------------------  
-            if(outer_iter < config.outer_iterations-1 || config.last_global_opt != true) {
+            if (outer_iter < config.outer_iterations-1 || config.last_global_opt != true) {
                 let split_start = Instant::now();  
                 println!("{}", "进行关键路径子图拆分...".cyan());   
                 let abc_command = format!("read -m {}/best.v; topo; extract_critical_partition_netlist -v -W {} -D {} -M {} -F {} -o {}/subgraphs/;", config.work_dir.display(), config.subgraph_w, config.subgraph_d, config.subgraph_m, config.subgraph_f, config.work_dir.display());  
@@ -430,8 +438,10 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
                     let (temp_egraph, temp_root_ids) = read_eqn_to_egraph(&temp_eqn_path)      
                         .context("读取 temp_depth.eqn 文件失败")?;  
                     let temp_roots: Vec<Id> = temp_root_ids.iter().map(|&id| Id::from(id)).collect();  
-                    let expr_depth = calculate_egraph_depth(&temp_egraph, &temp_roots);  
-                    println!("  >> [表达式深度] {}", expr_depth.to_string().purple());    
+                    let expr_unit_depth = calculate_egraph_unit_depth(&temp_egraph, &temp_roots);  
+                    let expr_cost_depth = calculate_egraph_depth(&temp_egraph, &temp_roots);  
+                    println!("  >> [表达式深度] {}", expr_unit_depth.to_string().purple()); 
+                    println!("  >> [表达式加权深度] {}", expr_cost_depth.to_string().purple());    
                 }
                 Err(e) => {  
                     return Err(anyhow::anyhow!("ABC 获取表达式深度失败: {}", e));  
@@ -458,6 +468,13 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
         //         }  
         //     }  
         // }
+
+
+        // -----------------------------TODO：在E-graph上找到关键路径的End Point（PO）所对应的根节点，以及关键路径的Start Point（PI）所对应的叶节点，统计从sp到ep的表达式深度
+        {
+            
+        }
+
 
 
         // ---------------------------- 4.4 更新时间记录器 ----------------------------
@@ -553,6 +570,20 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
     save_profile_records(&profile_records, &config.work_dir).context("保存 Profile 记录失败")?;
 
     println!("{}", "\n迭代式重写-提取流程完成".green());    
+    // 打印，所有规则的总禁用次数
+    let mut total_ban_counts: HashMap<Symbol, usize> = HashMap::new();  
+    for record in &profile_records {  
+        for (rule, &count) in &record.rule_ban_counts {  
+            *total_ban_counts.entry(*rule).or_insert(0) += count;  
+        }  
+    }
+    println!("\n所有规则总禁用次数:");
+    for (rule, &count) in &total_ban_counts {
+        println!("规则 {:?}: {}", rule, count);
+    }
+    // 打印，总禁用次数
+    let grand_total_bans: usize = total_ban_counts.values().sum();
+    println!("总禁用次数: {}", grand_total_bans);   
     Ok(())    
 }
 
@@ -597,6 +628,10 @@ pub fn save_profile_records(
     for rule in &rule_names {
         header.push(format!("rule_{}_time_ms", rule)); 
     }
+    for rule in &rule_names {
+        header.push(format!("rule_{}_ban_count", rule)); 
+    }
+    header.push("total_rule_bans".to_string());
 
     wtr.write_record(&header).context("写入 Profile CSV 表头失败")?;
     
@@ -624,6 +659,11 @@ pub fn save_profile_records(
             let time = record.saturation_rules.get(rule).unwrap_or(&0.0);  
             row.push(format!("{:.4}", time));  
         }  
+        for rule in &rule_names {  
+            let count = record.rule_ban_counts.get(rule).unwrap_or(&0);  
+            row.push(count.to_string());  
+        }  
+        row.push(record.total_rule_bans.to_string());
         wtr.write_record(&row).context("写入 Profile CSV 记录失败")?;  
     }
     wtr.flush().context("刷新 Profile CSV 文件失败")?;  
@@ -640,10 +680,10 @@ pub fn saturate_circuit(
     roots: &[Id],
     rules: &[Rewrite<Prop, ()>],
     config: &IterativeRewriteConfig,
-) -> Result<(SaturatedResult, Duration, Report)> {
+) -> Result<(SaturatedResult, Duration, Report, )> {
     // 设置饱和后的节点数量最多为饱和前的config.node_limit 倍 和 node_limit 的最小值
     let node_number_before = egraph.total_size();
-    let mut real_node_limit = std::cmp::min(
+    let real_node_limit = std::cmp::min(
         node_number_before * config.node_limit_ratio,
         config.node_limit,
     );
@@ -653,7 +693,10 @@ pub fn saturate_circuit(
         .with_egraph(egraph.clone())
         .with_time_limit(config.time_limit)
         .with_iter_limit(config.saturate_times)
-        .with_node_limit(real_node_limit);
+        .with_node_limit(real_node_limit)
+        .with_scheduler(BackoffScheduler::default()  
+        .with_initial_match_limit(10000000)
+        .with_ban_length(0));      
 
     runner.roots = roots.to_vec();
     // [统计] 重写时间
@@ -662,7 +705,7 @@ pub fn saturate_circuit(
     let rewrite_time = rewrite_start.elapsed();
     
     println!("  >> [统计] 重写耗时: {}", format!("{:?}", rewrite_time).yellow());
-
+        
     let stop_reason = format!("{:?}", runner_result.stop_reason);
     println!("  >> [信息] 重写停止原因: {}", stop_reason.dimmed());
     let report = runner_result.report();  
@@ -1096,55 +1139,89 @@ pub fn parse_node_to_prop(op: &str, children: &[Id]) -> Result<Prop> {
     }  
 }
 
-  
-// 辅助函数: 直接在 E-graph 上计算深度  
-// pub fn calculate_egraph_depth(egraph: &egg::EGraph<Prop, ()>, roots: &[Id]) -> usize {  
-//     let mut depths = HashMap::new();  
-//     let mut max_depth = 0;  
-      
-//     fn compute_depth(  
-//         egraph: &egg::EGraph<Prop, ()>,  
-//         id: Id,  
-//         depths: &mut HashMap<Id, usize>,  
-//     ) -> usize {  
-//         let id = egraph.find(id);  
-          
-//         if let Some(&depth) = depths.get(&id) {  
-//             return depth;  
-//         }  
-          
-//         // 通过索引获取 EClass  
-//         let class = &egraph[id];  
-//         let mut min_depth = usize::MAX;  
-          
-//         // 遍历该 E-class 的所有节点  
-//         for node in &class.nodes {  
-//             // 使用 node.children() 获取子节点  
-//             if node.children().is_empty() {  
-//                 min_depth = min_depth.min(1);  
-//             } else {  
-//                 let mut max_child_depth = 0;  
-//                 for &child_id in node.children() {  
-//                     let child_depth = compute_depth(egraph, child_id, depths);  
-//                     max_child_depth = max_child_depth.max(child_depth);  
-//                 }  
-//                 min_depth = min_depth.min(max_child_depth + 1);  
-//             }  
-//         }  
-          
-//         depths.insert(id, min_depth);  
-//         min_depth  
-//     }  
-      
-//     for &root in roots {  
-//         let depth = compute_depth(egraph, root, &mut depths);  
-//         max_depth = max_depth.max(depth);  
-//     }  
-      
-//     max_depth  
-// }
 
 pub fn calculate_egraph_depth(egraph: &egg::EGraph<Prop, ()>, roots: &[Id]) -> usize 
+{
+    let mut depths = HashMap::new();
+    let mut max_overall_depth = 0;
+
+    // 内部递归函数
+    fn compute_depth(
+        egraph: &egg::EGraph<Prop, ()>,
+        id: Id,
+        depths: &mut HashMap<Id, usize>,
+    ) -> usize 
+    {
+        // 1. 获取规范化的 ID (Canonical Id)
+        let id = egraph.find(id);
+
+        // 2. 记忆化检查 (Memoization)
+        if let Some(&depth) = depths.get(&id) {
+            return depth;
+        }
+
+        let class = &egraph[id];
+        // 【关键点 1】初始化为 0，因为我们要找最大值
+        let mut max_eclass_depth = 0;
+
+        // 3. 遍历该 E-class 中的所有等价节点
+        for node in &class.nodes {
+            // 计算当前节点的深度
+            let node_depth = if node.children().is_empty() {
+                // 叶子节点深度为 叶子节点成本
+                match node {
+                    Prop::And(_) => 4,
+                    Prop::Or(_) => 3,
+                    Prop::Not(_) => 2,
+                    Prop::Implies(_) => 1,
+                    Prop::Let(_) => 1,
+                    Prop::Concat(_) => 1,
+                    Prop::Rooting(_) => 1,
+                    Prop::Bool(_) => 1,
+                    Prop::Symbol(_) => 1,
+                }
+            } else {
+                let mut max_child_depth = 0;
+                // 遍历子节点，找出子节点中最深的那个
+                for &child_id in node.children() {
+                    let child_depth = compute_depth(egraph, child_id, depths);
+                    max_child_depth = max_child_depth.max(child_depth);
+                }
+                // max_child_depth + cost of current node
+                max_child_depth +  // 当前层 + 成本 node.cost as usize
+                    match node {
+                        Prop::And(_) => 4,
+                        Prop::Or(_) => 3,
+                        Prop::Not(_) => 2,
+                        Prop::Implies(_) => 1,
+                        Prop::Let(_) => 1,
+                        Prop::Concat(_) => 1,
+                        Prop::Rooting(_) => 1,
+                        Prop::Bool(_) => 1,
+                        Prop::Symbol(_) => 1,
+                    }
+            };
+
+            // 【关键点 2】在同一个等价类中，取所有写法中 **最深** 的那个
+            max_eclass_depth = max_eclass_depth.max(node_depth);
+        }
+
+        // 4. 存入缓存并返回
+        depths.insert(id, max_eclass_depth);
+        max_eclass_depth
+    }
+
+    // 遍历所有根节点，取最大值
+    for &root in roots {
+        let depth = compute_depth(egraph, root, &mut depths);
+        max_overall_depth = max_overall_depth.max(depth);
+    }
+
+    max_overall_depth
+}
+
+
+pub fn calculate_egraph_unit_depth(egraph: &egg::EGraph<Prop, ()>, roots: &[Id]) -> usize 
 {
     let mut depths = HashMap::new();
     let mut max_overall_depth = 0;

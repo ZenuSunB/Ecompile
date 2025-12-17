@@ -166,7 +166,7 @@ pub struct Runner<L: Language, N: Analysis<L>, IterData = ()> {
     target_delay: f64,
     check_interval: i32,
     start_time: Option<Instant>,
-    scheduler: Box<dyn RewriteScheduler<L, N>>,
+    pub scheduler: Box<dyn RewriteScheduler<L, N>>,
 }
 
 impl<L, N> Default for Runner<L, N, ()>
@@ -257,6 +257,7 @@ pub struct Report {
     pub apply_time: f64,
     pub rebuild_time: f64,
     pub rule_search_times: IndexMap<Symbol, f64>, // 新增字段
+    pub ban_statistics: IndexMap<Symbol, usize>, // 新增字段
 }
 
 impl std::fmt::Display for Report {
@@ -325,6 +326,7 @@ pub struct Iteration<IterData> {
     pub stop_reason: Option<StopReason>,
     // 新增字段
     pub rule_search_times: IndexMap<Symbol, f64>, // 新增字段
+    pub ban_statistics: IndexMap<Symbol, usize>, // 新增字段
 }
 
 type RunnerResult<T> = std::result::Result<T, StopReason>;
@@ -348,7 +350,6 @@ where
             iterations: vec![],
             stop_reason: None,
             hooks: vec![],
-
             start_time: None,
             scheduler: Box::new(BackoffScheduler::default()),
         }
@@ -502,7 +503,6 @@ where
             // 在迭代完成后检查限制条件以及停止原因
 
             if let Some(stop_reason) = stop_reason.or_else(|| self.check_limits().err()) {
-                info!("Stopping: {:?}", stop_reason);
                 self.stop_reason = Some(stop_reason);
                 break;
             }
@@ -583,6 +583,14 @@ where
                 *rule_search_times.entry(rule.clone()).or_insert(0.0) += time;
             }
         }
+
+        let mut rule_ban_statistics: IndexMap<Symbol, usize> = IndexMap::default();
+        for iter in &self.iterations {
+            for (rule, count) in &iter.ban_statistics {
+                *rule_ban_statistics.entry(rule.clone()).or_insert(0) += count;
+            }
+        }
+
         Report {
             stop_reason: self.stop_reason.clone().unwrap(),
             iterations: self.iterations.len(),
@@ -595,13 +603,13 @@ where
             rebuild_time: self.iterations.iter().map(|i| i.rebuild_time).sum(),
             total_time: self.iterations.iter().map(|i| i.total_time).sum(),
             rule_search_times: rule_search_times, // 新增字段
+            ban_statistics: rule_ban_statistics, // 新增字段
         }
+
     }
 
     fn run_one(&mut self, rules: &[&Rewrite<L, N>]) -> Iteration<IterData> {
         assert!(self.stop_reason.is_none());
-
-        info!("\nIteration {}", self.iterations.len());
 
         self.try_start();
         let mut result = self.check_limits();
@@ -646,8 +654,6 @@ where
         });
 
         let search_time = start_time.elapsed().as_millis() as f64;
-        info!("Search time: {}", search_time);
-
         let apply_time = Instant::now();
 
         result = result.and_then(|_| {
@@ -669,19 +675,9 @@ where
         });
 
         let apply_time = apply_time.elapsed().as_millis() as f64;
-        info!("Apply time: {}", apply_time);
-
         let rebuild_time = Instant::now();
         let n_rebuilds = self.egraph.rebuild();
-
         let rebuild_time = rebuild_time.elapsed().as_millis() as f64;
-        info!("Rebuild time: {}", rebuild_time);
-        info!(
-            "Size: n={}, e={}",
-            self.egraph.total_size(),
-            self.egraph.number_of_classes()
-        );
-
         let can_be_saturated = applied.is_empty()
             && self.scheduler.can_stop(i)
             // now make sure the hooks didn't do anything
@@ -709,6 +705,7 @@ where
             total_time: start_time.elapsed().as_millis() as f64,
             stop_reason: result.err(),
             rule_search_times, // 新增
+            ban_statistics: self.scheduler.get_ban_statistics(), // 新增
         }
     }
 
@@ -804,6 +801,11 @@ where
     ) -> usize {
         rewrite.apply(egraph, &matches).len()
     }
+
+    fn get_ban_statistics(&self) -> IndexMap<Symbol, usize> {
+        IndexMap::new()
+    }
+
 }
 
 /// A very simple [`RewriteScheduler`] that runs every rewrite every
@@ -844,6 +846,7 @@ pub struct BackoffScheduler {
     default_match_limit: usize,
     default_ban_length: usize,
     stats: IndexMap<Symbol, RuleStats>,
+    ban_statistics: IndexMap<Symbol, usize>, // 记录每条规则被禁止的次数
 }
 
 #[derive(Debug)]
@@ -901,6 +904,8 @@ impl BackoffScheduler {
         self.rule_stats(name.into()).ban_length = length;
         self
     }
+
+
 }
 
 impl Default for BackoffScheduler {
@@ -909,6 +914,7 @@ impl Default for BackoffScheduler {
             stats: Default::default(),
             default_match_limit: 1_000,
             default_ban_length: 5,
+            ban_statistics: Default::default(),
         }
     }
 }
@@ -948,17 +954,51 @@ where
             }
 
             assert!(!unbanned.is_empty());
-            info!(
-                "Banned {}/{}, fast-forwarded by {} to unban {}",
-                banned.len(),
-                n_stats,
-                delta,
-                unbanned.join(", "),
-            );
-
             false
         }
     }
+
+    // fn search_rewrite<'a>(
+    //     &mut self,
+    //     iteration: usize,
+    //     egraph: &EGraph<L, N>,
+    //     rewrite: &'a Rewrite<L, N>,
+    // ) -> Vec<SearchMatches<'a, L>> {
+    //     let stats: &mut RuleStats = self.rule_stats(rewrite.name);
+
+    //     if iteration < stats.banned_until {
+    //         debug!(
+    //             "Skipping {} ({}-{}), banned until {}...",
+    //             rewrite.name, stats.times_applied, stats.times_banned, stats.banned_until,
+    //         );
+    //         return vec![];
+    //     }
+
+    //     let threshold = stats
+    //         .match_limit
+    //         .checked_shl(stats.times_banned as u32)
+    //         .unwrap();
+    //     let matches = rewrite.search_with_limit(egraph, threshold.saturating_add(1));
+    //     let total_len: usize = matches.iter().map(|m| m.substs.len()).sum();
+    //     if total_len > threshold {
+    //         let ban_length = stats.ban_length << stats.times_banned;
+    //         stats.times_banned += 1;
+    //         stats.banned_until = iteration + ban_length;
+    //         info!(
+    //             "Banning {} ({}-{}) for {} iters: {} < {}",
+    //             rewrite.name,
+    //             stats.times_applied,
+    //             stats.times_banned,
+    //             ban_length,
+    //             threshold,
+    //             total_len,
+    //         );
+    //         vec![]
+    //     } else {
+    //         stats.times_applied += 1;
+    //         matches
+    //     }
+    // }
 
     fn search_rewrite<'a>(
         &mut self,
@@ -966,13 +1006,18 @@ where
         egraph: &EGraph<L, N>,
         rewrite: &'a Rewrite<L, N>,
     ) -> Vec<SearchMatches<'a, L>> {
-        let stats = self.rule_stats(rewrite.name);
+        let default_match_limit = self.default_match_limit;
+        let default_ban_length = self.default_ban_length;
 
+        // 直接在 self.stats 上进行操作
+        let stats = self.stats.entry(rewrite.name).or_insert(RuleStats {
+            times_applied: 0,
+            banned_until: 0,
+            times_banned: 0,
+            match_limit: default_match_limit,
+            ban_length: default_ban_length,
+        });
         if iteration < stats.banned_until {
-            debug!(
-                "Skipping {} ({}-{}), banned until {}...",
-                rewrite.name, stats.times_applied, stats.times_banned, stats.banned_until,
-            );
             return vec![];
         }
 
@@ -982,25 +1027,24 @@ where
             .unwrap();
         let matches = rewrite.search_with_limit(egraph, threshold.saturating_add(1));
         let total_len: usize = matches.iter().map(|m| m.substs.len()).sum();
+        
         if total_len > threshold {
             let ban_length = stats.ban_length << stats.times_banned;
+            *self.ban_statistics.entry(rewrite.name).or_insert(0) += 1;
             stats.times_banned += 1;
             stats.banned_until = iteration + ban_length;
-            info!(
-                "Banning {} ({}-{}) for {} iters: {} < {}",
-                rewrite.name,
-                stats.times_applied,
-                stats.times_banned,
-                ban_length,
-                threshold,
-                total_len,
-            );
             vec![]
         } else {
             stats.times_applied += 1;
             matches
         }
     }
+
+    
+    fn get_ban_statistics(&self) -> IndexMap<Symbol, usize> {
+        self.ban_statistics.clone()
+    }
+
 }
 
 /// Custom data to inject into the [`Iteration`]s recorded by a [`Runner`]
