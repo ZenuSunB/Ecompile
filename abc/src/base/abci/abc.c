@@ -619,6 +619,7 @@ static int Abc_CommandCleanupMapped( Abc_Frame_t * pAbc, int argc, char ** argv 
 static int Abc_CommandBaBuffer( Abc_Frame_t * pAbc, int argc, char ** argv );
 static int Abc_CommandBaBufferCrit( Abc_Frame_t * pAbc, int argc, char ** argv );
 
+static int Abc_CommandSampleCriticalPaths( Abc_Frame_t * pAbc, int argc, char ** argv );
 extern int glo_fMapped;
 // ----------------------------------my function endin---------------------------------
 
@@ -1417,6 +1418,8 @@ void Abc_Init( Abc_Frame_t * pAbc )
     
     Cmd_CommandAdd( pAbc, "SCL mapping",  "babuffer",      Abc_CommandBaBuffer,       0 );
     Cmd_CommandAdd( pAbc, "SCL mapping",  "babuffer_crit",      Abc_CommandBaBufferCrit,       0 );
+
+    Cmd_CommandAdd( pAbc, "Timing",  "sample_critical_paths",      Abc_CommandSampleCriticalPaths,       0 );
 
     
     // ---------------------------------------my function endin-------------------------------------------
@@ -54127,7 +54130,6 @@ Vec_Int_t * Abc_SclRefineSubgraphWithKaHyPar( SC_Man * p, Vec_Int_t * vCandidate
 
     return vSelected;
 }
-
 // --------------------------------------netlist critical extraction endin
 
 // --------------------------------------eqn partition begin
@@ -54890,12 +54892,8 @@ void Abc_SclGenerateHypergraph(
     *peptr = eptr;
     *peind = eind;
 }
-
 // --------------------------------------eqn partition endin
-
 // --------------------------------------- KeyTimingPath endin------------------------------------
-
-
 
 
 // ----------------------------------------自定义buffer tree begin---------------------------------------------
@@ -55050,6 +55048,303 @@ usage:
 }
 // ----------------------------------------自定义buffer tree endin---------------------------------------------
 
+// ----------------------------------------自定义采样关键路径方法 begin------------------------------------------
+// --------------------------------------------------------------------------
+// 结构体：用于排序
+// --------------------------------------------------------------------------
+typedef struct {
+    int     Id;      // 对象 ID
+    float   Delay;   // 延迟
+    Abc_Obj_t * pObj; // 对象指针
+} Scl_PathSort_t;
+
+// 排序比较函数：延迟降序
+int Scl_SortPathCompare( const void * a, const void * b )
+{
+    float diff = ((Scl_PathSort_t *)b)->Delay - ((Scl_PathSort_t *)a)->Delay;
+    if ( diff > 0 ) return 1;
+    if ( diff < 0 ) return -1;
+    return 0;
+}
+
+// --------------------------------------------------------------------------
+// 递归函数：计算精确的 Path Delay
+// --------------------------------------------------------------------------
+void Abc_SclCollectPathsRecursiveSorted( 
+    SC_Man * p, 
+    Abc_Obj_t * pNode, 
+    Abc_Obj_t * pPo, 
+    float poMaxDelay,           // PO 的最大延迟 (基准值)
+    float accumulatedDiff,      // [新增] 累积的时间差
+    int * pGlobalPathCount, 
+    int * pPoCurrentCount, 
+    int maxPathsPerPo, 
+    float deltaWindow, 
+    FILE * pFile )
+{
+    // 剪枝
+    if ( *pPoCurrentCount >= maxPathsPerPo ) return;
+
+    // 1. 终止条件：到达 PI
+    if ( Abc_ObjIsCi(pNode) )
+    {
+        // [关键修改]: 这里的延迟不再是常数，而是减去了累积误差后的真实值
+        float actualPathDelay = poMaxDelay - accumulatedDiff;
+        
+        fprintf( pFile, "%d,%.2f,%s,%s\n", 
+                 *pGlobalPathCount, 
+                 actualPathDelay,
+                 Abc_ObjName(pNode), 
+                 Abc_ObjName(pPo)
+        );
+        (*pGlobalPathCount)++;
+        (*pPoCurrentCount)++;
+        return;
+    }
+
+    // 2. 获取所有 Fanin 并排序
+    int nFanins = Abc_ObjFaninNum(pNode);
+    if ( nFanins == 0 ) return;
+
+    Scl_PathSort_t * pFaninSort = ABC_ALLOC( Scl_PathSort_t, nFanins );
+    Abc_Obj_t * pFanin;
+    int i;
+    float maxFaninArr = -1.0;
+
+    // 第一遍遍历：找出局部最大的 Arrival Time，作为基准
+    Abc_ObjForEachFanin( pNode, pFanin, i )
+    {
+        float arr = Abc_SclObjTimeMax( p, pFanin );
+        pFaninSort[i].Id = Abc_ObjId(pFanin);
+        pFaninSort[i].Delay = arr;
+        pFaninSort[i].pObj = pFanin;
+        
+        if ( arr > maxFaninArr )
+            maxFaninArr = arr;
+    }
+
+    // 排序
+    qsort( (void *)pFaninSort, nFanins, sizeof(Scl_PathSort_t), Scl_SortPathCompare );
+
+    // 3. 计算阈值
+    float threshold = maxFaninArr * (1.0 - deltaWindow); 
+    int branchCount = 0;
+
+    // 4. 遍历回溯
+    for ( i = 0; i < nFanins; i++ )
+    {
+        if ( *pPoCurrentCount >= maxPathsPerPo ) break;
+        if ( branchCount >= 5 ) break; 
+
+        Abc_Obj_t * pNext = pFaninSort[i].pObj;
+        float arr = pFaninSort[i].Delay;
+
+        if ( arr >= threshold )
+        {
+            // [关键修改]: 计算当前分支相对于最差分支的“快了多少”
+            // 如果走的是最慢分支，diff = 0
+            // 如果走的是次慢分支，diff = max - current > 0
+            float diff = maxFaninArr - arr;
+            
+            Abc_SclCollectPathsRecursiveSorted( 
+                p, 
+                pNext, 
+                pPo, 
+                poMaxDelay, 
+                accumulatedDiff + diff, // 累加误差传递下去
+                pGlobalPathCount, 
+                pPoCurrentCount, 
+                maxPathsPerPo, 
+                deltaWindow, 
+                pFile 
+            );
+            branchCount++;
+        }
+    }
+
+    ABC_FREE( pFaninSort );
+}
+// --------------------------------------------------------------------------
+// 主函数
+// --------------------------------------------------------------------------
+int Abc_SclSampleCriticalPathsSorted( SC_Man * p, int nPaths, char * pFileName )
+{
+    FILE * pFile;
+    Scl_PathSort_t * pPoSort;
+    Abc_Obj_t * pObj, * pDriver;
+    int i, nPos;
+    float pathDelay;
+    
+    // 参数配置
+    float DELTA_WINDOW = 0.05; // 5% 窗口
+    int MAX_PATHS_PER_PO = 5;  // 每个 PO 取前 5 条最长路径
+    
+    if ( !Abc_NtkIsMappedLogic(p->pNtk) )
+    {
+        printf( "Error: Network is not mapped.\n" );
+        return 0;
+    }
+    
+    pFile = fopen( pFileName, "w" );
+    if ( pFile == NULL ) return 0;
+    
+    fprintf( pFile, "PathID,Delay,PI,PO\n" );
+
+    // ---------------------------------------------------------
+    // 步骤 1: 全局 PO 排序
+    // ---------------------------------------------------------
+    nPos = Abc_NtkPoNum(p->pNtk);
+    pPoSort = ABC_ALLOC( Scl_PathSort_t, nPos );
+    
+    Abc_NtkForEachPo( p->pNtk, pObj, i )
+    {
+        pDriver = Abc_ObjFanin0(pObj);
+        // 获取 PO Arrival Time
+        pPoSort[i].Id = Abc_ObjId(pObj);
+        pPoSort[i].pObj = pObj;
+        pPoSort[i].Delay = Abc_SclObjTimeMax( p, pDriver );
+    }
+    
+    // 按 Delay 降序排列所有 PO
+    qsort( (void *)pPoSort, nPos, sizeof(Scl_PathSort_t), Scl_SortPathCompare );
+    
+    printf( "Sorted %d POs. Max Delay: %.2f ps\n", nPos, pPoSort[0].Delay );
+
+    // ---------------------------------------------------------
+    // 步骤 2: 按顺序采样
+    // ---------------------------------------------------------
+    int globalPathCount = 0;
+    int nPosProcessed = 0;
+
+    for ( i = 0; i < nPos; i++ )
+    {
+        // 如果已经收集了足够的总路径，退出
+        if ( globalPathCount >= nPaths ) break;
+
+        pObj = pPoSort[i].pObj;
+        pathDelay = pPoSort[i].Delay;
+        
+        // 忽略 Delay 为 0 或极小的路径 (非关键路径)
+        if ( pathDelay < 1.0 ) continue; 
+
+        pDriver = Abc_ObjFanin0(pObj);
+        
+        int pathsFoundForThisPO = 0;
+        
+        // 调用带排序的递归函数
+        Abc_SclCollectPathsRecursiveSorted( 
+            p, 
+            pDriver, 
+            pObj, 
+            pathDelay, // 这是 PO 的 Max Delay
+            0.0,       // [新增] 初始累积误差为 0
+            &globalPathCount, 
+            &pathsFoundForThisPO, 
+            MAX_PATHS_PER_PO, 
+            DELTA_WINDOW, 
+            pFile 
+        );
+        
+        if ( pathsFoundForThisPO > 0 )
+            nPosProcessed++;
+    }
+
+    ABC_FREE( pPoSort );
+    fclose( pFile );
+    
+    printf( "Sampled %d critical paths from %d critical POs to %s\n", 
+            globalPathCount, nPosProcessed, pFileName );
+    return 1;
+}
+
+// --------------------------------------------------------------------------
+// 命令入口
+// --------------------------------------------------------------------------
+int Abc_CommandSampleCriticalPaths( Abc_Frame_t * pAbc, int argc, char ** argv )  
+{  
+    FILE * pFile;  
+    Abc_Ntk_t * pNtk;  
+    SC_Man * p;  
+    int nPaths = 50;  
+    char * pFileName;  
+    int c;  
+      
+    Extra_UtilGetoptReset();  
+    while ( ( c = Extra_UtilGetopt( argc, argv, "N h" ) ) != EOF )  
+    {  
+        switch ( c )  
+        {  
+        case 'N':  
+            if ( globalUtilOptind >= argc )  
+            {  
+                Abc_Print( -1, "Command line switch \"-N\" should be followed by an integer.\n" );  
+                return 1;  
+            }  
+            nPaths = atoi(argv[globalUtilOptind]);  
+            globalUtilOptind++;  
+            if ( nPaths < 0 )  
+                goto usage;  
+            break;  
+        case 'h':  
+            goto usage;  
+        default:  
+            goto usage;  
+        }  
+    }  
+      
+    if ( argc < globalUtilOptind + 1 )  
+    {  
+        printf( "Error: Missing output filename.\n" );  
+        return 1;  
+    }  
+      
+    pFileName = argv[globalUtilOptind];  
+    pNtk = Abc_FrameReadNtk(pAbc);  
+      
+    if ( pNtk == NULL )  
+    {  
+        printf( "Error: Empty network.\n" );  
+        return 1;  
+    }  
+      
+    if ( !Abc_NtkIsMappedLogic(pNtk) )  
+    {  
+        printf( "Error: Network should be mapped into standard cells.\n" );  
+        return 1;  
+    }  
+      
+    // 修正1: 使用正确的库获取函数  
+    if ( pAbc->pLibScl == NULL )  
+    {  
+        printf( "Error: No Liberty library available.\n" );  
+        return 1;  
+    }  
+      
+    // 修正2: 正确初始化时序管理器  
+    p = Abc_SclManStart( (SC_Lib *)pAbc->pLibScl, pNtk, 0, 1, 0, 0 );  
+    if ( p == NULL )  
+    {  
+        printf( "Error: Failed to start timing manager.\n" );  
+        return 1;  
+    }  
+      
+    // 修正3: 使用正确的时序计算函数  
+    Abc_SclTimeNtkRecompute( p, &p->SumArea0, &p->MaxDelay0, 1, 0 );  
+      
+    // 调用多路径采样函数  
+    Abc_SclSampleCriticalPathsSorted( p, nPaths, pFileName );  
+      
+    Abc_SclManFree( p );  
+    return 0;  
+  
+usage:  
+    Abc_Print( -2, "usage: sample_critical_paths [-N <num>] <output_file>\n" );  
+    Abc_Print( -2, "\t         samples critical paths for ADACL training\n" );  
+    Abc_Print( -2, "\t-N <num> : number of paths to sample [default = 50]\n" );  
+    Abc_Print( -2, "\t-h       : print the command usage\n");  
+    return 1;  
+}
+// ----------------------------------------自定义采样关键路径方法 endin------------------------------------------
 
 // ----------------------------------------------------------------------------------#
 // ----------------------------- my function endin-----------------------------------#

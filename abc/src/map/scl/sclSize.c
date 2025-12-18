@@ -483,7 +483,7 @@ void Abc_SclTimeNtkPrint( SC_Man * p, int fShowAll, int fPrintPath )
             vPath = Vec_PtrAlloc( 100 );
             Vec_PtrPush( vPath, pPivot );
             pObj = Abc_ObjFanin0(pPivot);
-            int max_print_nodes = 100000; // 最多打印的节点数
+            int max_print_nodes = 10; // 最多打印的节点数
             while ( pObj )//&& Abc_ObjIsNode(pObj) )
             {
                 Vec_PtrPush( vPath, pObj );
