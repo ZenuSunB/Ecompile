@@ -1,36 +1,16 @@
 // src/profile.rs
-use egg::*;
-use std::time::{Duration, Instant}; 
-use std::collections::{HashMap, HashSet};  
-use serde::{Serialize};  
+use std::time::{ Instant}; 
 use std::path::PathBuf;
 use anyhow::{Context, Result};
 use colored::*;
-use std::hash::{Hash, Hasher};  
-use std::collections::hash_map::DefaultHasher;  
 // 从 iterative_rewrite 导入
-use crate::iterative_rewrite::IterativeRewriteConfig;
-use crate::iterative_rewrite::RewriteStats;
-use crate::iterative_rewrite::parse_node_to_prop;
-use crate::iterative_rewrite::calculate_egraph_depth;
-use crate::iterative_rewrite::read_eqn_to_egraph;
-use crate::iterative_rewrite::serialize_egraph_with_costs_fast_json;
-use crate::iterative_rewrite::saturate_circuit;
-use crate::iterative_rewrite::extract_best_circuit;
-use crate::iterative_rewrite::TopologyDistanceMethod;
-use crate::iterative_rewrite::RewriteProfileRecord;
-use crate::iterative_rewrite::save_profile_records;
-use crate::iterative_rewrite::ExtractionTiming;
-
-// 从 e-rewriter 导入
-use e_rewriter::utils::language::make_rules;
-use e_rewriter::utils::language::Prop;
-
-// 从 egraph_serialize 导入
-use egraph_serialize::*;
+use crate::utils::utils::IterativeRewriteConfig;
+use crate::utils::utils::RewriteStats;
+use crate::utils::utils::ExtractionTiming;
 
 // 从 extraction_gym 导入
 use extraction_gym::extract::cost_conversion::call_abc_external_with_mode_with_command;
+
 
 // -----------------------------------------------------------------
 // -         主迭代重写函数 baseline, 采用rsyn2或compressrs代替       -

@@ -1,0 +1,47 @@
+选择的算法: iterative_rewrite, 基准套件: EPFL, 基准电路: int2float
+设计名称: merged_netlist
+网表文件: /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/iterative_rewrite/batch_works/EPFL/int2float//best.v
+SDC 文件: /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/sc_works/constraints.sdc
+工作目录: /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/iterative_rewrite/batch_works/EPFL/int2float/
+检测到已存在的 metrics.json，跳过 PNR 步骤
+
+============================================================
+  PPA Metrics Report for merged_netlist
+============================================================
+
+📊 Timing Metrics:
++-------------------------+--------------------+
+| Metric                    |                Value |
++-------------------------+--------------------+
+| Setup WNS (ns)            |             -169.827 |
+| Setup TNS (ns)            |             -893.936 |
+| Fmax (Hz)                 |             5.89e+09 |
+| Logic Depth               |                5.000 |
++-------------------------+--------------------+
+
+⚡ Power Metrics:
++-------------------------+--------------------+
+| Metric                    |                Value |
++-------------------------+--------------------+
+| Internal Power (W)        |             0.004773 |
+| Switching Power (W)       |             0.003646 |
+| Leakage Power (W)         |             1.08e-08 |
+| Total Power (W)           |             0.008419 |
++-------------------------+--------------------+
+
+📏 Area Metrics:
++-------------------------+--------------------+
+| Metric                    |                Value |
++-------------------------+--------------------+
+| Die Area (um²)            |               48.539 |
+| Core Area (um²)           |               23.882 |
+| Stdcell Count             |                  170 |
+| Stdcell Area (um²)        |               15.878 |
+| Buffers                   |                   14 |
+| Inverters                 |                   13 |
+| Wirelength (um)           |                  336 |
+| Utilization (%)           |                66.48 |
+| Stdcell Utilization (%)   |                66.48 |
+| Net Count                 |                  147 |
++-------------------------+--------------------+
+============================================================

@@ -3,95 +3,45 @@
 网表文件: /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/baseline_resyn2/batch_works/EPFL/multiplier//best.v
 SDC 文件: /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/sc_works/constraints.sdc
 工作目录: /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/baseline_resyn2/batch_works/EPFL/multiplier/
-| INFO     | /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/baseline_resyn2/batch_works/EPFL/multiplier//best.v inferred as rtl/verilog
-| INFO     | /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/sc_works/constraints.sdc inferred as fileset constraint
-已设置 import.verilog.0 (slang/elaborate) 线程数为 24
-已设置 import.convert.0 (sv2v/convert) 线程数为 24
-已设置 import.chisel.0 (chisel/convert) 线程数为 24
-已设置 import.c.0 (bambu/convert) 线程数为 24
-已设置 import.bluespec.0 (bluespec/convert) 线程数为 24
-已设置 import.vhdl.0 (ghdl/convert) 线程数为 24
-已设置 import.combine.0 (builtin/concatenate) 线程数为 24
-已设置 syn.0 (yosys/syn_asic) 线程数为 24
-已设置 floorplan.init.0 (openroad/init_floorplan) 线程数为 24
-已设置 floorplan.macro_placement.0 (openroad/macro_placement) 线程数为 24
-已设置 floorplan.tapcell.0 (openroad/endcap_tapcell_insertion) 线程数为 24
-已设置 floorplan.power_grid.0 (openroad/power_grid) 线程数为 24
-已设置 floorplan.pin_placement.0 (openroad/pin_placement) 线程数为 24
-已设置 place.global.0 (openroad/global_placement) 线程数为 24
-已设置 place.repair_design.0 (openroad/repair_design) 线程数为 24
-已设置 place.detailed.0 (openroad/detailed_placement) 线程数为 24
-已设置 cts.clock_tree_synthesis.0 (openroad/clock_tree_synthesis) 线程数为 24
-已设置 cts.repair_timing.0 (openroad/repair_timing) 线程数为 24
-已设置 cts.fillcell.0 (openroad/fillercell_insertion) 线程数为 24
-已设置 route.global.0 (openroad/global_route) 线程数为 24
-已设置 route.antenna_repair.0 (openroad/antenna_repair) 线程数为 24
-已设置 route.detailed.0 (openroad/detailed_route) 线程数为 24
-已设置 dfm.metal_fill.0 (openroad/fillmetal_insertion) 线程数为 24
-已设置 write.gds.0 (klayout/export) 线程数为 24
-已设置 write.views.0 (openroad/write_data) 线程数为 24
-| INFO     | Setting up node import.bluespec0 with bluespec/convert
-| WARNING  | Removing import.bluespec0 due to no files in [input,hll,bsv]
-| INFO     | Setting up node import.c0 with bambu/convert
-| WARNING  | Removing import.c0 due to no files in [input,hll,c] or [input,hll,llvm]
-| INFO     | Setting up node import.chisel0 with chisel/convert
-| WARNING  | Removing import.chisel0 due to no files in [input,hll,scala] or [input,config,chisel]
-| INFO     | Setting up node import.verilog0 with slang/elaborate
-| INFO     | Setting up node import.vhdl0 with ghdl/convert
-| WARNING  | Removing import.vhdl0 due to no files in [input,rtl,vhdl]
-| INFO     | Setting up node import.convert0 with sv2v/convert
-| WARNING  | Removing import.convert0 due to will not receive systemverilog to convert
-| INFO     | Setting up node import.combine0 with builtin/concatenate
-| WARNING  | Removing import.combine0 due to no need to concatenate file
-| INFO     | Setting up node syn0 with yosys/syn_asic
-| INFO     | Setting up node floorplan.init0 with openroad/init_floorplan
-| INFO     | Setting up node floorplan.macro_placement0 with openroad/macro_placement
-| INFO     | Setting up node floorplan.tapcell0 with openroad/endcap_tapcell_insertion
-| INFO     | Setting up node floorplan.power_grid0 with openroad/power_grid
-| INFO     | Setting up node floorplan.pin_placement0 with openroad/pin_placement
-| INFO     | Setting up node place.global0 with openroad/global_placement
-| INFO     | Setting up node place.repair_design0 with openroad/repair_design
-| INFO     | Setting up node place.detailed0 with openroad/detailed_placement
-| INFO     | Setting up node cts.clock_tree_synthesis0 with openroad/clock_tree_synthesis
-| INFO     | Setting up node cts.repair_timing0 with openroad/repair_timing
-| INFO     | Setting up node cts.fillcell0 with openroad/fillercell_insertion
-| INFO     | Setting up node route.global0 with openroad/global_route
-| INFO     | Setting up node route.antenna_repair0 with openroad/antenna_repair
-| INFO     | Setting up node route.detailed0 with openroad/detailed_route
-| INFO     | Setting up node dfm.metal_fill0 with openroad/fillmetal_insertion
-| WARNING  | Removing dfm.metal_fill0 due to no fill script is available
-| INFO     | Setting up node write.gds0 with klayout/export
-| INFO     | Setting up node write.views0 with openroad/write_data
-| WARNING  | [tool,slang,task,elaborate,threads] in import.verilog0 has been modified from previous run
-| INFO     | Checking manifest before running.
-| INFO     | job0 | import.verilog       | 0 | Running in /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/baseline_resyn2/batch_works/EPFL/multiplier/sc_build/merged_netlist/job0/import.verilog/0
-| INFO     | job0 | import.verilog       | 0 | Number of errors: 0
-| INFO     | job0 | import.verilog       | 0 | Number of warnings: 13320
-| INFO     | job0 | import.verilog       | 0 | Finished task in 9.09s
-| INFO     | job0 | syn                  | 0 | Running in /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/baseline_resyn2/batch_works/EPFL/multiplier/sc_build/merged_netlist/job0/syn/0
-| INFO     | job0 | syn                  | 0 | Tool 'yosys' found with version '0.54' in directory '/root/.local/bin'
-| INFO     | job0 | syn                  | 0 | yosys -c /root/.venv/lib/python3.8/site-packages/siliconcompiler/tools/yosys/sc_synth_asic.tcl
-| INFO     | job0 | syn                  | 0 | Number of errors: 0
-| INFO     | job0 | syn                  | 0 | Number of warnings: 0
-| INFO     | job0 | syn                  | 0 | Finished task in 9.32s
-| INFO     | job0 | floorplan.init       | 0 | Running in /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/baseline_resyn2/batch_works/EPFL/multiplier/sc_build/merged_netlist/job0/floorplan.init/0
-| INFO     | job0 | floorplan.init       | 0 | Tool 'openroad' found with version 'GITDIR' in directory '/root/.local/bin'
-| INFO     | job0 | floorplan.init       | 0 | openroad -no_init -metrics reports/metrics.json -exit /root/.venv/lib/python3.8/site-packages/siliconcompiler/tools/openroad/scripts/apr/sc_init_floorplan.tcl
-| INFO     | job0 | floorplan.init       | 0 | Number of errors: 0
-| INFO     | job0 | floorplan.init       | 0 | Number of warnings: 36
-| INFO     | job0 | floorplan.init       | 0 | Finished task in 38.43s
-| INFO     | job0 | floorplan.tapcell    | 0 | Running in /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/baseline_resyn2/batch_works/EPFL/multiplier/sc_build/merged_netlist/job0/floorplan.tapcell/0
-| INFO     | job0 | floorplan.tapcell    | 0 | Tool 'openroad' found with version 'GITDIR' in directory '/root/.local/bin'
-| INFO     | job0 | floorplan.tapcell    | 0 | openroad -no_init -metrics reports/metrics.json -exit /root/.venv/lib/python3.8/site-packages/siliconcompiler/tools/openroad/scripts/apr/sc_endcap_tapcell_insertion.tcl
-| INFO     | job0 | floorplan.tapcell    | 0 | Number of errors: 0
-| INFO     | job0 | floorplan.tapcell    | 0 | Number of warnings: 33
-| INFO     | job0 | floorplan.tapcell    | 0 | Finished task in 14.85s
-| INFO     | job0 | floorplan.power_grid | 0 | Running in /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/baseline_resyn2/batch_works/EPFL/multiplier/sc_build/merged_netlist/job0/floorplan.power_grid/0
-| INFO     | job0 | floorplan.power_grid | 0 | Tool 'openroad' found with version 'GITDIR' in directory '/root/.local/bin'
-| INFO     | job0 | floorplan.power_grid | 0 | openroad -no_init -metrics reports/metrics.json -exit /root/.venv/lib/python3.8/site-packages/siliconcompiler/tools/openroad/scripts/apr/sc_power_grid.tcl
-| INFO     | job0 | floorplan.power_grid | 0 | Number of errors: 0
-| INFO     | job0 | floorplan.power_grid | 0 | Number of warnings: 33
-| INFO     | job0 | floorplan.power_grid | 0 | Finished task in 32.63s
-| INFO     | job0 | floorplan.pin_pla... | 0 | Running in /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/baseline_resyn2/batch_works/EPFL/multiplier/sc_build/merged_netlist/job0/floorplan.pin_placement/0
-| INFO     | job0 | floorplan.pin_pla... | 0 | Tool 'openroad' found with version 'GITDIR' in directory '/root/.local/bin'
-| INFO     | job0 | floorplan.pin_pla... | 0 | openroad -no_init -metrics reports/metrics.json -exit /root/.venv/lib/python3.8/site-packages/siliconcompiler/tools/openroad/scripts/apr/sc_pin_placement.tcl
+检测到已存在的 metrics.json，跳过 PNR 步骤
+
+============================================================
+  PPA Metrics Report for merged_netlist
+============================================================
+
+📊 Timing Metrics:
++-------------------------+--------------------+
+| Metric                    |                Value |
++-------------------------+--------------------+
+| Setup WNS (ns)            |            -3413.980 |
+| Setup TNS (ns)            |          -298503.000 |
+| Fmax (Hz)                 |             2.93e+08 |
+| Logic Depth               |               72.000 |
++-------------------------+--------------------+
+
+⚡ Power Metrics:
++-------------------------+--------------------+
+| Metric                    |                Value |
++-------------------------+--------------------+
+| Internal Power (W)        |             0.737123 |
+| Switching Power (W)       |             0.568990 |
+| Leakage Power (W)         |             1.46e-06 |
+| Total Power (W)           |             1.306110 |
++-------------------------+--------------------+
+
+📏 Area Metrics:
++-------------------------+--------------------+
+| Metric                    |                Value |
++-------------------------+--------------------+
+| Die Area (um²)            |             3434.550 |
+| Core Area (um²)           |             3190.440 |
+| Stdcell Count             |                14744 |
+| Stdcell Area (um²)        |             1880.210 |
+| Buffers                   |                 1619 |
+| Inverters                 |                  783 |
+| Wirelength (um)           |                48219 |
+| Utilization (%)           |                58.93 |
+| Stdcell Utilization (%)   |                58.93 |
+| Net Count                 |                14245 |
++-------------------------+--------------------+
+============================================================

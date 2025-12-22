@@ -4,11 +4,18 @@ use clap::Parser;
 use log::warn;
 use std::path::PathBuf;
 use std::time::Duration;
-mod profile;
+
+pub mod utils;
+
 mod iterative_rewrite;
 mod iterative_rewrite_baseline;
-use iterative_rewrite::{run_iterative_rewrite, IterativeRewriteConfig, TopologyDistanceMethod};
-use iterative_rewrite_baseline::{run_iterative_rewrite_baseline};
+mod profile;
+
+use iterative_rewrite::run_iterative_rewrite;
+use iterative_rewrite_baseline::run_iterative_rewrite_baseline;
+use utils::cost_model::CostAgent;
+use utils::utils::*;
+
 use profile::run_iterative_rewrite_profile;
 use std::thread;
 
@@ -180,6 +187,7 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         merge_opt_efforts: args.merge_opt_efforts,
         last_global_opt: args.last_global_opt,
         temp_flag: args.temp_flag,
+        cost_agent: CostAgent::default(),
     };
 
     // 运行迭代重写
@@ -203,8 +211,7 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         );
     } else if args.baseline {
         run_iterative_rewrite_baseline(config);
-    } 
-    else {
+    } else {
         run_iterative_rewrite(config);
     }
 
@@ -214,39 +221,11 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
     Ok(())
 }
 
-// fn main() -> Result<()> {  
-//     env_logger::Builder::from_default_env()  
-//         .filter_level(log::LevelFilter::Off)  
-//         .init();  
-  
-//     let args = Args::parse();  
-  
-//     // 验证输入文件存在  
-//     if !args.input.exists() {  
-//         anyhow::bail!("输入文件不存在: {:?}", args.input);  
-//     }  
-  
-//     // 创建新线程，增加栈大小到 128MB  
-//     let handle = std::thread::Builder::new()  
-//         .stack_size(128 * 1024 * 1024) // 128MB 栈  
-//         .spawn(move || -> Result<()> {  
-//             // 原有的 main 逻辑移到这里  
-//             run_iterative_rewrite_logic(args)  
-//         })  
-//         .unwrap();  
-  
-//     // 等待线程完成并获取结果  
-//     handle.join().unwrap()?;  
-  
-//     Ok(())  
-// }
-
-
 fn main() -> Result<()> {
     // 1. 初始化日志
-    env_logger::Builder::from_default_env()  
-        .filter_level(log::LevelFilter::Off)  
-        .init();  
+    env_logger::Builder::from_default_env()
+        .filter_level(log::LevelFilter::Off)
+        .init();
 
     let args = Args::parse();
 
@@ -260,23 +239,21 @@ fn main() -> Result<()> {
         .name("worker-thread".into())
         .stack_size(128 * 1024 * 1024); // 128MB
 
-    let handle = builder.spawn(move || -> Result<()> {
-        run_iterative_rewrite_logic(args)
-    })?;
+    let handle = builder.spawn(move || -> Result<()> { run_iterative_rewrite_logic(args) })?;
 
-    // 4. 更优雅地处理线程 Panic
-    match handle.join() {  
-        Ok(result) => result,  
-        Err(e) => {  
-            // 捕获panic信息并打印  
-            if let Some(panic_msg) = e.downcast_ref::<&str>() {  
-                println!("Thread panicked: {}", panic_msg);  
-            } else if let Some(panic_msg) = e.downcast_ref::<String>() {  
-                println!("Thread panicked: {}", panic_msg);  
-            } else {  
-                println!("Thread panicked with unknown error");  
-            }  
-            std::panic::resume_unwind(e);  
-        }  
+    // 4. 处理线程 Panic
+    match handle.join() {
+        Ok(result) => result,
+        Err(e) => {
+            // 捕获panic信息并打印
+            if let Some(panic_msg) = e.downcast_ref::<&str>() {
+                println!("Thread panicked: {}", panic_msg);
+            } else if let Some(panic_msg) = e.downcast_ref::<String>() {
+                println!("Thread panicked: {}", panic_msg);
+            } else {
+                println!("Thread panicked with unknown error");
+            }
+            std::panic::resume_unwind(e);
+        }
     }
 }

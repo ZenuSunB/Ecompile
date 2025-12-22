@@ -37,6 +37,8 @@ bincode = "1.3"
 rayon = "1.7"
 simd-json = "0.13"
 jemallocator = "0.5"
+nalgebra = "0.33"
+
 [features]  
 default = []  
 ilp-cbc = ["extraction-gym/ilp-cbc"]

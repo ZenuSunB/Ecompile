@@ -15,7 +15,7 @@ extraction_mode=${EXTRACTIONS[0]}
 is_baseline=0
 is_if_baseline="false"
 # 迭代次数
-iterations=100
+iterations=200
 # 子图划分参数
 subgraph_w=2
 subgraph_d=5
@@ -25,7 +25,7 @@ subgraph_f=300
 saturate_times=60
 node_limit_ratio=20
 is_use_subgraph="true"
-last_global_opt="true"
+last_global_opt="false"
 merge_opt_efforts=1
 # 模拟退火参数
 parallel_ann_num=32
@@ -39,6 +39,8 @@ else
   cp -r /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/pdk/asap7_merged_TT_scaled.scl.all ${LIB_FILE}
 fi
 # hyp
+# WireLoad = "none"  Gates = 257105 ( 14.0 %)   Cap =  1.0 ff ( 14.6 %)   Area =   369532.56 ( 61.3 %)   Delay = 74050.77 ps  (  2.1 %)   Effort =     2.27
+# WireLoad = "none"  Gates = 259172 ( 14.0 %)   Cap =  1.0 ff ( 14.6 %)   Area =   372530.91 ( 61.4 %)   Delay = 75153.41 ps  (  2.8 %)   Effort =     2.27
 # WireLoad = "none"  Gates = 193684 ( 19.6 %)   Cap =  0.9 ff ( 14.6 %)   Area =   263968.22 ( 53.5 %)   Delay =131101.53 ps  (  3.9 %)   Effort =     2.21
 # WireLoad = "none"  Gates = 185773 ( 18.5 %)   Cap =  1.0 ff ( 15.7 %)   Area =   261455.09 ( 53.0 %)   Delay =138402.70 ps  (  4.1 %)   Effort =     2.22
 # WireLoad = "none"  Gates = 145335 (  8.5 %)   Cap =  1.2 ff ( 18.4 %)   Area =   232322.16 ( 54.1 %)   Delay =194326.42 ps  (  6.4 %)   Effort =     2.28

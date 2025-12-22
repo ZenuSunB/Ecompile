@@ -8,15 +8,9 @@ use colored::*;
 use std::hash::{Hash, Hasher};  
 use std::collections::hash_map::DefaultHasher;  
 // 从 iterative_rewrite 导入
-use crate::iterative_rewrite::IterativeRewriteConfig;
-use crate::iterative_rewrite::RewriteStats;
-use crate::iterative_rewrite::parse_node_to_prop;
-use crate::iterative_rewrite::calculate_egraph_depth;
-use crate::iterative_rewrite::read_eqn_to_egraph;
 use crate::iterative_rewrite::serialize_egraph_with_costs_fast_json;
 use crate::iterative_rewrite::saturate_circuit;
 use crate::iterative_rewrite::extract_best_circuit;
-use crate::iterative_rewrite::TopologyDistanceMethod;
 
 // 从 e-rewriter 导入
 use e_rewriter::utils::language::make_rules;
@@ -24,6 +18,24 @@ use e_rewriter::utils::language::Prop;
 
 // 从 egraph_serialize 导入
 use egraph_serialize::*;
+
+
+use crate::utils::utils::{
+    read_eqn_to_egraph,
+    read_eqn_to_egraph_with_po_mapping,
+    rebuild_egraph,
+    rebuild_egraph_from_extraction,
+    parse_node_to_prop,
+    calculate_egraph_depth,
+    calculate_egraph_unit_depth,
+    find_po_by_mapping,
+    find_leaf_by_name,
+    calculate_path_unit_depth,
+    calculate_path_depth,
+    IterativeRewriteConfig,
+    RewriteStats,
+    TopologyDistanceMethod
+};
 
 // -----------------------------------------------------------------
 // -                          profile函数                          -
@@ -187,8 +199,9 @@ fn calculate_depth_width_distance(
     roots2: &[Id],    
 ) -> f64 {    
     // 直接在 E-graph 上计算深度,不使用 id_to_expr  
-    let depth1 = calculate_egraph_depth(egraph1, roots1);    
-    let depth2 = calculate_egraph_depth(egraph2, roots2);    
+    let config = IterativeRewriteConfig::default();
+    let depth1 = calculate_egraph_depth(egraph1, roots1, &config);    
+    let depth2 = calculate_egraph_depth(egraph2, roots2, &config);    
         
     // 直接在 E-graph 上计算宽度  
     let width1 = calculate_egraph_width(egraph1);    
@@ -361,7 +374,7 @@ pub fn run_iterative_rewrite_profile(
     println!("{} {:?}", "读取参考 EQN 文件:".cyan(), config.ref_eqn);
     let (ref_egraph, ref_root_ids) = read_eqn_to_egraph(&config.ref_eqn).context("读取参考 EQN 文件失败")?;
     let ref_roots: Vec<Id> = ref_root_ids.iter().map(|&id| Id::from(id)).collect();
-    let (serialized_ref_egraph, ref_root_eclasses, ref_serialize_time) = serialize_egraph_with_costs_fast_json(&ref_egraph, &ref_roots)?; 
+    let (serialized_ref_egraph, ref_root_eclasses, ref_serialize_time) = serialize_egraph_with_costs_fast_json(&ref_egraph, &ref_roots, &config)?; 
     println!("参考电路序列化完成，耗时: {}", format!("{:?}", ref_serialize_time).yellow());
 
     // 2. 生成重写规则  
@@ -498,7 +511,7 @@ pub fn run_iterative_rewrite_profile(
             best_cost = current_cost;  
             best_egraph = extracted_egraph.clone();  
             best_roots = extracted_roots.clone();  
-            best_depth = calculate_egraph_depth(&extracted_egraph, &extracted_roots) as f64;
+            best_depth = calculate_egraph_depth(&extracted_egraph, &extracted_roots, &config);
 
             current_egraph = extracted_egraph.clone();  
             current_roots = extracted_roots.clone();  

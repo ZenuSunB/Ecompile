@@ -5,19 +5,16 @@ use std::sync::Arc;
 use std::time::{Duration, Instant}; 
 use log::{info, warn};
 use serde::{Serialize};  
-use anyhow::{Context, Result};
+use anyhow::{Context};
+use anyhow::Result;
 use colored::*;
 use indexmap::IndexMap; 
 use std::collections::HashMap;  
 use rayon::prelude::*;
 // 从 e-rewriter 导入
 use e_rewriter::utils::language::make_rules;
-use e_rewriter::utils::language::make_old_rules;
 use e_rewriter::utils::language::Prop;
-use e_rewriter::utils::preprocess::{
-    preprocess_file_concat, preprocess_file_order, process_file,
-    process_json_prop,
-};
+
 use e_rewriter::utils::runner_modified::Runner as ModifiedRunner;
 use e_rewriter::utils::runner_modified::Report as Report;
 use e_rewriter::utils::runner_modified::BackoffScheduler as BackoffScheduler;
@@ -39,194 +36,33 @@ use extraction_gym::extract::circuit_conversion::build_eqns_pipeline_light;
 // 从 egraph_serialize 导入
 use egraph_serialize::*;
 
-// -----------------------------------------------------------------
-// -                          统计结构体                           -
-// -----------------------------------------------------------------
+// 使用 crate:: 开头，指代项目根目录
+use crate::utils::utils::{
+    read_eqn_to_egraph,
+    read_eqn_to_egraph_with_po_mapping,
+    rebuild_egraph,
+    rebuild_egraph_from_extraction,
+    parse_node_to_prop,
+    calculate_egraph_depth,
+    calculate_egraph_unit_depth,
+    find_po_by_mapping,
+    find_leaf_by_name,
+    calculate_path_unit_depth,
+    calculate_path_depth,   
+    SaturatedResult,
+    ExtractionTiming,
+    RewriteStats,
+    RewriteProfileRecord,
+    TopologyDistanceMethod,
+    IterativeRewriteConfig
 
-/// 饱和结果    
-pub struct SaturatedResult {
-    pub egraph: egg::EGraph<Prop, ()>,
-    pub roots: Vec<Id>,
-}
-
-/// 用于返回提取阶段的细分时间
-pub struct ExtractionTiming {
-    pub serialize: Duration,
-    pub extract: Duration,
-    pub synthesis: Duration,
-    pub rebuild: Duration,
-}
-impl Default for ExtractionTiming {
-    fn default() -> Self {
-        ExtractionTiming {
-            serialize: Duration::new(0, 0),
-            extract: Duration::new(0, 0),
-            synthesis: Duration::new(0, 0),
-            rebuild: Duration::new(0, 0),
-        }
-    }
-}
-
-/// 用于全局统计的总时间
-#[derive(Default, Debug, Serialize)]
-pub struct RewriteStats {
-    pub io_time: Duration,
-    pub rewrite_time: Duration,
-    pub serialize_time: Duration,
-    pub extract_time: Duration,
-    pub synthesis_time: Duration,
-    pub rebuild_time: Duration,
-}
-
-/// 用于profile存储csv的结构体
-#[derive(Debug, Serialize)]
-pub struct RewriteProfileRecord {
-    pub sat_egraph_nodes: usize,
-    pub sat_egraph_classes: usize,
-    pub saturation_iteration: usize,
-    pub saturation_search_time_ms: u128,
-    pub saturation_apply_time_ms: u128,
-    pub saturation_rebuild_time_ms: u128,
-    pub saturation_time_ms: u128,
-    // saturation_rules记录了一个饱和过程中的各个规则的应用时间，是一个字典
-    pub saturation_rules: IndexMap<Symbol, f64>,
-    // rule_ban_counts记录了各个规则被禁止应用的次数，是一个字典
-    pub rule_ban_counts: IndexMap<Symbol, usize>,  
-    pub total_rule_bans: usize,  
-
-
-    pub eqn_depth: f64,
-    pub extracted_cost: f64,
-    pub ori_egraph_nodes: usize,
-    pub ori_egraph_classes: usize,
-    pub ext_egraph_nodes: usize,
-    pub ext_egraph_classes: usize,
-    
-    pub extraction_time_ms: u128,
-    pub synthesis_time_ms: u128,
-    pub rebuild_time_ms: u128,
-}
-impl Default for RewriteProfileRecord {
-    fn default() -> Self {
-        RewriteProfileRecord {
-            sat_egraph_nodes: 0,
-            sat_egraph_classes: 0,
-            saturation_iteration: 0,
-            saturation_search_time_ms: 0,
-            saturation_apply_time_ms: 0,
-            saturation_rebuild_time_ms: 0,
-            saturation_time_ms: 0,
-            saturation_rules: IndexMap::new(),
-            rule_ban_counts: IndexMap::new(),
-            total_rule_bans: 0,
-            eqn_depth: 0.0,
-            extracted_cost: 0.0,
-            ori_egraph_nodes: 0,
-            ori_egraph_classes: 0,
-            ext_egraph_nodes: 0,
-            ext_egraph_classes: 0,
-            extraction_time_ms: 0,
-            synthesis_time_ms: 0,
-            rebuild_time_ms: 0,
-        }
-    }
-}
-
-impl RewriteProfileRecord {
-    // 定义一个方法，从report中提取数据更新RewriteProfileRecord
-    pub fn update_from_report(
-        &mut self,
-        report: &Report,
-    ) {
-        self.saturation_iteration = report.iterations;
-        self.saturation_search_time_ms = report.search_time as u128;
-        self.saturation_apply_time_ms = report.apply_time as u128;
-        self.saturation_rebuild_time_ms = report.rebuild_time as u128;
-        self.saturation_time_ms = report.total_time as u128;
-        self.saturation_rules = report.rule_search_times.clone();
-        self.sat_egraph_nodes = report.egraph_nodes;
-        self.sat_egraph_classes = report.egraph_classes;
-        self.rule_ban_counts = report.ban_statistics.clone();
-        self.total_rule_bans = report.ban_statistics.values().sum();
-    }
-}
-
-/// 辅助函数：调用提取器  
-fn extract_result_par(
-    extractor: &Arc<dyn Extractor + Send + Sync>,
-    egraph: &egraph_serialize::EGraph,
-    root_eclasses: &[ClassId],
-    cost_function: &str,
-    random_prob: f64,
-    num_samples: u32,
-    total_iters: usize, 
-    eqn_path: &str,  
-) -> ExtractionResult {
-    extractor.extract_par(
-        egraph,
-        root_eclasses,
-        cost_function,
-        random_prob,
-        num_samples,
-        total_iters,  
-        eqn_path, 
-    ) 
-}
-/// 辅助函数: 同步提取 (用于 FasterGreedyDagExtractor)  
-fn extract_result(  
-    extractor: &Box<dyn Extractor>,  
-    egraph: &egraph_serialize::EGraph,
-    root_eclasses: &[ClassId],  
-    cost_function: &str,  
-) -> ExtractionResult {  
-    extractor.extract(egraph, root_eclasses, cost_function, 0.0)  
-}
+};
+use crate::utils::cost_model::CostAgent;
 
 // -----------------------------------------------------------------
-// -                          迭代重写配置                         -
+// -                          主迭代重写函数                         -
 // -----------------------------------------------------------------
-#[derive(Debug, Clone, Copy)]  
-pub enum TopologyDistanceMethod {  
-    SimpleNodeCount,      // 简单节点数量差异  
-    StructuralHash,       // 结构哈希距离 (Jaccard)  
-    DepthWidth,           // 深度-宽度加权距离  
-}  
-  
-pub struct IterativeRewriteConfig {
-    pub input_eqn: PathBuf,
-    pub work_dir: PathBuf,
-    pub outer_iterations: usize,
-    pub saturate_times: usize,
-    pub node_limit: usize,
-    pub node_limit_ratio: usize,
-    pub time_limit: Duration,
-    pub rewrite_mode: String,
-    pub extract_mode: String,
-    pub parallel_ann_num: usize,
-    pub ann_iterations: usize,
-    pub temperature_ratio: f64,
-    pub delay_weight: f64,
-    pub use_subgraph: bool,
-    pub num_subgraphs: usize,
-    pub subgraph_w: usize,
-    pub subgraph_d: usize,
-    pub subgraph_m: usize,
-    pub subgraph_f: usize,
-    pub profile: bool,
-    pub topo_method: TopologyDistanceMethod,
-    pub ref_eqn: PathBuf,
-    pub merge_opt_efforts: usize,
-    pub last_global_opt: bool,
-    pub temp_flag: bool,
-}
-
-// -----------------------------------------------------------------
-// -                          主迭代重写函数                          -
-// -----------------------------------------------------------------
-pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {    
-    let total_start_time = Instant::now();
-    let mut stats = RewriteStats::default(); // 初始化统计信息的结构体
-
+pub fn work_base_init(config: &IterativeRewriteConfig) -> Result<()> {
     // ---------------------------- 0. 创建并清理工作目录  ----------------------------
     // 不要清理干净工作区，留下工作目录中的 best.v 和 ori.eqn 供后续使用
     println!("{} {:?}", "准备工作目录:".cyan(), config.work_dir);
@@ -271,6 +107,15 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
     }
     println!("{} {:?}", "工作目录已准备:".cyan(), config.work_dir);
     println!("{} {:?}", "读取初始 EQN 文件:".cyan(), config.input_eqn);
+    Ok(())
+}
+
+pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {    
+    let total_start_time = Instant::now();
+    let mut stats = RewriteStats::default(); // 初始化统计信息的结构体
+
+    // ---------------------------- 0. 创建并清理工作目录  ----------------------------
+    work_base_init(&config)?;
     // ---------------------------- 1. 读取初始电路.eqn ----------------------------
     let io_start = Instant::now();
     let circuit0_opt_path: PathBuf = config.work_dir.join("circuit0_opt.eqn");
@@ -288,8 +133,8 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
         
     // ---------------------------- 3. 初始化最佳成本 ----------------------------
     let mut best_cost = f64::MAX;    
+    let mut critic_cost_depth_in_best_cost = 0.0;
     let mut profile_records = Vec::<RewriteProfileRecord>::new();
-
     // ---------------------------- 4. 迭代循环 ----------------------------
     for outer_iter in 0..config.outer_iterations {    
         profile_records.push(RewriteProfileRecord::default()); // 为每轮迭代初始化一个记录
@@ -320,7 +165,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
                 
                 // ------------------------- 转换子图 -------------------------  
                 let convert_start = Instant::now();  
-                let abc_command = format!("read -m {}/subgraphs/subgraph_0.v; strash; write_eqn {}/subgraphs/subgraph_0.eqn", config.work_dir.display(), config.work_dir.display());  
+                let abc_command = format!("read -m {}/subgraphs/subgraph_0.v; write_eqn {}/subgraphs/subgraph_0.eqn", config.work_dir.display(), config.work_dir.display());  
                 call_abc_external_with_mode_with_command(&abc_command, None);  
                 let convert_elapsed = convert_start.elapsed();  
                 println!("  >> [统计] 转换子图eqn IO时间: {}", format!("{:?}", convert_elapsed).yellow());  
@@ -343,7 +188,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
                 config.use_subgraph = false; // 关闭子图模式，进行全图优化
                 // ------------------------- 转换全图 -------------------------  
                 let convert_start = Instant::now();  
-                let abc_command = format!("read -m {}/best.v; strash; write_eqn {}/circuit0_opt.eqn", config.work_dir.display(), config.work_dir.display());  
+                let abc_command = format!("read -m {}/best.v; write_eqn {}/circuit0_opt.eqn", config.work_dir.display(), config.work_dir.display());  
                 call_abc_external_with_mode_with_command(&abc_command, None);  
                 let convert_elapsed = convert_start.elapsed();  
                 println!("  >> [统计] 转换全图eqn IO时间: {}", format!("{:?}", convert_elapsed).yellow());  
@@ -415,38 +260,76 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
         } 
 
         // -----------------------------收集深度信息
+        let (mut aig_dept, mut expr_cost_depth, mut critic_path_cost_depth, mut critic_path_info) = (0, 0.0, 0.0, String::new());
         {
-            println!("{}", "计算改写后AIG深度...".cyan());   
-            let abc_command = format!("read -m {}/rewrite_result.v; strash; ps;", config.work_dir.display());  
+            println!("{}", "计算深度信息...".cyan());   
+            let csv_path = config.work_dir.join("path_samples.csv");
+            let abc_command = format!("read -m {}/rewrite_result.v; sample_critical_paths -N 50 {}; strash; ps;", config.work_dir.display(), csv_path.display());  
             match call_abc_external_with_mode_with_command(&abc_command, Some("get_aig_depth")) { 
                 Ok((_, depth_mesg)) => {  
-                    for line in depth_mesg.lines() {
-                        println!("  >> [网表深度] {}", line);
-                    }
+                    aig_dept = depth_mesg.trim().parse::<i32>().unwrap_or(0);
                 }  
                 Err(e) => {  
                     return Err(anyhow::anyhow!("ABC 获取AIG深度失败: {}", e));  
                 }  
             }  
 
-            println!("{}", "计算改写后表达式深度...".cyan());  
             // 读取 rewrite_result.v 转换为 temp.eqn，并转换为 e-graph 计算深度
             let temp_eqn_path = config.work_dir.join("temp_depth.eqn");  
-            let abc_command = format!("read -m {}/rewrite_result.v; strash; write_eqn {};", config.work_dir.display(), temp_eqn_path.display());  
+            let (temp_egraph, temp_root_ids, po_mapping);
+            let abc_command = format!("read -m {}/rewrite_result.v; write_eqn {};", config.work_dir.display(), temp_eqn_path.display());  
             match call_abc_external_with_mode_with_command(&abc_command, None) { 
                 Ok((_, _)) => {  
-                    let (temp_egraph, temp_root_ids) = read_eqn_to_egraph(&temp_eqn_path)      
-                        .context("读取 temp_depth.eqn 文件失败")?;  
-                    let temp_roots: Vec<Id> = temp_root_ids.iter().map(|&id| Id::from(id)).collect();  
-                    let expr_unit_depth = calculate_egraph_unit_depth(&temp_egraph, &temp_roots);  
-                    let expr_cost_depth = calculate_egraph_depth(&temp_egraph, &temp_roots);  
-                    println!("  >> [表达式深度] {}", expr_unit_depth.to_string().purple()); 
-                    println!("  >> [表达式加权深度] {}", expr_cost_depth.to_string().purple());    
+                    (temp_egraph, temp_root_ids, po_mapping) = read_eqn_to_egraph_with_po_mapping(&temp_eqn_path).context("读取 temp_depth.eqn 文件失败")?;
+                    let temp_roots: Vec<Id> = temp_root_ids.iter().map(|&id| Id::from(id)).collect();
+                    expr_cost_depth = calculate_egraph_depth(&temp_egraph, &temp_roots, &config);
                 }
                 Err(e) => {  
                     return Err(anyhow::anyhow!("ABC 获取表达式深度失败: {}", e));  
                 }  
             }
+
+            let abc_command = format!("read -m {}/rewrite_result.v; topo; stime -p;", config.work_dir.display());        
+            match call_abc_external_with_mode_with_command(&abc_command, Some("get_critic_sp_ep")) {       
+                Ok((_, sp_ep_str)) => {        
+                    // 解析关键路径起点和终点，例如: "pi001,po005"      
+                    let parts: Vec<&str> = sp_ep_str.trim().split(',').collect();      
+                    let start_name = parts[0].trim();      
+                    let end_name = parts[1].trim();      
+                    critic_path_info = format!("  >> [信息] 关键路径: {} -> {}", start_name, end_name);
+                    // 使用映射查找PO节点    
+                    let end_root = find_po_by_mapping(&po_mapping, end_name);    
+                    let start_leaf = find_leaf_by_name(&temp_egraph, start_name);    
+                    match (start_leaf, end_root) {      
+                        (Some(start_id), Some(end_id)) => {      
+                            critic_path_cost_depth = calculate_path_depth(&temp_egraph, start_id, end_id, &config);
+                        }      
+                        (None, Some(_)) => {      
+                            println!("  >> [警告] 未找到关键路径起点: {}", start_name);      
+                        }      
+                        (Some(_), None) => {      
+                            println!("  >> [警告] 未找到关键路径终点: {}", end_name);      
+                        }      
+                        (None, None) => {      
+                            println!("  >> [警告] 未找到关键路径起点和终点: {} -> {}", start_name, end_name);      
+                        }      
+                    }    
+                }      
+                Err(e) => {        
+                    return Err(anyhow::anyhow!("ABC 获取关键路径失败: {}", e));        
+                }        
+            }
+
+            // 集中打印深度信息
+            println!("  >> [信息] AIG 深度: {}", aig_dept.to_string().purple());
+            println!("  >> [信息] 表达式成本深度: {}", expr_cost_depth.to_string().purple());
+            println!("  >> [信息] 关键路径成本深度: {}", critic_path_cost_depth.to_string().purple());
+            println!("{}", critic_path_info);
+
+            // config.cost_agent.clear();
+            config.cost_agent.update_data_from_csv(csv_path.to_str().unwrap(), &temp_egraph, &po_mapping)?;
+            config.cost_agent.update_cost_model();
+            // config.cost_agent.print_history_data();
         }
 
 
@@ -470,13 +353,6 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
         // }
 
 
-        // -----------------------------TODO：在E-graph上找到关键路径的End Point（PO）所对应的根节点，以及关键路径的Start Point（PI）所对应的叶节点，统计从sp到ep的表达式深度
-        {
-            
-        }
-
-
-
         // ---------------------------- 4.4 更新时间记录器 ----------------------------
         stats.serialize_time += extract_timing.serialize;
         stats.extract_time += extract_timing.extract;
@@ -484,7 +360,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
         stats.rebuild_time += extract_timing.rebuild;
         // 更新profile记录
         profile_records[outer_iter].update_from_report(&rewrite_report); // 更新当前轮次的
-        profile_records[outer_iter].eqn_depth = calculate_egraph_depth(&extracted_egraph, &extracted_roots) as f64;
+        profile_records[outer_iter].eqn_depth = calculate_egraph_depth(&extracted_egraph, &extracted_roots, &config);
         profile_records[outer_iter].extracted_cost = current_cost;
         profile_records[outer_iter].ori_egraph_nodes = current_egraph.total_size();
         profile_records[outer_iter].ori_egraph_classes = current_egraph.number_of_classes();
@@ -500,15 +376,18 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
             let improv_msg;
             if best_cost == f64::MAX {
                 improv_msg = format!(
-                    "✓ 首次提取，成本: {:.2}",      
-                    current_cost    
+                    "✓ 首次提取，成本: {:.2}, 延迟-深度比: {:.2}",      
+                    current_cost,
+                    current_cost / critic_path_cost_depth as f64
                 );
             } else {        
                 improv_msg = format!(
-                    "✓ 改进: {:.2}% ({:.2} -> {:.2})",      
+                    "✓ 改进: {:.2}% ({:.2} /{:.2}) -> {:.2} /{:.2})",      
                     (best_cost - current_cost) / best_cost * 100.0,    
                     best_cost,    
-                    current_cost    
+                    critic_cost_depth_in_best_cost as f64 / best_cost,
+                    current_cost,
+                    critic_path_cost_depth as f64 / current_cost
                 );
             }
             println!("{}", improv_msg.green().bold());    
@@ -528,6 +407,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
             }
             // 更新最佳结果
             best_cost = current_cost;  
+            critic_cost_depth_in_best_cost = critic_path_cost_depth;
             // 这里仅仅当全图改写的时候复用current_egraph和current_roots，子图改写会在下一轮重新读取拆分的子图
             current_egraph = extracted_egraph;  
             current_roots = extracted_roots;  
@@ -538,10 +418,12 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
             );    
         } else {    
             let degen_msg = format!(
-                "✗ 退化: {:.2}% ({:.2} -> {:.2})",      
+                "✗ 退化: {:.2}% ({:.2} /{:.2}) -> {:.2} /{:.2})",      
                 (current_cost - best_cost) / best_cost * 100.0,    
                 best_cost,    
-                current_cost    
+                critic_cost_depth_in_best_cost as f64 / best_cost,
+                current_cost,
+                critic_path_cost_depth as f64 / current_cost
             );
             println!("{}", degen_msg.red());    
         }    
@@ -567,7 +449,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
     println!("{:-<20}-+-{:-<20}", "", "");    
     println!("{:<20} | {}", "总运行时间", format!("{:?}", total_duration).green().bold());
     // ---------------------------- 6.1 将stats保存为csv文件，使用时间戳命名 ----------------------------    
-    save_profile_records(&profile_records, &config.work_dir).context("保存 Profile 记录失败")?;
+    // save_profile_records(&profile_records, &config.work_dir).context("保存 Profile 记录失败")?;
 
     println!("{}", "\n迭代式重写-提取流程完成".green());    
     // 打印，所有规则的总禁用次数
@@ -674,7 +556,6 @@ pub fn save_profile_records(
 // -----------------------------------------------------------------
 // -                          饱和阶段函数                          -
 // -----------------------------------------------------------------
-
 pub fn saturate_circuit(
     egraph: &egg::EGraph<Prop, ()>,
     roots: &[Id],
@@ -695,8 +576,8 @@ pub fn saturate_circuit(
         .with_iter_limit(config.saturate_times)
         .with_node_limit(real_node_limit)
         .with_scheduler(BackoffScheduler::default()  
-        .with_initial_match_limit(10000000)
-        .with_ban_length(0));      
+        .with_initial_match_limit(1000)
+        .with_ban_length(5));      
 
     runner.roots = roots.to_vec();
     // [统计] 重写时间
@@ -718,6 +599,38 @@ pub fn saturate_circuit(
 // -----------------------------------------------------------------
 // -                          萃取阶段函数                          -
 // -----------------------------------------------------------------
+
+/// 辅助函数：调用提取器  
+fn extract_result_par(
+    extractor: &Arc<dyn Extractor + Send + Sync>,
+    egraph: &egraph_serialize::EGraph,
+    root_eclasses: &[ClassId],
+    cost_function: &str,
+    random_prob: f64,
+    num_samples: u32,
+    total_iters: usize, 
+    eqn_path: &str,  
+) -> ExtractionResult {
+    extractor.extract_par(
+        egraph,
+        root_eclasses,
+        cost_function,
+        random_prob,
+        num_samples,
+        total_iters,  
+        eqn_path, 
+    ) 
+}
+/// 辅助函数: 同步提取 (用于 FasterGreedyDagExtractor)  
+fn extract_result(  
+    extractor: &Box<dyn Extractor>,  
+    egraph: &egraph_serialize::EGraph,
+    root_eclasses: &[ClassId],  
+    cost_function: &str,  
+) -> ExtractionResult {  
+    extractor.extract(egraph, root_eclasses, cost_function, 0.0)  
+}
+
 pub fn extract_best_circuit(  
     egraph: &egg::EGraph<Prop, ()>,  
     roots: &[Id],  
@@ -727,7 +640,7 @@ pub fn extract_best_circuit(
       
     // 1. 序列化 E-graph  
     let (serialized_egraph, root_eclasses, serialize_time) =  
-        serialize_egraph_with_costs_fast_json(egraph, roots)?;  
+        serialize_egraph_with_costs_fast_json(egraph, roots, config)?;  
     
     // 2. 执行提取  
     let (extraction_result, extract_time, synthesis_time) =    
@@ -761,6 +674,7 @@ pub fn extract_best_circuit(
 pub fn serialize_egraph_with_costs_fast_json(
     egraph: &egg::EGraph<Prop, ()>,
     roots: &[Id],
+    config: &IterativeRewriteConfig,
 ) -> Result<(egraph_serialize::EGraph, Vec<ClassId>, Duration)> {
     let start_total = Instant::now();
     use egraph_serialize::*;
@@ -806,12 +720,7 @@ pub fn serialize_egraph_with_costs_fast_json(
 
                 // 【关键优化点】在此处直接计算 Cost！
                 // 利用已经生成的 op_str，不需要再次 match 或遍历
-                let cost_val = match op_str.as_str() {
-                    "+" => 3.0,
-                    "!" => 2.0,
-                    "*" => 4.0,
-                    _ => 1.0, // 默认值 (你可以改为 node.cost 如果 egg node 有 cost)
-                };
+                let cost_val = config.cost_agent.get_cost_by_name(&op_str);
 
                 let serialized_node = Node {
                     op: op_str, 
@@ -1024,256 +933,3 @@ fn perform_synthesis_task(
     Ok(synthesis_start.elapsed())  
 }
 
-pub fn read_eqn_to_egraph(eqn_path: &PathBuf) -> Result<(egg::EGraph<Prop, ()>, Vec<usize>)> {  
-    preprocess_file_concat(&eqn_path.to_string_lossy())?;  
-    preprocess_file_order(&eqn_path.to_string_lossy())?;  
-    let (root_id, _input_vec_id, _input_vec_symbol) = process_file(&eqn_path.to_string_lossy());  
-    let json_file = eqn_path.with_extension("eqn.json");  
-    let modified_json_file = process_json_prop(&json_file);  
-    let converted_json_data = std::fs::read_to_string(&modified_json_file)?;  
-    let mut egraph: egg::EGraph<Prop, ()> = serde_json::from_str(&converted_json_data)?;  
-    egraph.rebuild();  
-    let root_ids = vec![root_id.into()];  
-    Ok((egraph, root_ids))  
-}
-
-/// 从提取结果重建 E-graph, 以便下一轮改写
-fn rebuild_egraph(  
-    extraction_result: &ExtractionResult,  
-    serialized_egraph: &egraph_serialize::EGraph,  
-    root_eclasses: &[ClassId],  
-) -> Result<(egg::EGraph<Prop, ()>, Vec<Id>, Duration)> {  
-    let start = Instant::now();  
-      
-    let (extracted_egraph, extracted_roots) = rebuild_egraph_from_extraction(  
-        extraction_result,  
-        serialized_egraph,  
-        root_eclasses,  
-    )?;  
-      
-    let duration = start.elapsed();  
-    println!("  >> [统计] 图重建耗时: {}", format!("{:?}", duration).yellow());  
-      
-    info!(  
-        "重建 e-graph 完成，节点数: {}, 等价类数: {}",  
-        extracted_egraph.total_size(),  
-        extracted_egraph.number_of_classes()  
-    );  
-      
-    Ok((extracted_egraph, extracted_roots, duration))  
-}
-
-fn rebuild_egraph_from_extraction(  
-    extraction_result: &extraction_gym::extract::ExtractionResult,  
-    serialized_egraph: &egraph_serialize::EGraph,  
-    root_eclasses: &[egraph_serialize::ClassId],  
-) -> Result<(egg::EGraph<Prop, ()>, Vec<Id>)> {  
-    use std::collections::HashMap;  
-    use egraph_serialize::{ClassId, NodeId};  
-    let mut new_egraph: egg::EGraph<Prop, ()> = egg::EGraph::default().with_explanations_enabled();  
-    let mut class_id_map: HashMap<ClassId, Id> = HashMap::new();  
-    fn process_node(  
-        node_id: &NodeId,  
-        serialized_egraph: &egraph_serialize::EGraph,  
-        extraction_result: &extraction_gym::extract::ExtractionResult,  
-        new_egraph: &mut egg::EGraph<Prop, ()>,  
-        class_id_map: &mut HashMap<ClassId, Id>,  
-    ) -> Result<Id> {  
-        let node = &serialized_egraph[node_id];  
-        let class_id = &node.eclass;  
-        if let Some(&existing_id) = class_id_map.get(class_id) {  
-            return Ok(existing_id);  
-        }  
-        let mut child_ids = Vec::new();  
-        for child_node_id in &node.children {  
-            let child_class_id = &serialized_egraph[child_node_id].eclass;  
-            let chosen_child_node_id = extraction_result.choices.get(child_class_id)  
-                .ok_or_else(|| anyhow::anyhow!("Missing choice for class {:?}", child_class_id))?;  
-            let child_id = process_node(  
-                chosen_child_node_id,  
-                serialized_egraph,  
-                extraction_result,  
-                new_egraph,  
-                class_id_map,  
-            )?;  
-            child_ids.push(child_id);  
-        }  
-        let prop_node = parse_node_to_prop(&node.op, &child_ids)?;  
-        let new_id = new_egraph.add(prop_node);  
-        class_id_map.insert(class_id.clone(), new_id);  
-        Ok(new_id)  
-    }  
-    let mut new_roots = Vec::new();  
-    for root_class_id in root_eclasses {  
-        let chosen_root_node_id = extraction_result.choices.get(root_class_id)  
-            .ok_or_else(|| anyhow::anyhow!("Missing choice for root class {:?}", root_class_id))?;  
-        let root_id = process_node(  
-            chosen_root_node_id,  
-            serialized_egraph,  
-            extraction_result,  
-            &mut new_egraph,  
-            &mut class_id_map,  
-        )?;  
-        new_roots.push(root_id);  
-    }  
-    new_egraph.rebuild();  
-    Ok((new_egraph, new_roots))  
-}  
-  
-pub fn parse_node_to_prop(op: &str, children: &[Id]) -> Result<Prop> {  
-    use e_rewriter::utils::language::Prop;  
-    match op {  
-        "true" => Ok(Prop::Bool(true)),  
-        "false" => Ok(Prop::Bool(false)),  
-        "*" if children.len() == 2 => Ok(Prop::And([children[0], children[1]])),  
-        "!" if children.len() == 1 => Ok(Prop::Not(children[0])),  
-        "+" if children.len() == 2 => Ok(Prop::Or([children[0], children[1]])),  
-        "->" if children.len() == 2 => Ok(Prop::Implies([children[0], children[1]])),  
-        "let" if children.len() == 2 => Ok(Prop::Let([children[0], children[1]])),  
-        "&" if children.len() == 2 => Ok(Prop::Concat([children[0], children[1]])),  
-        "root" if children.len() == 2 => Ok(Prop::Rooting([children[0], children[1]])),  
-        _ if children.is_empty() => {  
-            Ok(Prop::Symbol(op.into()))  
-        }  
-        _ => Err(anyhow::anyhow!("Unknown operator: {} with {} children", op, children.len())),  
-    }  
-}
-
-
-pub fn calculate_egraph_depth(egraph: &egg::EGraph<Prop, ()>, roots: &[Id]) -> usize 
-{
-    let mut depths = HashMap::new();
-    let mut max_overall_depth = 0;
-
-    // 内部递归函数
-    fn compute_depth(
-        egraph: &egg::EGraph<Prop, ()>,
-        id: Id,
-        depths: &mut HashMap<Id, usize>,
-    ) -> usize 
-    {
-        // 1. 获取规范化的 ID (Canonical Id)
-        let id = egraph.find(id);
-
-        // 2. 记忆化检查 (Memoization)
-        if let Some(&depth) = depths.get(&id) {
-            return depth;
-        }
-
-        let class = &egraph[id];
-        // 【关键点 1】初始化为 0，因为我们要找最大值
-        let mut max_eclass_depth = 0;
-
-        // 3. 遍历该 E-class 中的所有等价节点
-        for node in &class.nodes {
-            // 计算当前节点的深度
-            let node_depth = if node.children().is_empty() {
-                // 叶子节点深度为 叶子节点成本
-                match node {
-                    Prop::And(_) => 4,
-                    Prop::Or(_) => 3,
-                    Prop::Not(_) => 2,
-                    Prop::Implies(_) => 1,
-                    Prop::Let(_) => 1,
-                    Prop::Concat(_) => 1,
-                    Prop::Rooting(_) => 1,
-                    Prop::Bool(_) => 1,
-                    Prop::Symbol(_) => 1,
-                }
-            } else {
-                let mut max_child_depth = 0;
-                // 遍历子节点，找出子节点中最深的那个
-                for &child_id in node.children() {
-                    let child_depth = compute_depth(egraph, child_id, depths);
-                    max_child_depth = max_child_depth.max(child_depth);
-                }
-                // max_child_depth + cost of current node
-                max_child_depth +  // 当前层 + 成本 node.cost as usize
-                    match node {
-                        Prop::And(_) => 4,
-                        Prop::Or(_) => 3,
-                        Prop::Not(_) => 2,
-                        Prop::Implies(_) => 1,
-                        Prop::Let(_) => 1,
-                        Prop::Concat(_) => 1,
-                        Prop::Rooting(_) => 1,
-                        Prop::Bool(_) => 1,
-                        Prop::Symbol(_) => 1,
-                    }
-            };
-
-            // 【关键点 2】在同一个等价类中，取所有写法中 **最深** 的那个
-            max_eclass_depth = max_eclass_depth.max(node_depth);
-        }
-
-        // 4. 存入缓存并返回
-        depths.insert(id, max_eclass_depth);
-        max_eclass_depth
-    }
-
-    // 遍历所有根节点，取最大值
-    for &root in roots {
-        let depth = compute_depth(egraph, root, &mut depths);
-        max_overall_depth = max_overall_depth.max(depth);
-    }
-
-    max_overall_depth
-}
-
-
-pub fn calculate_egraph_unit_depth(egraph: &egg::EGraph<Prop, ()>, roots: &[Id]) -> usize 
-{
-    let mut depths = HashMap::new();
-    let mut max_overall_depth = 0;
-
-    // 内部递归函数
-    fn compute_depth(
-        egraph: &egg::EGraph<Prop, ()>,
-        id: Id,
-        depths: &mut HashMap<Id, usize>,
-    ) -> usize 
-    {
-        // 1. 获取规范化的 ID (Canonical Id)
-        let id = egraph.find(id);
-
-        // 2. 记忆化检查 (Memoization)
-        if let Some(&depth) = depths.get(&id) {
-            return depth;
-        }
-
-        let class = &egraph[id];
-        // 【关键点 1】初始化为 0，因为我们要找最大值
-        let mut max_eclass_depth = 0;
-
-        // 3. 遍历该 E-class 中的所有等价节点
-        for node in &class.nodes {
-            // 计算当前节点的深度
-            let node_depth = if node.children().is_empty() {
-                1 // 叶子节点深度为 1
-            } else {
-                let mut max_child_depth = 0;
-                // 遍历子节点，找出子节点中最深的那个
-                for &child_id in node.children() {
-                    let child_depth = compute_depth(egraph, child_id, depths);
-                    max_child_depth = max_child_depth.max(child_depth);
-                }
-                max_child_depth + 1 // 当前层 + 1
-            };
-
-            // 【关键点 2】在同一个等价类中，取所有写法中 **最深** 的那个
-            max_eclass_depth = max_eclass_depth.max(node_depth);
-        }
-
-        // 4. 存入缓存并返回
-        depths.insert(id, max_eclass_depth);
-        max_eclass_depth
-    }
-
-    // 遍历所有根节点，取最大值
-    for &root in roots {
-        let depth = compute_depth(egraph, root, &mut depths);
-        max_overall_depth = max_overall_depth.max(depth);
-    }
-
-    max_overall_depth
-}

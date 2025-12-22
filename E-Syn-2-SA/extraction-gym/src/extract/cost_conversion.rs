@@ -145,12 +145,17 @@ pub fn call_abc_external_with_mode_with_command(
             Some(depth_res) => Ok((0.0, depth_res)),
             None => Err("failed to parse depth check".into()),
         },
+        Some("get_critic_sp_ep") => match parse_critic_sp_ep(&stdout) {
+            Some(critic_sp_ep) => Ok((0.0, critic_sp_ep)),
+            None => Err("failed to parse critical paths startpoint and endpoint".into()),
+        },
         _ => {
             // mode 为 None 或其他值时，不提取指标
             Ok((0.0, String::new()))
         }
     }
 }
+
 
 pub fn call_abc(eqn_content: &str) -> Result<f32, Box<dyn std::error::Error>> {
     let mut temp_file = NamedTempFile::new()?;
@@ -279,6 +284,22 @@ pub fn parse_cec_check(text: &str) -> Option<String> {
         Some("No".to_string())
     }
 }
+
+pub fn parse_critic_sp_ep(text: &str) -> Option<String> {
+    // Start-point = pi131.  End-point = po088.
+    let re = Regex::new(r"Start-point\s*=\s*(\S+)\.\s*End-point\s*=\s*(\S+)\.").ok()?;
+    if let Some(caps) = re.captures(text) {
+        if let (Some(start), Some(end)) = (caps.get(1), caps.get(2)) {
+            return Some(format!(
+                "{},{}",
+                start.as_str(),
+                end.as_str()
+            ));
+        }
+    }
+    None
+}
+
 
 pub fn call_abc_ml(eqn_content: &str) -> Result<(), Box<dyn Error>> {
     let mut temp_file = NamedTempFile::new()?;

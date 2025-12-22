@@ -20,6 +20,7 @@ use std::io::{BufWriter, Write};
 use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
+use std::collections::{VecDeque};
 
 // use crate::ConstantFold;
 use crate::Prop;
@@ -386,139 +387,477 @@ pub fn process_file(file_name: &str) -> (egg::Id, Vec<Id>, i32) {
     (last_element, input_id, one_out_sig)
 }
 
-// pub fn process_file_new(file_name: &str) -> (egg::EGraph<Prop,ConstantFold>,egg::Id, Vec<Id>, i32) {
-//     let file = File::open(file_name).expect("Unable to open the eqn file");
-//     let reader = BufReader::new(file);
-//     let mut egraph: egg::EGraph<Prop,ConstantFold > = EGraph::default();
-//     let mut vars = HashMap::new();
-//     let mut out = HashMap::new();
-//     let mut count_out = 0;
-//     let mut id2concat = Vec::new();
-//     let mut input_id: Vec<Id> = Vec::new();
-//     let mut one_out_sig = 0;
-//     fn string_to_unique_id(s: &str) -> u64 {
-//         let mut hasher = DefaultHasher::new();
-//         s.hash(&mut hasher);
-//         hasher.finish()
-//     }
 
-//     let id0 = egraph.add(Prop::from_op("false",vec![]).expect("REASON"));
-//     vars.insert("0".to_string(), id0);
-//     let id1 = egraph.add(Prop::from_op("true",vec![]).expect("REASON"));
-//     vars.insert("1".to_string(), id1);
-//     for line in reader.lines() {
-//         let line = line.expect("Unable to read line");
-//         let line = line.trim().trim_end_matches(';');
-//         //print!("line:  {}\n",line);
-//         if line.starts_with('#') || line.is_empty() {
-//             continue;
-//         } else if line.starts_with("INORDER") {
-//             let inputs = line.trim_start_matches("INORDER = ").split_whitespace();
-//             for input in inputs {
-//                 let id = egraph.add(Prop::from_op(input, vec![]).expect("REASON"));
-//                 vars.insert(input.to_string(), id);
-//                 input_id.push(id);
-//             }
-//         } else if line.starts_with("OUTORDER") {
-//             let output = line.trim_start_matches("OUTORDER = ").trim();
-//             for output in output.split_whitespace() {
-//                 let id_u64 = string_to_unique_id(output);
-//                 out.insert(output.to_string(), id_u64);
-//             }
-//         } else {
-//             let parts: Vec<&str> = line.split('=').map(str::trim).collect();
-//             let left = parts[0];
-//             let right = parts[1];
-//             // print!("right {}\n",right);
-//             let id = if right.contains('+') {
-//                 let operands: Vec<&str> = right.split('+').map(str::trim).collect();
-//                 let lhs = if operands[0].starts_with('!') {
-//                     let var = &operands[0][1..];
-//                     let id = vars[var];
-//                     egraph.add(Prop::from_op("!", vec![id]).expect("REASON"))
-//                 } else {
-//                     vars[operands[0]]
-//                 };
-//                 let rhs = if operands[1].starts_with('!') {
-//                     let var = &operands[1][1..];
-//                     let id = vars[var];
-//                     egraph.add(Prop::from_op("!", vec![id]).expect("REASON"))
-//                 } else {
-//                     vars[operands[1]]
-//                 };
-//                 egraph.add(Prop::from_op("+", vec![lhs, rhs]).expect("REASON"))
-//             } else if right.contains('*') {
-//                 let operands: Vec<&str> = right.split('*').map(str::trim).collect();
-//                 let lhs = if operands[0].starts_with('!') {
-//                     let var = &operands[0][1..];
-//                     let id = vars[var];
-//                     egraph.add(Prop::from_op("!", vec![id]).expect("REASON"))
-//                 } else {
-//                     vars[operands[0]]
-//                 };
-//                 let rhs = if operands[1].starts_with('!') {
-//                     let var = &operands[1][1..];
-//                     let id = vars[var];
-//                     egraph.add(Prop::from_op("!", vec![id]).expect("REASON"))
-//                 } else {
-//                     vars[operands[1]]
-//                 };
+pub fn process_file_with_po_mapping(file_name: &str) -> (egg::Id, Vec<Id>, i32, HashMap<String, Id>) {  
+    let file = File::open(file_name).expect("Unable to open the eqn file");  
+    let reader = BufReader::new(file);  
+    let mut egraph: egg::EGraph<SymbolLang, ()> = EGraph::default();  
+    let mut vars = HashMap::new();  
+    let mut out = HashMap::new();  
+    let mut count_out = 0;  
+    let mut id2concat = Vec::new();  
+    let mut input_id: Vec<Id> = Vec::new();  
+    let mut one_out_sig = 0;  
+    let mut po_mapping = HashMap::new(); // 新增：PO名称到ID的映射  
+    fn string_to_unique_id(s: &str) -> u64 {  
+        let mut hasher = DefaultHasher::new();  
+        s.hash(&mut hasher);  
+        hasher.finish()  
+    }  
+  
+    let id0 = egraph.add(SymbolLang::leaf("0"));  
+    vars.insert("0".to_string(), id0);  
+    let id1 = egraph.add(SymbolLang::leaf("1"));  
+    vars.insert("1".to_string(), id1);  
+      
+    for line in reader.lines() {  
+        let line = line.expect("Unable to read line");  
+        let line = line.trim().trim_end_matches(';');  
+        if line.starts_with('#') || line.is_empty() {  
+            continue;  
+        } else if line.starts_with("INORDER") {  
+            let inputs = line.trim_start_matches("INORDER = ").split_whitespace();  
+            for input in inputs {  
+                let id = egraph.add(SymbolLang::leaf(input));  
+                vars.insert(input.to_string(), id);  
+                input_id.push(id);  
+            }  
+        } else if line.starts_with("OUTORDER") {  
+            let output = line.trim_start_matches("OUTORDER = ").trim();  
+            for output in output.split_whitespace() {  
+                let id_u64 = string_to_unique_id(output);  
+                out.insert(output.to_string(), id_u64);  
+            }  
+        } else {  
+            let parts: Vec<&str> = line.split('=').map(str::trim).collect();  
+            let left = parts[0];  
+            let right = parts[1];   // 触发错误
+              
+            let id = if right.contains('+') {  
+                let operands: Vec<&str> = right.split('+').map(str::trim).collect();  
+                let lhs = if operands[0].starts_with('!') {  
+                    let var = &operands[0][1..];  
+                    let id = vars[var];  
+                    egraph.add(SymbolLang::new("Not", vec![id]))  
+                } else {  
+                    vars[operands[0]]  
+                };  
+                let rhs = if operands[1].starts_with('!') {  
+                    let var = &operands[1][1..];  
+                    let id = vars[var];  
+                    egraph.add(SymbolLang::new("Not", vec![id]))  
+                } else {  
+                    vars[operands[1]]  
+                };  
+                egraph.add(SymbolLang::new("Or", vec![lhs, rhs]))  
+            } else if right.contains('*') {  
+                let operands: Vec<&str> = right.split('*').map(str::trim).collect();  
+                let lhs = if operands[0].starts_with('!') {  
+                    let var = &operands[0][1..];  
+                    let id = vars[var];  
+                    egraph.add(SymbolLang::new("Not", vec![id]))  
+                } else {  
+                    vars[operands[0]]  
+                };  
+                let rhs = if operands[1].starts_with('!') {  
+                    let var = &operands[1][1..];  
+                    let id = vars[var];  
+                    egraph.add(SymbolLang::new("Not", vec![id]))  
+                } else {  
+                    vars[operands[1]]  
+                };  
+                egraph.add(SymbolLang::new("And", vec![lhs, rhs]))  
+            } else if right.starts_with('!') {  
+                let var = &right[1..];  
+                let id = vars[var];  
+                egraph.add(SymbolLang::new("Not", vec![id]))  
+            } else {  
+                vars[right]  
+            };  
+  
+            // 关键修改：当节点是PO时，记录映射关系  
+            if out.contains_key(left) {  
+                id2concat.push(id);  
+                count_out += 1;  
+                po_mapping.insert(left.to_string(), id); // 新增：记录PO名称到实际ID的映射  
+            }  
+            vars.insert(left.to_string(), id);  
+        }  
+    }  
+  
+    let mut concat = Vec::new();  
+  
+    for i in 0..count_out - 1 {  
+        if i == 0 {  
+            let id = egraph.add(SymbolLang::new(  
+                "Concat",  
+                vec![id2concat[i as usize], id2concat[(i + 1) as usize]],  
+            ));  
+            concat.push(id);  
+        } else {  
+            let id = egraph.add(SymbolLang::new(  
+                "Concat",  
+                vec![concat[(i - 1) as usize], id2concat[(i + 1) as usize]],  
+            ));  
+            concat.push(id);  
+        }  
+    }  
+      
+    let last_element: Id = if let Some(element) = concat.pop() {  
+        element  
+    } else {  
+        one_out_sig = 1;  
+        let id: Id = id2concat.pop().unwrap().into();  
+        vars.insert(out.keys().next().unwrap().to_string(), id.into());  
+        id  
+    };  
+      
+    egraph.rebuild();  
+    let json_str = serde_json::to_string_pretty(&egraph).unwrap();  
+  
+    let output_dir = Path::new(file_name).parent().unwrap_or(Path::new(""));  
+    let output_file = format!(  
+        "{}.json",  
+        PathBuf::from(file_name)  
+            .file_name()  
+            .unwrap()  
+            .to_string_lossy()  
+    );  
+    let output_path = output_dir.join(output_file);  
+    fs::write(output_path, json_str).expect("Failed to write JSON file");  
+      
+    (last_element, input_id, one_out_sig, po_mapping) // 新增：返回PO映射  
+}
 
-//                 egraph.add(Prop::from_op("*", vec![lhs, rhs]).expect("REASON"))
-//             } else if right.starts_with('!') {
-//                 let var = &right[1..];
-//                 let id = vars[var];
-//                 egraph.add(Prop::from_op("!", vec![id]).expect("REASON"))
-//             } else {
-//                 vars[right]
-//             };
+// -----------------------------process eqn full version begin------------------------------------
+// 定义简单的 Token 类型
+#[derive(Debug, Clone, PartialEq)]
+enum Token {
+    Var(String),
+    Op(char), // *, +, !
+    LParen,   // (
+    RParen,   // )
+}
 
-//             if out.contains_key(left) {
-//                 id2concat.push(id);
-//                 count_out += 1;
-//             }
-//             vars.insert(left.to_string(), id);
-//         }
-//     }
+/// 辅助函数：分词器 (Tokenizer)
+/// 将 "(!a + b)" 解析为 Tokens
+fn tokenize(expr: &str) -> Vec<Token> {
+    let mut tokens = Vec::new();
+    let mut chars = expr.chars().peekable();
 
-//     let mut concat = Vec::new();
+    while let Some(&c) = chars.peek() {
+        match c {
+            ' ' | '\t' | '\r' | '\n' => {
+                chars.next(); // 跳过空白
+            }
+            '(' => {
+                tokens.push(Token::LParen);
+                chars.next();
+            }
+            ')' => {
+                tokens.push(Token::RParen);
+                chars.next();
+            }
+            '*' | '+' | '!' => {
+                tokens.push(Token::Op(c));
+                chars.next();
+            }
+            _ => {
+                // 读取变量名 (字母、数字、下划线、或者是带方括号的索引如 a[0])
+                if c.is_alphanumeric() || c == '_' || c == '[' || c == ']' {
+                    let mut ident = String::new();
+                    while let Some(&next_c) = chars.peek() {
+                        if next_c.is_alphanumeric() || next_c == '_' || next_c == '[' || next_c == ']' {
+                            ident.push(next_c);
+                            chars.next();
+                        } else {
+                            break;
+                        }
+                    }
+                    if !ident.is_empty() {
+                        tokens.push(Token::Var(ident));
+                    }
+                } else {
+                    // 遇到未知字符，直接跳过或 panic，这里选择跳过
+                    chars.next();
+                }
+            }
+        }
+    }
+    tokens
+}
 
-//     for i in 0..count_out - 1 {
-//         if i == 0 {
+/// 辅助函数：从后缀表达式构建 EGraph 节点
+fn build_expression(
+    egraph: &mut EGraph<SymbolLang, ()>,
+    vars: &mut HashMap<String, Id>,
+    rpn_queue: VecDeque<Token>,
+) -> Id {
+    let mut stack: Vec<Id> = Vec::new();
 
-//             let id = egraph.add(Prop::from_op("&", vec![id2concat[i as usize], id2concat[(i + 1) as usize]]).expect("REASON"));
-//             concat.push(id);
-//         } else {
-//             let id = egraph.add(Prop::from_op("&", vec![concat[(i - 1) as usize], id2concat[(i + 1) as usize]]).expect("REASON"));
-//             concat.push(id);
-//         }
-//     }
-//     let last_element: Id = if let Some(element) = concat.pop() {
-//         element
-//     } else {
-//         one_out_sig = 1;
-//         let id: Id = id2concat.pop().unwrap().into();
-//         vars.insert(out.keys().next().unwrap().to_string(), id.into());
-//         println!("one_out_id: {}", id) ;
-//         id
-//         //print id
+    for token in rpn_queue {
+        match token {
+            Token::Var(name) => {
+                // 如果是变量，查找或创建 Leaf
+                if let Some(&id) = vars.get(&name) {
+                    stack.push(id);
+                } else {
+                    // 如果变量未定义（可能是常数或前序未定义的中间变量），则新建
+                    // 注意：按照逻辑综合，变量通常应该已定义。这里做防御性处理。
+                    let id = egraph.add(SymbolLang::leaf(name.clone()));
+                    vars.insert(name, id);
+                    stack.push(id);
+                }
+            }
+            Token::Op(op) => {
+                match op {
+                    '!' => {
+                        // 一元运算符
+                        let child = stack.pop().expect("Stack underflow for NOT (!)");
+                        let id = egraph.add(SymbolLang::new("Not", vec![child]));
+                        stack.push(id);
+                    }
+                    '*' => {
+                        // 二元运算符 AND
+                        let right = stack.pop().expect("Stack underflow for AND (*)");
+                        let left = stack.pop().expect("Stack underflow for AND (*)");
+                        let id = egraph.add(SymbolLang::new("And", vec![left, right]));
+                        stack.push(id);
+                    }
+                    '+' => {
+                        // 二元运算符 OR
+                        let right = stack.pop().expect("Stack underflow for OR (+)");
+                        let left = stack.pop().expect("Stack underflow for OR (+)");
+                        let id = egraph.add(SymbolLang::new("Or", vec![left, right]));
+                        stack.push(id);
+                    }
+                    _ => panic!("Unknown operator in RPN phase"),
+                }
+            }
+            _ => panic!("Unexpected parenthesis in RPN phase"),
+        }
+    }
 
-//     };
-//     egraph.rebuild();
-//     let json_str = serde_json::to_string_pretty(&egraph).unwrap();
+    stack.pop().expect("Empty expression result")
+}
 
-//     let output_dir = Path::new(file_name).parent().unwrap_or(Path::new(""));
-//     let output_file = format!(
-//         "{}.json",
-//         PathBuf::from(file_name)
-//             .file_name()
-//             .unwrap()
-//             .to_string_lossy()
-//     );
-//     let output_path = output_dir.join(output_file);
-//     fs::write(output_path, json_str).expect("Failed to write JSON file");
-//     (egraph,last_element, input_id, one_out_sig)
-// }
+/// 核心解析函数
+fn parse_assignment(
+    line: &str,
+    egraph: &mut EGraph<SymbolLang, ()>,
+    vars: &mut HashMap<String, Id>,
+) -> (String, Id) {
+    let parts: Vec<&str> = line.split('=').map(|s| s.trim()).collect();
+    let left_var = parts[0].to_string();
+    let right_expr = parts[1].trim_end_matches(';'); // 去掉分号
+
+    // 1. Tokenize
+    let tokens = tokenize(right_expr);
+
+    // 2. Shunting-yard Algorithm (Infix -> RPN)
+    let mut output_queue: VecDeque<Token> = VecDeque::new();
+    let mut op_stack: Vec<Token> = Vec::new();
+
+    // 优先级映射
+    let precedence = |op: char| -> i32 {
+        match op {
+            '!' => 3, // Not 最高
+            '*' => 2, // And 中等
+            '+' => 1, // Or 最低
+            _ => 0,
+        }
+    };
+
+    for token in tokens {
+        match token {
+            Token::Var(_) => output_queue.push_back(token),
+            Token::Op(op) => {
+                while let Some(top) = op_stack.last() {
+                    if let Token::Op(top_op) = top {
+                        // 如果栈顶优先级 >= 当前优先级，则弹出栈顶到输出
+                        // 注意：'!' 是右结合的（一元），通常不需要弹出同优先级的 '!'，
+                        // 但在这里简化处理，因为 '!' 是一元，紧跟变量，通常直接压栈即可。
+                        // 二元运算符是左结合的。
+                        if precedence(*top_op) >= precedence(op) && op != '!' { 
+                             output_queue.push_back(op_stack.pop().unwrap());
+                        } else {
+                            break;
+                        }
+                    } else {
+                        break;
+                    }
+                }
+                op_stack.push(Token::Op(op));
+            }
+            Token::LParen => op_stack.push(Token::LParen),
+            Token::RParen => {
+                // 弹出直到遇到左括号
+                while let Some(top) = op_stack.pop() {
+                    if top == Token::LParen {
+                        break;
+                    }
+                    output_queue.push_back(top);
+                }
+            }
+        }
+    }
+    // 弹出栈中剩余的操作符
+    while let Some(op) = op_stack.pop() {
+        if op == Token::LParen {
+            panic!("Mismatched parentheses");
+        }
+        output_queue.push_back(op);
+    }
+
+    // 3. 构建 EGraph
+    let root_id = build_expression(egraph, vars, output_queue);
+    
+    // 更新左值对应的 ID
+    vars.insert(left_var.clone(), root_id);
+    
+    (left_var, root_id)
+}
+
+pub fn process_file_with_po_mapping_full(
+    file_name: &str,
+) -> (egg::Id, Vec<Id>, i32, HashMap<String, Id>) {
+    let file = File::open(file_name).expect("Unable to open the eqn file");
+    let reader = BufReader::new(file);
+    let mut egraph: EGraph<SymbolLang, ()> = EGraph::default();
+    
+    // 核心存储
+    let mut vars: HashMap<String, Id> = HashMap::new();
+    let mut out_vars: HashMap<String, u64> = HashMap::new(); // 记录哪些是 PO
+    let mut po_mapping: HashMap<String, Id> = HashMap::new(); // 结果 PO Map
+    let mut input_id: Vec<Id> = Vec::new();
+    let mut id2concat: Vec<Id> = Vec::new(); // 按照 OUTORDER 顺序存储输出 ID
+    
+    // 初始化常量
+    let id0 = egraph.add(SymbolLang::leaf("0"));
+    vars.insert("0".to_string(), id0);
+    let id1 = egraph.add(SymbolLang::leaf("1"));
+    vars.insert("1".to_string(), id1);
+
+    // 1. 第一遍扫描：处理声明和逻辑
+    let lines: Vec<String> = reader.lines().map(|l| l.unwrap()).collect();
+    
+    // 先解析 INORDER 和 OUTORDER (通常在文件头部)
+    for line in &lines {
+        let line = line.trim();
+        if line.starts_with('#') || line.is_empty() { continue; }
+        
+        if line.starts_with("INORDER") {
+            let inputs = line.trim_start_matches("INORDER = ").trim().trim_end_matches(';').split_whitespace();
+            for input in inputs {
+                let id = egraph.add(SymbolLang::leaf(input));
+                vars.insert(input.to_string(), id);
+                input_id.push(id);
+            }
+        } else if line.starts_with("OUTORDER") {
+            let outputs = line.trim_start_matches("OUTORDER = ").trim().trim_end_matches(';').split_whitespace();
+            for output in outputs {
+                // 这里我们只记录哪些名字是 Output，用于后续判断
+                // 具体 ID 要等解析到赋值语句时才知道
+                out_vars.insert(output.to_string(), 0); 
+            }
+        }
+    }
+
+    // 2. 解析赋值语句 (按顺序执行，构建 DAG)
+    for line in &lines {
+        let line = line.trim();
+        if line.starts_with('#') || line.is_empty() 
+           || line.starts_with("INORDER") || line.starts_with("OUTORDER") { 
+            continue; 
+        }
+
+        // 这是一个赋值语句: left = right;
+        let (lhs_name, root_id) = parse_assignment(line, &mut egraph, &mut vars);
+        
+        // 检查是否是 PO
+        if out_vars.contains_key(&lhs_name) {
+            po_mapping.insert(lhs_name.clone(), root_id);
+            // 这里我们需要保持 OUTORDER 的顺序吗？
+            // 原始代码是遍历 Reader，所以是按出现顺序 push 到 id2concat 的。
+            // 这里我们先暂存，最后根据 OUTORDER 重新整理顺序比较稳妥。
+        }
+    }
+
+    // 3. 按照 OUTORDER 的顺序构建 Concat (复现你原始代码的逻辑)
+    // 因为 parse 的顺序可能和 OUTORDER 定义的顺序不完全一致，
+    // 但原代码逻辑似乎是按赋值出现的顺序 push 的。
+    // 为了最大程度兼容你的原逻辑，这里我根据 OUTORDER 列表来收集 ID。
+    
+    // 重新读取 OUTORDER 以确保顺序
+    let mut ordered_output_ids: Vec<Id> = Vec::new();
+    for line in &lines {
+        if line.starts_with("OUTORDER") {
+            let outputs = line.trim_start_matches("OUTORDER = ").trim().trim_end_matches(';').split_whitespace();
+            for output in outputs {
+                if let Some(&id) = vars.get(output) {
+                    ordered_output_ids.push(id);
+                } else {
+                    // 防御：如果有 OUTORDER 定义了但没赋值（例如直接连线 INPUT）
+                    // 尝试查找，如果找不到可能逻辑有问题，这里假设都有。
+                     eprintln!("Warning: Output {} not found in assignments", output);
+                }
+            }
+            break; 
+        }
+    }
+
+    // 如果没找到 OUTORDER (比如只有1个输出且没写 OUTORDER)，则回退到 map 里的
+    if ordered_output_ids.is_empty() && !po_mapping.is_empty() {
+         for (_, &id) in &po_mapping {
+             ordered_output_ids.push(id);
+         }
+    }
+
+    // 4. 构建 Concat 树
+    let mut one_out_sig = 0;
+    let last_element: Id;
+
+    if ordered_output_ids.is_empty() {
+        // 极端情况：空
+        last_element = id0; 
+    } else if ordered_output_ids.len() == 1 {
+        one_out_sig = 1;
+        last_element = ordered_output_ids[0];
+    } else {
+        // 多个输出，构建 Concat 链
+        // 原逻辑：
+        // Concat[0] = Concat(id[0], id[1])
+        // Concat[i] = Concat(Concat[i-1], id[i+1])
+        let mut prev_concat = egraph.add(SymbolLang::new(
+            "Concat",
+            vec![ordered_output_ids[0], ordered_output_ids[1]]
+        ));
+
+        for i in 2..ordered_output_ids.len() {
+            prev_concat = egraph.add(SymbolLang::new(
+                "Concat",
+                vec![prev_concat, ordered_output_ids[i]]
+            ));
+        }
+        last_element = prev_concat;
+    }
+
+    egraph.rebuild();
+    
+    // 写入 JSON (保留原功能)
+    let json_str = serde_json::to_string_pretty(&egraph).unwrap();
+    let output_dir = Path::new(file_name).parent().unwrap_or(Path::new(""));
+    let output_file = format!(
+        "{}.json",
+        PathBuf::from(file_name).file_name().unwrap().to_string_lossy()
+    );
+    let output_path = output_dir.join(output_file);
+    fs::write(output_path, json_str).expect("Failed to write JSON file");
+
+    (last_element, input_id, one_out_sig, po_mapping)
+}
+// -----------------------------process eqn full version endin------------------------------------
+
 
 pub fn preprocess_file_concat(file_name: &str) -> Result<(), io::Error> {
     // Open the file for reading

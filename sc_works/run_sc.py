@@ -227,8 +227,16 @@ if __name__ == "__main__":
     print(f"选择的算法: {ALGO_NAME}, 基准套件: {BENCHMARK_SUITE}, 基准电路: {BENCHMARK_EQN}")
     BASE_DIR = f"/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/{ALGO_NAME}/batch_works/{BENCHMARK_SUITE}/{BENCHMARK_EQN}/"
     # 网表文件路径
-    DESIGN_NAME = "merged_netlist"        
     NETLIST_FILE = f"{BASE_DIR}/best.v"  # 你的网表文件路径  
+    # 匹配 NETLIST_FILE 中的 module merged_netlist (  作为 DESIGN_NAME
+    # 读入网表文件，提取 module 名称
+    with open(NETLIST_FILE, 'r') as f:
+        verilog_content = f.read()
+    module_match = re.search(r'module\s+(\w+)\s*\(', verilog_content)
+    if module_match:
+        DESIGN_NAME = module_match.group(1)
+    else:
+        DESIGN_NAME = "merged_netlist"        
     # 默认sdc
     SDC_FILE = "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/sc_works/constraints.sdc"       # 你的 SDC 文件路径  
     print(f"设计名称: {DESIGN_NAME}")  

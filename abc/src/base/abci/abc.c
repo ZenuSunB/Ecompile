@@ -69,6 +69,8 @@
 #include "map/scl/sclLib.h"  
 #include "map/scl/sclSize.h"
 #include "map/scl/sclTime.h"  
+#include "map/scl/scl.h"
+#include "map/mio/mio.h"
 
 #ifndef _WIN32
 #include <unistd.h>
@@ -620,6 +622,8 @@ static int Abc_CommandBaBuffer( Abc_Frame_t * pAbc, int argc, char ** argv );
 static int Abc_CommandBaBufferCrit( Abc_Frame_t * pAbc, int argc, char ** argv );
 
 static int Abc_CommandSampleCriticalPaths( Abc_Frame_t * pAbc, int argc, char ** argv );
+static int Abc_CommandSamplePathsWithAnchors( Abc_Frame_t * pAbc, int argc, char ** argv );
+
 extern int glo_fMapped;
 // ----------------------------------my function endin---------------------------------
 
@@ -1420,6 +1424,7 @@ void Abc_Init( Abc_Frame_t * pAbc )
     Cmd_CommandAdd( pAbc, "SCL mapping",  "babuffer_crit",      Abc_CommandBaBufferCrit,       0 );
 
     Cmd_CommandAdd( pAbc, "Timing",  "sample_critical_paths",      Abc_CommandSampleCriticalPaths,       0 );
+    Cmd_CommandAdd( pAbc, "Timing",  "sample_critical_paths_with_anchors",      Abc_CommandSamplePathsWithAnchors,       0 );
 
     
     // ---------------------------------------my function endin-------------------------------------------
@@ -38925,7 +38930,7 @@ int Abc_CommandAbc9Force( Abc_Frame_t * pAbc, int argc, char ** argv )
 usage:
     Abc_Print( -2, "usage: &force [-I <num>] [-cvh]\n" );
     Abc_Print( -2, "\t         one-dimensional placement algorithm FORCE introduced by\n" );
-    Abc_Print( -2, "\t         F. A. Aloul, I. L. Markov, and K. A. Sakallah (GLSVLSI�03).\n" );
+    Abc_Print( -2, "\t         F. A. Aloul, I. L. Markov, and K. A. Sakallah (GLSVLSI 03).\n" );
     Abc_Print( -2, "\t-I num : the number of refinement iterations [default = %d]\n", nIters );
     Abc_Print( -2, "\t-c     : toggle clustered representation [default = %s]\n", fClustered? "yes":"no");
     Abc_Print( -2, "\t-v     : toggle verbose output [default = %s]\n", fVerbose? "yes":"no");
@@ -55049,9 +55054,6 @@ usage:
 // ----------------------------------------自定义buffer tree endin---------------------------------------------
 
 // ----------------------------------------自定义采样关键路径方法 begin------------------------------------------
-// --------------------------------------------------------------------------
-// 结构体：用于排序
-// --------------------------------------------------------------------------
 typedef struct {
     int     Id;      // 对象 ID
     float   Delay;   // 延迟
@@ -55066,7 +55068,9 @@ int Scl_SortPathCompare( const void * a, const void * b )
     if ( diff < 0 ) return -1;
     return 0;
 }
-
+// --------------------------------------------------------------------------
+// -   无anchor的普通版本
+// --------------------------------------------------------------------------
 // --------------------------------------------------------------------------
 // 递归函数：计算精确的 Path Delay
 // --------------------------------------------------------------------------
@@ -55344,6 +55348,564 @@ usage:
     Abc_Print( -2, "\t-h       : print the command usage\n");  
     return 1;  
 }
+
+// --------------------------------------------------------------------------
+// -   有anchor的高级版本
+// --------------------------------------------------------------------------
+// --------------------------------------------------------------------------
+// 数据结构定义
+// --------------------------------------------------------------------------
+typedef struct { 
+    int abcNodeId;        // ABC中的节点ID 
+    char* eqnName;        // EQN中的变量名 (new_n%d_)
+    char* abcName;        // ABC中的原始名
+} NodeMapping_t; 
+
+typedef struct { 
+    NodeMapping_t* mappings;  // 节点映射数组 
+    int mappingCount;         // 数组大小
+    st__table * nameToEqn;    // ABC名称 -> EQN名称 的哈希表
+    Abc_Ntk_t * pNtk;         // 网表指针
+} MappingManager_t;
+
+// --------------------------------------------------------------------------
+// 辅助函数声明
+// --------------------------------------------------------------------------
+MappingManager_t * Abc_WriteEqnWithMapping( Abc_Ntk_t * pNtk, char * pFileName );
+void Abc_FreeMappingManager( MappingManager_t * pMan );
+char * Abc_GetEqnName( MappingManager_t * pMan, Abc_Obj_t * pObj );
+void Abc_SclWriteSopToEqn( FILE * pFile, char * pSop, Vec_Ptr_t * vFanins, MappingManager_t * pMan );
+
+void Abc_SamplePathsWithAnchors( SC_Man * p, int nPaths, int numAnchors, MappingManager_t * pMap, char * outDir, int fVerbose );
+void Abc_ExtractPathWithAnchors( SC_Man * p, Abc_Obj_t * pPo, int pathIdx, int numAnchors, MappingManager_t * pMap, FILE * pFile, int * pFound );
+Vec_Ptr_t * Abc_SclFindCriticalPath( SC_Man * p, Abc_Obj_t * pPo );
+int Scl_SortPathCompare( const void * a, const void * b );
+
+// --------------------------------------------------------------------------
+// 1. 命令入口函数
+// --------------------------------------------------------------------------
+int Abc_CommandSamplePathsWithAnchors( Abc_Frame_t * pAbc, int argc, char ** argv )  
+{    
+    Abc_Ntk_t * pNtk = Abc_FrameReadNtk(pAbc); // 提前获取 pNtk
+    SC_Man * p = NULL;    
+    MappingManager_t * pMapping = NULL;  
+    int nPaths = 5;    
+    int numAnchors = 5;    
+    char * pOutputDir;    
+    char * pEqnFile = NULL;    
+    char Buffer[2048]; // 加大 buffer 防止路径溢出
+    int c;    
+    int fVerbose = 0;    
+        
+    // 1. 标准ABC参数解析初始化  
+    Extra_UtilGetoptReset();    
+    while ( ( c = Extra_UtilGetopt( argc, argv, "N:A:vh" ) ) != EOF )    
+    {    
+        switch ( c )    
+        {    
+        case 'N':    
+            if ( globalUtilOptarg ) nPaths = atoi(globalUtilOptarg);    
+            if ( nPaths < 0 ) goto usage;    
+            break;    
+        case 'A':    
+            if ( globalUtilOptarg ) numAnchors = atoi(globalUtilOptarg);    
+            if ( numAnchors < 1 ) goto usage;    
+            break;    
+        case 'v':    
+            fVerbose ^= 1;    
+            break;    
+        case 'h':    
+            goto usage;    
+        default:    
+            goto usage;    
+        }    
+    }    
+    
+    // 2. 位置参数检查 
+    if ( argc < globalUtilOptind + 1 )    
+    {    
+        Abc_Print( -1, "Error: Missing output directory.\n" );    
+        goto usage;    
+    }    
+    pOutputDir = argv[globalUtilOptind];    
+
+    // 2.1 环境检查 (提前检查，避免不必要的 mkdir)
+    if ( pNtk == NULL )    
+    {    
+        Abc_Print( -1, "Error: Empty network.\n" );    
+        return 1;    
+    }    
+    if ( !Abc_NtkIsMappedLogic(pNtk) )    
+    {    
+        Abc_Print( -1, "Error: Network should be mapped into standard cells.\n" );    
+        return 1;    
+    }    
+    if ( pAbc->pLibScl == NULL )    
+    {    
+        Abc_Print( -1, "Error: No Liberty library available.\n" );    
+        return 1;    
+    }    
+    
+    // 2.2 创建目录
+    sprintf( Buffer, "mkdir -p \"%s\"", pOutputDir );   
+    if ( system(Buffer) != 0 ) // 简单检查返回值
+    {
+        Abc_Print(-1, "Warning: failed to create directory (might already exist).\n");
+    }
+
+    // 3. 自动生成EQN文件路径  
+    // 使用网表名作为文件名
+    char * pBaseName = Abc_UtilStrsav("pure_sop_network");
+    // 处理一下 pBaseName 里的非法路径字符（如果需要），这里假设它是安全的
+    sprintf( Buffer, "%s/%s.eqn", pOutputDir, pBaseName ); 
+    pEqnFile = Extra_UtilStrsav( Buffer ); 
+    ABC_FREE(pBaseName);
+      
+    // 5. 时序管理器初始化  
+    p = Abc_SclManStart( (SC_Lib *)pAbc->pLibScl, pNtk, 0, 1, 0, 0 );    
+    if ( p == NULL )    
+    {    
+        Abc_Print( -1, "Error: Failed to start timing manager.\n" );    
+        ABC_FREE(pEqnFile);  
+        return 1;    
+    }    
+    Abc_SclTimeNtkRecompute( p, &p->SumArea0, &p->MaxDelay0, 1, 0 );    
+        
+    // 6. 执行路径采样  
+    // 注意：Abc_WriteEqnWithMapping 内部会打开 pEqnFile 进行写入
+    pMapping = Abc_WriteEqnWithMapping(pNtk, pEqnFile);    
+    if ( pMapping == NULL ) {    
+        Abc_SclManFree( p );    
+        ABC_FREE(pEqnFile);  
+        return 1;    
+    }    
+    if ( fVerbose ) printf("Save pure_sop_eqn in %s/pure_sop_network.eqn\n", pOutputDir);
+
+    
+    Abc_SamplePathsWithAnchors( p, nPaths, numAnchors, pMapping, pOutputDir, fVerbose );    
+        
+    // 7. 清理资源  
+    Abc_SclManFree( p );    
+    Abc_FreeMappingManager(pMapping);    
+    ABC_FREE(pEqnFile);  
+    return 0;    
+    
+usage:    
+    Abc_Print( -2, "usage: sample_critical_paths_with_anchors [-N <num>] [-A <num>] [-vh] <output_dir>\n" );    
+    Abc_Print( -2, "\t        samples critical paths with anchor points for E-graph training\n" );    
+    Abc_Print( -2, "\t-N <num> : number of paths to sample [default = %d]\n", nPaths );    
+    Abc_Print( -2, "\t-A <num> : number of anchors per path [default = %d]\n", numAnchors );    
+    Abc_Print( -2, "\t-v       : verbose output\n" );    
+    Abc_Print( -2, "\t-h       : print the command usage\n");    
+    return 1;    
+}
+
+// --------------------------------------------------------------------------
+// 2. 路径采样主逻辑
+// --------------------------------------------------------------------------
+void Abc_SamplePathsWithAnchors( SC_Man * p, int nPaths, int numAnchors, MappingManager_t * pMap, char * outDir, int fVerbose )
+{
+    char fileName[1000];
+    sprintf(fileName, "%s/anchors.csv", outDir);
+    FILE * pFile = fopen(fileName, "w");
+    if ( !pFile ) { printf("Error: Cannot create %s\n", fileName); return; }
+
+    // CSV Header: path_idx, start_point(PI), anchor_name, delay_to_anchor
+    fprintf(pFile, "path_idx,start_point,anchor_name_in_eqn,delay\n");
+
+    // 1. 获取 PO 并按 Delay 排序
+    int nPos = Abc_NtkPoNum(p->pNtk);
+    Scl_PathSort_t * pPoSort = ABC_ALLOC(Scl_PathSort_t, nPos);
+    Abc_Obj_t * pPo, * pDriver;
+    int i;
+
+    Abc_NtkForEachPo(p->pNtk, pPo, i) {
+        pDriver = Abc_ObjFanin0(pPo);
+        pPoSort[i].Id = Abc_ObjId(pPo);
+        pPoSort[i].pObj = pPo;
+        // 获取该 PO 的最大 Arrival Time
+        pPoSort[i].Delay = Abc_SclObjTimeMax(p, pDriver);
+    }
+    qsort((void *)pPoSort, nPos, sizeof(Scl_PathSort_t), Scl_SortPathCompare);
+
+    // 2. 遍历 Critical POs
+    int pathsCollected = 0;
+    for (i = 0; i < nPos && pathsCollected < nPaths; i++) {
+        pPo = pPoSort[i].pObj;
+        if ( pPoSort[i].Delay < 1.0 ) continue; // 忽略无效路径
+
+        int found = 0;
+        // 提取单条关键路径
+        Abc_ExtractPathWithAnchors(p, pPo, pathsCollected, numAnchors, pMap, pFile, &found);
+        
+        if ( found ) pathsCollected++;
+    }
+
+    ABC_FREE(pPoSort);
+    fclose(pFile);
+    printf("Sampled %d paths to %s\n", pathsCollected, fileName);
+}
+
+// --------------------------------------------------------------------------
+// 5. EQN 生成与映射记录 (Final Fix)
+// --------------------------------------------------------------------------
+MappingManager_t * Abc_WriteEqnWithMapping( Abc_Ntk_t * pNtk, char * pFileName )       
+{      
+    FILE * pFile = fopen( pFileName, "w" );      
+    if ( !pFile ) return NULL;      
+      
+    MappingManager_t * pMan = ABC_ALLOC( MappingManager_t, 1 );      
+    pMan->mappingCount = Abc_NtkObjNumMax(pNtk) + 1;      
+    pMan->mappings = ABC_CALLOC( NodeMapping_t, pMan->mappingCount );      
+    pMan->nameToEqn = st__init_table(strcmp, st__strhash);      
+    pMan->pNtk = pNtk;      
+      
+    Abc_Obj_t * pObj;      
+    int i;      
+      
+    // A. 映射PI名称    
+    Abc_NtkForEachPi(pNtk, pObj, i) {      
+        int id = Abc_ObjId(pObj);      
+        char * name = Abc_ObjName(pObj);      
+        pMan->mappings[id].eqnName = Extra_UtilStrsav(name);     
+        st__insert(pMan->nameToEqn, name, pMan->mappings[id].eqnName);      
+    }      
+      
+    // B. 为所有内部节点创建名称 (不依赖fanout)  
+    Abc_NtkForEachNode(pNtk, pObj, i) {      
+        int id = Abc_ObjId(pObj);  
+        char buf[100];  
+        sprintf(buf, "n%d", id);  
+        pMan->mappings[id].eqnName = Extra_UtilStrsav(buf);  
+    }      
+      
+    // C. 写入INORDER (使用PI名称)  
+    fprintf(pFile, "INORDER =");        
+    Abc_NtkForEachPi(pNtk, pObj, i) {    
+        fprintf(pFile, " %s", Abc_ObjName(pObj));    
+    }    
+    fprintf(pFile, ";\n");  
+      
+    // D. 写入OUTORDER (使用PO名称)  
+    fprintf(pFile, "OUTORDER =");      
+    Abc_NtkForEachPo(pNtk, pObj, i) {    
+        fprintf(pFile, " %s", Abc_ObjName(pObj));    
+    }    
+    fprintf(pFile, ";\n");      
+      
+    // E. 写入所有节点方程 (增强调试版本)  
+    Abc_NtkForEachNode(pNtk, pObj, i) {          
+        int id = Abc_ObjId(pObj);      
+        char * eqnName = pMan->mappings[id].eqnName;      
+        
+        // 调试：检查节点名称    
+        Mio_Gate_t * pGate = (Mio_Gate_t *)pObj->pData;          
+        
+        if ( !pGate ) {        
+            fprintf(pFile, "%s = 0;\n", eqnName);        
+            continue;        
+        }      
+        
+        // 检查gate类型和SOP  
+        char * pGateName = Mio_GateReadName(pGate);  
+        char * pSop = Mio_GateReadSop(pGate);  
+        
+        fprintf(pFile, "%s = ", eqnName);          
+        
+        Vec_Ptr_t * vFanins = Vec_PtrAlloc(Abc_ObjFaninNum(pObj));          
+        Abc_Obj_t * pFanin;          
+        int k;          
+        
+        Abc_ObjForEachFanin(pObj, pFanin, k) {          
+            char * fName = Abc_GetEqnName(pMan, pFanin);         
+            // 调试：检查fanin名称    
+            if (fName == NULL) {  
+                fName = "0";        
+            } 
+            Vec_PtrPush(vFanins, fName);          
+        }      
+        
+        Abc_SclWriteSopToEqn(pFile, pSop, vFanins, pMan);          
+                
+        fprintf(pFile, ";\n");          
+        Vec_PtrFree(vFanins);          
+    }
+      
+    // F. 写入PO连接  
+    Abc_NtkForEachPo(pNtk, pObj, i) {      
+        Abc_Obj_t * pDriver = Abc_ObjFanin0(pObj);      
+        char * dName = Abc_GetEqnName(pMan, pDriver);      
+        if ( dName == NULL ) dName = "0";  
+          
+        if ( Abc_ObjFaninC0(pObj) ) {    
+            fprintf(pFile, "%s = !%s;\n", Abc_ObjName(pObj), dName);    
+        } else {    
+            fprintf(pFile, "%s = %s;\n", Abc_ObjName(pObj), dName);    
+        }  
+    }      
+      
+    fclose(pFile);      
+    return pMan;      
+}
+
+
+// --------------------------------------------------------------------------
+// 辅助：解析 SOP 字符串并写出 EQN 表达式
+// --------------------------------------------------------------------------
+void Abc_SclWriteSopToEqn( FILE * pFile, char * pSop, Vec_Ptr_t * vFanins, MappingManager_t * pMan )    
+{    
+      
+    // 正确的常量检测  
+    if ( pSop && pSop[0] == ' ' && pSop[1] == '0' && pSop[2] == '\n' ) {   
+        fprintf( pFile, "0" );   
+        return;   
+    }    
+    if ( pSop && pSop[0] == ' ' && pSop[1] == '1' && pSop[2] == '\n' ) {   
+        fprintf( pFile, "1" );   
+        return;   
+    }    
+    if ( pSop == NULL || *pSop == 0 ) {   
+        fprintf( pFile, "0" );   
+        return;   
+    }    
+    
+    int nVars = Vec_PtrSize(vFanins);    
+    int fFirstCube = 1;    
+    char * pCube = pSop;    
+    int fHasOnSet = 0;  // 检查是否有on-set立方体  
+    int fHasOffSet = 0; // 检查是否有off-set立方体  
+    
+    
+    // 第一遍：检查SOP类型  
+    char * pTemp = pSop;  
+    while ( *pTemp ) {  
+        char * pSpace = pTemp;  
+        while (*pSpace && *pSpace != ' ' && *pSpace != '\n') pSpace++;  
+        if (*pSpace == ' ') {  
+            if (pSpace[1] == '1') fHasOnSet = 1;  
+            if (pSpace[1] == '0') fHasOffSet = 1;  
+        }  
+        while (*pTemp && *pTemp != '\n') pTemp++;  
+        if (*pTemp == '\n') pTemp++;  
+    }  
+      
+    
+    // 如果只有off-set，需要特殊处理  
+    if (!fHasOnSet && fHasOffSet) {  
+        // 对于off-set only的SOP，我们需要生成对应的on-set表达式  
+        // 这比较复杂，暂时输出反相的AND表达式  
+        fprintf(pFile, "!(");  
+        fFirstCube = 1;  
+        pCube = pSop;  
+          
+        while ( *pCube ) {  
+            char * pSpace = pCube;  
+            while (*pSpace && *pSpace != ' ' && *pSpace != '\n') pSpace++;  
+            if (*pSpace == ' ' && pSpace[1] == '0') {  
+                if ( !fFirstCube ) fprintf( pFile, " + " );  
+                fFirstCube = 0;  
+                fprintf( pFile, "(" );  
+                  
+                int fFirstLit = 1;  
+                char * p = pCube;  
+                for (int i = 0; i < nVars && p < pSpace; i++, p++) {  
+                    if ( *p == '-' ) continue;  
+                    if ( !fFirstLit ) fprintf( pFile, "*" );  
+                    fFirstLit = 0;  
+                      
+                    char * faninName = (char *)Vec_PtrEntry( vFanins, i );  
+                    if ( *p == '0' )  
+                        fprintf( pFile, "!%s", faninName );  
+                    else if ( *p == '1' )  
+                        fprintf( pFile, "%s", faninName );  
+                }  
+                fprintf( pFile, ")" );  
+            }  
+              
+            while (*pCube && *pCube != '\n') pCube++;  
+            if (*pCube == '\n') pCube++;  
+        }  
+        fprintf(pFile, ")");  
+        return;  
+    }  
+    
+    // 正常处理on-set SOP  
+    pCube = pSop;  
+    fFirstCube = 1;  
+    while ( *pCube ) {    
+        char * pSpace = pCube;  
+        while (*pSpace && *pSpace != ' ' && *pSpace != '\n') pSpace++;  
+          
+        if (*pSpace != ' ') break;  
+          
+        // 只处理on-set立方体  
+        if ( pSpace[1] == '0' ) {  
+            while (*pCube && *pCube != '\n') pCube++;  
+            if (*pCube == '\n') pCube++;  
+            continue;  
+        }  
+  
+        if ( !fFirstCube ) fprintf( pFile, " + " );  
+        fFirstCube = 0;  
+  
+        fprintf( pFile, "(" );  
+        int fFirstLit = 1;  
+        char * p = pCube;  
+        for (int i = 0; i < nVars && p < pSpace; i++, p++) {  
+            if ( *p == '-' ) continue;  
+            if ( !fFirstLit ) fprintf( pFile, "*" );  
+            fFirstLit = 0;  
+              
+            char * faninName = (char *)Vec_PtrEntry( vFanins, i );  
+            if ( *p == '0' )  
+                fprintf( pFile, "!%s", faninName );  
+            else if ( *p == '1' )  
+                fprintf( pFile, "%s", faninName );  
+        }  
+        fprintf( pFile, ")" );  
+  
+        pCube = pSpace;  
+        while (*pCube && *pCube != '\n') pCube++;  
+        if (*pCube == '\n') pCube++;  
+    }    
+      
+    if ( fFirstCube ) fprintf( pFile, "0" );  
+}
+// --------------------------------------------------------------------------
+// 3. 提取单条路径并选锚点 (核心)
+// --------------------------------------------------------------------------
+void Abc_ExtractPathWithAnchors( SC_Man * p, Abc_Obj_t * pPo, int pathIdx, int numAnchors, MappingManager_t * pMap, FILE * pFile, int * pFound )
+{
+    // 1. 找到物理关键路径 (PO -> ... -> PI)
+    // 返回的路径是倒序的: [PO, Gate_N, ..., Gate_1, PI]
+    Vec_Ptr_t * pPath = Abc_SclFindCriticalPath(p, pPo);
+    
+    if ( !pPath || Vec_PtrSize(pPath) < 2 ) {
+        if (pPath) Vec_PtrFree(pPath);
+        *pFound = 0;
+        return;
+    }
+
+    int len = Vec_PtrSize(pPath);
+    
+    // 获取路径起点的 PI 名字 (Path的最后一个元素)
+    Abc_Obj_t * pPi = (Abc_Obj_t *)Vec_PtrEntry(pPath, len - 1);
+    char * piName = Abc_GetEqnName(pMap, pPi);
+    if ( !piName ) piName = "UNKNOWN_PI";
+
+    // 2. 采样锚点
+    // 策略：我们总是记录 numAnchors 个点。
+    // 其中最后一个点强制为 PO。
+    
+    for ( int k = 1; k <= numAnchors; k++ ) {
+        int idxInPath;
+        
+        // 如果是最后一个锚点，强制取 PO (index 0)
+        if ( k == numAnchors ) {
+            idxInPath = 0;
+        } else {
+            // 中间点均匀分布
+            float ratio = (float)k / (float)numAnchors; 
+            // 倒序索引: len-1 (PI) -> 0 (PO)
+            idxInPath = (int)( (1.0 - ratio) * (len - 1) );
+        }
+        
+        // 边界保护
+        if ( idxInPath < 0 ) idxInPath = 0;
+        if ( idxInPath >= len ) idxInPath = len - 1;
+
+        Abc_Obj_t * pAnchor = (Abc_Obj_t *)Vec_PtrEntry(pPath, idxInPath);
+        
+        // 获取名字
+        char * anchorName = Abc_GetEqnName(pMap, pAnchor);
+        
+        // [防御] 如果是 PO 节点但没名字（理论上第一步修好后不会发生），回退用 Abc_ObjName
+        if ( !anchorName && Abc_ObjIsPo(pAnchor) ) {
+            anchorName = Abc_ObjName(pAnchor);
+        }
+
+        if ( anchorName ) {
+            float delay = Abc_SclObjTimeMax(p, pAnchor);
+            fprintf(pFile, "%d,%s,%s,%.4f\n", pathIdx, piName, anchorName, delay);
+        }
+    }
+
+    Vec_PtrFree(pPath);
+    *pFound = 1;
+}
+
+// --------------------------------------------------------------------------
+// 4. 时序驱动回溯 (替代 DFS)
+// --------------------------------------------------------------------------
+Vec_Ptr_t * Abc_SclFindCriticalPath( SC_Man * p, Abc_Obj_t * pPo )
+{
+    Vec_Ptr_t * pPath = Vec_PtrAlloc(100);
+    Abc_Obj_t * pNode = pPo;
+    
+    // PO 本身是一个 buffer，先压入
+    Vec_PtrPush(pPath, pNode);
+    
+    // 如果 PO 有驱动，移至驱动节点
+    if ( Abc_ObjFaninNum(pNode) > 0 ) {
+        pNode = Abc_ObjFanin0(pNode);
+        Vec_PtrPush(pPath, pNode);
+    }
+
+    // 回溯直到 PI 或常量
+    while ( Abc_ObjIsNode(pNode) ) {
+        Abc_Obj_t * pFanin, * pBestFanin = NULL;
+        float maxArr = -ABC_INFINITY;
+        int i;
+        
+        // 寻找 Arrival Time 最大的 Fanin (关键路径来源)
+        Abc_ObjForEachFanin(pNode, pFanin, i) {
+            float arr = Abc_SclObjTimeMax(p, pFanin);
+            if ( arr > maxArr ) {
+                maxArr = arr;
+                pBestFanin = pFanin;
+            }
+        }
+        
+        if ( pBestFanin == NULL ) break;
+        
+        Vec_PtrPush(pPath, pBestFanin);
+        pNode = pBestFanin;
+        
+        // 防死循环
+        if ( Vec_PtrSize(pPath) > 10000 ) break;
+    }
+    
+    return pPath;
+}
+
+// --------------------------------------------------------------------------
+// 辅助：从 MappingManager 获取 EQN 名字
+// --------------------------------------------------------------------------
+char * Abc_GetEqnName( MappingManager_t * pMan, Abc_Obj_t * pObj )  
+{  
+    int id = Abc_ObjId(pObj);  
+    if ( id < pMan->mappingCount && pMan->mappings[id].eqnName )  
+        return pMan->mappings[id].eqnName;  
+      
+    // 如果是常量节点 - 使用正确的函数 [9-cite-1](#9-cite-1)   
+    if ( Abc_NodeIsConst(pObj) )  
+        return "0"; // 默认常量0  
+          
+    return NULL;  
+}
+
+
+// 辅助: 释放资源
+void Abc_FreeMappingManager( MappingManager_t * pMan ) {
+    if ( !pMan ) return;
+    for (int i=0; i<pMan->mappingCount; i++) {
+        if (pMan->mappings[i].eqnName) ABC_FREE(pMan->mappings[i].eqnName);
+    }
+    ABC_FREE(pMan->mappings);
+    st__free_table(pMan->nameToEqn);
+    ABC_FREE(pMan);
+}
+
 // ----------------------------------------自定义采样关键路径方法 endin------------------------------------------
 
 // ----------------------------------------------------------------------------------#

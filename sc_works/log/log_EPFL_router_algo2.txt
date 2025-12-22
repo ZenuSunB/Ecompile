@@ -1,0 +1,47 @@
+选择的算法: iterative_rewrite, 基准套件: EPFL, 基准电路: router
+设计名称: merged_netlist
+网表文件: /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/iterative_rewrite/batch_works/EPFL/router//best.v
+SDC 文件: /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/sc_works/constraints.sdc
+工作目录: /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/all_results/iterative_rewrite/batch_works/EPFL/router/
+检测到已存在的 metrics.json，跳过 PNR 步骤
+
+============================================================
+  PPA Metrics Report for merged_netlist
+============================================================
+
+📊 Timing Metrics:
++-------------------------+--------------------+
+| Metric                    |                Value |
++-------------------------+--------------------+
+| Setup WNS (ns)            |             -216.908 |
+| Setup TNS (ns)            |             -621.843 |
+| Fmax (Hz)                 |             4.61e+09 |
+| Logic Depth               |                6.000 |
++-------------------------+--------------------+
+
+⚡ Power Metrics:
++-------------------------+--------------------+
+| Metric                    |                Value |
++-------------------------+--------------------+
+| Internal Power (W)        |             0.001316 |
+| Switching Power (W)       |             0.001180 |
+| Leakage Power (W)         |             7.98e-09 |
+| Total Power (W)           |             0.002495 |
++-------------------------+--------------------+
+
+📏 Area Metrics:
++-------------------------+--------------------+
+| Metric                    |                Value |
++-------------------------+--------------------+
+| Die Area (um²)            |               42.419 |
+| Core Area (um²)           |               19.362 |
+| Stdcell Count             |                  158 |
+| Stdcell Area (um²)        |               11.620 |
+| Buffers                   |                   28 |
+| Inverters                 |                    6 |
+| Wirelength (um)           |                  257 |
+| Utilization (%)           |                60.02 |
+| Stdcell Utilization (%)   |                60.02 |
+| Net Count                 |                  188 |
++-------------------------+--------------------+
+============================================================
