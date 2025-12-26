@@ -338,266 +338,266 @@ pub fn run_iterative_rewrite_profile(
     config: IterativeRewriteConfig,  
     topo_method: TopologyDistanceMethod,  // 新增参数:选择拓扑距离计算方法  
 ) -> Result<()> {  
-    let total_start_time = Instant::now();  
-    let mut stats = RewriteStats::default();  
-    let mut metrics_history: Vec<IterationMetrics> = Vec::new();  
-    let mut prev_node_types: Option<HashMap<String, usize>> = None;  
-    let mut prev_egraph: Option<egg::EGraph<Prop, ()>> = None;  
-    let mut prev_roots: Option<Vec<Id>> = None;  
+    // let total_start_time = Instant::now();  
+    // let mut stats = RewriteStats::default();  
+    // let mut metrics_history: Vec<IterationMetrics> = Vec::new();  
+    // let mut prev_node_types: Option<HashMap<String, usize>> = None;  
+    // let mut prev_egraph: Option<egg::EGraph<Prop, ()>> = None;  
+    // let mut prev_roots: Option<Vec<Id>> = None;  
   
-    // 0. 创建并清理工作目录  
-    println!("{} {:?}", "准备工作目录:".cyan(), config.work_dir);  
+    // // 0. 创建并清理工作目录  
+    // println!("{} {:?}", "准备工作目录:".cyan(), config.work_dir);  
       
-    if config.work_dir.exists() {  
-        std::fs::remove_dir_all(&config.work_dir)  
-            .context("清理旧工作目录失败")?;  
-    }  
+    // if config.work_dir.exists() {  
+    //     std::fs::remove_dir_all(&config.work_dir)  
+    //         .context("清理旧工作目录失败")?;  
+    // }  
       
-    std::fs::create_dir_all(&config.work_dir)  
-        .context("创建工作目录失败")?;  
+    // std::fs::create_dir_all(&config.work_dir)  
+    //     .context("创建工作目录失败")?;  
       
-    println!("{} {:?}", "工作目录已准备:".cyan(), config.work_dir);  
-    println!("{} {:?}", "读取初始 EQN 文件:".cyan(), config.input_eqn);  
+    // println!("{} {:?}", "工作目录已准备:".cyan(), config.work_dir);  
+    // println!("{} {:?}", "读取初始 EQN 文件:".cyan(), config.input_eqn);  
       
-    // 1. 读取初始电路  
-    let io_start = Instant::now();  
-    let circuit0_opt_path = config.work_dir.join("circuit0_opt.eqn");  
-    std::fs::copy(&config.input_eqn, &circuit0_opt_path)  
-        .context("复制初始 EQN 文件失败")?;  
-    let (mut current_egraph, root_ids) = read_eqn_to_egraph(&circuit0_opt_path)  
-        .context("读取 EQN 文件失败")?;  
-    let mut current_roots: Vec<Id> = root_ids.iter().map(|&id| Id::from(id)).collect();  
-    stats.io_time = io_start.elapsed();  
-    println!("初始文件加载耗时: {}", format!("{:?}", stats.io_time).yellow());  
+    // // 1. 读取初始电路  
+    // let io_start = Instant::now();  
+    // let circuit0_opt_path = config.work_dir.join("circuit0_opt.eqn");  
+    // std::fs::copy(&config.input_eqn, &circuit0_opt_path)  
+    //     .context("复制初始 EQN 文件失败")?;  
+    // let (mut current_egraph, root_ids) = read_eqn_to_egraph(&circuit0_opt_path)  
+    //     .context("读取 EQN 文件失败")?;  
+    // let mut current_roots: Vec<Id> = root_ids.iter().map(|&id| Id::from(id)).collect();  
+    // stats.io_time = io_start.elapsed();  
+    // println!("初始文件加载耗时: {}", format!("{:?}", stats.io_time).yellow());  
 
-    // 1.1 读取reference电路，并序列化（可选）
-    println!("{} {:?}", "读取参考 EQN 文件:".cyan(), config.ref_eqn);
-    let (ref_egraph, ref_root_ids) = read_eqn_to_egraph(&config.ref_eqn).context("读取参考 EQN 文件失败")?;
-    let ref_roots: Vec<Id> = ref_root_ids.iter().map(|&id| Id::from(id)).collect();
-    let (serialized_ref_egraph, ref_root_eclasses, ref_serialize_time) = serialize_egraph_with_costs_fast_json(&ref_egraph, &ref_roots, &config)?; 
-    println!("参考电路序列化完成，耗时: {}", format!("{:?}", ref_serialize_time).yellow());
+    // // 1.1 读取reference电路，并序列化（可选）
+    // println!("{} {:?}", "读取参考 EQN 文件:".cyan(), config.ref_eqn);
+    // let (ref_egraph, ref_root_ids) = read_eqn_to_egraph(&config.ref_eqn).context("读取参考 EQN 文件失败")?;
+    // let ref_roots: Vec<Id> = ref_root_ids.iter().map(|&id| Id::from(id)).collect();
+    // let (serialized_ref_egraph, ref_root_eclasses, ref_serialize_time) = serialize_egraph_with_costs_fast_json(&ref_egraph, &ref_roots, &config)?; 
+    // println!("参考电路序列化完成，耗时: {}", format!("{:?}", ref_serialize_time).yellow());
 
-    // 2. 生成重写规则  
-    let rules = make_rules();  
-    println!("加载了 {} 条重写规则", rules.len().to_string().yellow());  
+    // // 2. 生成重写规则  
+    // let rules = make_rules();  
+    // println!("加载了 {} 条重写规则", rules.len().to_string().yellow());  
       
-    // 3. 初始化最佳成本  
-    let mut best_cost = f64::MAX;  
-    let mut best_egraph = current_egraph.clone();  
-    let mut best_roots = current_roots.clone();  
-    let mut best_depth = f64::MAX;  
+    // // 3. 初始化最佳成本  
+    // let mut best_cost = f64::MAX;  
+    // let mut best_egraph = current_egraph.clone();  
+    // let mut best_roots = current_roots.clone();  
+    // let mut best_depth = f64::MAX;  
     
-    // 4. 迭代循环(带指标收集)  
-    for outer_iter in 0..config.outer_iterations {  
-        let iter_start_time = Instant::now();  
-        let header = format!("\n========== 外层迭代 {}/{} ==========", outer_iter + 1, config.outer_iterations);  
-        println!("{}", header.blue().bold());  
+    // // 4. 迭代循环(带指标收集)  
+    // for outer_iter in 0..config.outer_iterations {  
+    //     let iter_start_time = Instant::now();  
+    //     let header = format!("\n========== 外层迭代 {}/{} ==========", outer_iter + 1, config.outer_iterations);  
+    //     println!("{}", header.blue().bold());  
           
-        // === 饱和前记录 E-graph 基础统计 ===  
-        let classes_before = current_egraph.number_of_classes();  
-        let nodes_before = current_egraph.total_size();  
+    //     // === 饱和前记录 E-graph 基础统计 ===  
+    //     let classes_before = current_egraph.number_of_classes();  
+    //     let nodes_before = current_egraph.total_size();  
           
-        println!("饱和前状态: {} 节点, {} 类",  
-            nodes_before.to_string().purple(),  
-            classes_before.to_string().purple()  
-        );  
+    //     println!("饱和前状态: {} 节点, {} 类",  
+    //         nodes_before.to_string().purple(),  
+    //         classes_before.to_string().purple()  
+    //     );  
           
-        // 4.1 饱和阶段  
-        println!("{}", "开始饱和阶段...".cyan());  
-        let saturation_start = Instant::now();  
+    //     // 4.1 饱和阶段  
+    //     println!("{}", "开始饱和阶段...".cyan());  
+    //     let saturation_start = Instant::now();  
           
-        let (saturated, rewrite_dur, rewrite_report) = saturate_circuit(&current_egraph, &current_roots, &rules, &config)?;  
+    //     let (saturated, rewrite_dur, rewrite_report) = saturate_circuit(&current_egraph, &current_roots, &rules, &config)?;  
           
-        let saturation_time = saturation_start.elapsed();  
-        stats.rewrite_time += rewrite_dur;  
+    //     let saturation_time = saturation_start.elapsed();  
+    //     stats.rewrite_time += rewrite_dur;  
           
-        // === 饱和后记录 E-graph 状态和复杂度 ===  
-        let classes_after = saturated.egraph.number_of_classes();  
-        let nodes_after = saturated.egraph.total_size();  
-        let complexity_after = calculate_egraph_complexity(&saturated.egraph);  
+    //     // === 饱和后记录 E-graph 状态和复杂度 ===  
+    //     let classes_after = saturated.egraph.number_of_classes();  
+    //     let nodes_after = saturated.egraph.total_size();  
+    //     let complexity_after = calculate_egraph_complexity(&saturated.egraph);  
           
-        let growth_rate = if nodes_before > 0 {  
-            nodes_after as f64 / nodes_before as f64  
-        } else {  
-            1.0  
-        };  
-        let new_classes = classes_after.saturating_sub(classes_before);  
-        let new_nodes = nodes_after.saturating_sub(nodes_before);  
+    //     let growth_rate = if nodes_before > 0 {  
+    //         nodes_after as f64 / nodes_before as f64  
+    //     } else {  
+    //         1.0  
+    //     };  
+    //     let new_classes = classes_after.saturating_sub(classes_before);  
+    //     let new_nodes = nodes_after.saturating_sub(nodes_before);  
   
-        println!("饱和完成:\n  饱和前: {} 个节点, {} 个等价类\n  饱和后: {} 个节点, {} 个等价类\n  增长率: {:.2}x, 复杂度: {:.2}",  
-            nodes_before.to_string().purple(),  
-            classes_before.to_string().purple(),  
-            nodes_after.to_string().purple(),  
-            classes_after.to_string().purple(),  
-            growth_rate,  
-            complexity_after  
-        );  
+    //     println!("饱和完成:\n  饱和前: {} 个节点, {} 个等价类\n  饱和后: {} 个节点, {} 个等价类\n  增长率: {:.2}x, 复杂度: {:.2}",  
+    //         nodes_before.to_string().purple(),  
+    //         classes_before.to_string().purple(),  
+    //         nodes_after.to_string().purple(),  
+    //         classes_after.to_string().purple(),  
+    //         growth_rate,  
+    //         complexity_after  
+    //     );  
           
-        // 包含性检查
-        println!("{}", "估算重写距离".cyan());  
-        calculate_graph_overlap(&outer_iter, &config, &saturated.egraph, &saturated.roots, &serialized_ref_egraph, &ref_root_eclasses)?;
+    //     // 包含性检查
+    //     println!("{}", "估算重写距离".cyan());  
+    //     calculate_graph_overlap(&outer_iter, &config, &saturated.egraph, &saturated.roots, &serialized_ref_egraph, &ref_root_eclasses)?;
 
-        // 4.2 提取阶段  
-        println!("{}", "开始提取阶段...".cyan());  
-        let extraction_start = Instant::now();  
+    //     // 4.2 提取阶段  
+    //     println!("{}", "开始提取阶段...".cyan());  
+    //     let extraction_start = Instant::now();  
           
-        let (extracted_egraph, extracted_roots, current_cost, extract_timing) = extract_best_circuit(  
-            &saturated.egraph,  
-            &saturated.roots,  
-            &config,  
-        )?;  
+    //     let (extracted_egraph, extracted_roots, current_cost, extract_timing) = extract_best_circuit(  
+    //         &saturated.egraph,  
+    //         &saturated.roots,  
+    //         &config,  
+    //     )?;  
           
-        let extraction_time = extraction_start.elapsed();  
-        stats.serialize_time += extract_timing.serialize;  
-        stats.extract_time += extract_timing.extract;  
-        stats.synthesis_time += extract_timing.synthesis;
-        stats.rebuild_time += extract_timing.rebuild;  
+    //     let extraction_time = extraction_start.elapsed();  
+    //     stats.serialize_time += extract_timing.serialize;  
+    //     stats.extract_time += extract_timing.extract;  
+    //     stats.synthesis_time += extract_timing.synthesis;
+    //     stats.rebuild_time += extract_timing.rebuild;  
           
-        println!("提取完成，成本: {}", format!("{:.2}", current_cost).yellow());  
+    //     println!("提取完成，成本: {}", format!("{:.2}", current_cost).yellow());  
           
-        // === 计算拓扑差异指标 ===  
-        let current_node_types = count_node_types(&extracted_egraph);  
-        let (topology_distance, node_type_diff) = if let (Some(ref prev_eg), Some(ref prev_rt), Some(ref prev_types)) =   
-            (&prev_egraph, &prev_roots, &prev_node_types) {  
+    //     // === 计算拓扑差异指标 ===  
+    //     let current_node_types = count_node_types(&extracted_egraph);  
+    //     let (topology_distance, node_type_diff) = if let (Some(ref prev_eg), Some(ref prev_rt), Some(ref prev_types)) =   
+    //         (&prev_egraph, &prev_roots, &prev_node_types) {  
               
-            // 使用选定的方法计算拓扑距离  
-            let topo_dist = calculate_topology_distance(  
-                topo_method,  
-                prev_eg,  
-                prev_rt,  
-                &extracted_egraph,  
-                &extracted_roots  
-            );  
+    //         // 使用选定的方法计算拓扑距离  
+    //         let topo_dist = calculate_topology_distance(  
+    //             topo_method,  
+    //             prev_eg,  
+    //             prev_rt,  
+    //             &extracted_egraph,  
+    //             &extracted_roots  
+    //         );  
               
-            // 计算节点类型分布差异  
-            let diff = calculate_node_distribution_diff(prev_types, &current_node_types);  
+    //         // 计算节点类型分布差异  
+    //         let diff = calculate_node_distribution_diff(prev_types, &current_node_types);  
               
-            (Some(topo_dist), Some(diff))  
-        } else {  
-            (None, None)  
-        };  
+    //         (Some(topo_dist), Some(diff))  
+    //     } else {  
+    //         (None, None)  
+    //     };  
 
-        // 4.3 检查是否改进  
-        let extraction_improved = current_cost < best_cost;  
-        if extraction_improved {  
-            if best_cost == f64::MAX {  
-                println!("{} 首次提取，成本: {:.2}", "✓".green(), current_cost);  
-            } else {  
-                let improv_msg = format!(  
-                    "✓ 改进: {:.2}% ({:.2} -> {:.2})",  
-                    (best_cost - current_cost) / best_cost * 100.0,  
-                    best_cost,  
-                    current_cost  
-                );  
-                println!("{}", improv_msg.green().bold());  
-            }  
+    //     // 4.3 检查是否改进  
+    //     let extraction_improved = current_cost < best_cost;  
+    //     if extraction_improved {  
+    //         if best_cost == f64::MAX {  
+    //             println!("{} 首次提取，成本: {:.2}", "✓".green(), current_cost);  
+    //         } else {  
+    //             let improv_msg = format!(  
+    //                 "✓ 改进: {:.2}% ({:.2} -> {:.2})",  
+    //                 (best_cost - current_cost) / best_cost * 100.0,  
+    //                 best_cost,  
+    //                 current_cost  
+    //             );  
+    //             println!("{}", improv_msg.green().bold());  
+    //         }  
               
-            // 保存当前最佳结果  
-            let rewrite_v_path = config.work_dir.join("rewrite_result.v");  
-            let rewrite_eqn_path = config.work_dir.join("rewrite_result.eqn");  
-            let best_v_path = config.work_dir.join("best.v");  
-            let best_eqn_path = config.work_dir.join("best.eqn");  
+    //         // 保存当前最佳结果  
+    //         let rewrite_v_path = config.work_dir.join("rewrite_result.v");  
+    //         let rewrite_eqn_path = config.work_dir.join("rewrite_result.eqn");  
+    //         let best_v_path = config.work_dir.join("best.v");  
+    //         let best_eqn_path = config.work_dir.join("best.eqn");  
               
-            if rewrite_v_path.exists() {  
-                std::fs::copy(&rewrite_v_path, &best_v_path)  
-                    .context("复制 rewrite_result.v 到 best.v 失败")?;  
-            }  
-            if rewrite_eqn_path.exists() {  
-                std::fs::copy(&rewrite_eqn_path, &best_eqn_path)  
-                    .context("复制 rewrite_result.eqn 到 best.eqn 失败")?;  
-            }  
+    //         if rewrite_v_path.exists() {  
+    //             std::fs::copy(&rewrite_v_path, &best_v_path)  
+    //                 .context("复制 rewrite_result.v 到 best.v 失败")?;  
+    //         }  
+    //         if rewrite_eqn_path.exists() {  
+    //             std::fs::copy(&rewrite_eqn_path, &best_eqn_path)  
+    //                 .context("复制 rewrite_result.eqn 到 best.eqn 失败")?;  
+    //         }  
   
-            // 更新最佳结果  
-            best_cost = current_cost;  
-            best_egraph = extracted_egraph.clone();  
-            best_roots = extracted_roots.clone();  
-            best_depth = calculate_egraph_depth(&extracted_egraph, &extracted_roots, &config);
+    //         // 更新最佳结果  
+    //         best_cost = current_cost;  
+    //         best_egraph = extracted_egraph.clone();  
+    //         best_roots = extracted_roots.clone();  
+    //         best_depth = calculate_egraph_depth(&extracted_egraph, &extracted_roots, &config);
 
-            current_egraph = extracted_egraph.clone();  
-            current_roots = extracted_roots.clone();  
+    //         current_egraph = extracted_egraph.clone();  
+    //         current_roots = extracted_roots.clone();  
               
-            println!("使用提取后的 e-graph: {} 个节点, {} 个等价类",  
-                current_egraph.total_size().to_string().purple(),  
-                current_egraph.number_of_classes().to_string().purple()  
-            );  
+    //         println!("使用提取后的 e-graph: {} 个节点, {} 个等价类",  
+    //             current_egraph.total_size().to_string().purple(),  
+    //             current_egraph.number_of_classes().to_string().purple()  
+    //         );  
               
-            // 更新历史记录(用于下一轮比较)  
-            prev_node_types = Some(current_node_types);  
-            prev_egraph = Some(extracted_egraph);  
-            prev_roots = Some(extracted_roots);  
-        } else {  
-            let degen_msg = format!(  
-                "✗ 退化: {:.2}% ({:.2} -> {:.2})",  
-                (current_cost - best_cost) / best_cost * 100.0,  
-                best_cost,  
-                current_cost  
-            );  
-            println!("{}", degen_msg.red());  
-        }  
+    //         // 更新历史记录(用于下一轮比较)  
+    //         prev_node_types = Some(current_node_types);  
+    //         prev_egraph = Some(extracted_egraph);  
+    //         prev_roots = Some(extracted_roots);  
+    //     } else {  
+    //         let degen_msg = format!(  
+    //             "✗ 退化: {:.2}% ({:.2} -> {:.2})",  
+    //             (current_cost - best_cost) / best_cost * 100.0,  
+    //             best_cost,  
+    //             current_cost  
+    //         );  
+    //         println!("{}", degen_msg.red());  
+    //     }  
           
-        // === 记录本轮指标 ===  
-        let iteration_total_time = iter_start_time.elapsed();  
+    //     // === 记录本轮指标 ===  
+    //     let iteration_total_time = iter_start_time.elapsed();  
           
-        let metrics = IterationMetrics {  
-            iteration: outer_iter,  
-            egraph_classes_before: classes_before,  
-            egraph_nodes_before: nodes_before,  
-            egraph_classes_after: classes_after,  
-            egraph_nodes_after: nodes_after,  
-            growth_rate,  
-            new_classes,  
-            new_nodes,  
-            complexity_after,  
-            extracted_cost: current_cost,  
-            extraction_improved,  
-            topology_distance,  
-            node_type_diff,  
-            saturation_time,  
-            extraction_time,  
-            synthesis_time: extract_timing.synthesis,
-            iteration_total_time,  
-        };  
+    //     let metrics = IterationMetrics {  
+    //         iteration: outer_iter,  
+    //         egraph_classes_before: classes_before,  
+    //         egraph_nodes_before: nodes_before,  
+    //         egraph_classes_after: classes_after,  
+    //         egraph_nodes_after: nodes_after,  
+    //         growth_rate,  
+    //         new_classes,  
+    //         new_nodes,  
+    //         complexity_after,  
+    //         extracted_cost: current_cost,  
+    //         extraction_improved,  
+    //         topology_distance,  
+    //         node_type_diff,  
+    //         saturation_time,  
+    //         extraction_time,  
+    //         synthesis_time: extract_timing.synthesis,
+    //         iteration_total_time,  
+    //     };  
           
-        metrics_history.push(metrics.clone());  
+    //     metrics_history.push(metrics.clone());  
           
-        // 输出本轮汇总  
-        println!("\n{}", "=== 本轮指标汇总 ===".yellow());  
-        println!("E-graph 增长: {:.2}x (复杂度: {:.2})",  
-            growth_rate, complexity_after);  
-        if let Some(dist) = topology_distance {  
-            println!("拓扑变化: {:.1}%", dist * 100.0);  
-        }  
-        if let Some(sim) = node_type_diff {  
-            println!("节点类型差异: {:.3}", sim);  
-        }  
-        println!("本轮总耗时: {}", format!("{:?}", iteration_total_time).blue());  
-    }  
+    //     // 输出本轮汇总  
+    //     println!("\n{}", "=== 本轮指标汇总 ===".yellow());  
+    //     println!("E-graph 增长: {:.2}x (复杂度: {:.2})",  
+    //         growth_rate, complexity_after);  
+    //     if let Some(dist) = topology_distance {  
+    //         println!("拓扑变化: {:.1}%", dist * 100.0);  
+    //     }  
+    //     if let Some(sim) = node_type_diff {  
+    //         println!("节点类型差异: {:.3}", sim);  
+    //     }  
+    //     println!("本轮总耗时: {}", format!("{:?}", iteration_total_time).blue());  
+    // }  
       
-    // 5. 保存最终结果  
-    println!("{}", "\n========== 保存最终结果 ==========".blue().bold());  
-    println!("最佳ABC成本: {}", format!("{:.2}", best_cost).green().bold());  
-    println!("最佳表达式深度: {}", format!("{:.2}", best_depth).green().bold());  
+    // // 5. 保存最终结果  
+    // println!("{}", "\n========== 保存最终结果 ==========".blue().bold());  
+    // println!("最佳ABC成本: {}", format!("{:.2}", best_cost).green().bold());  
+    // println!("最佳表达式深度: {}", format!("{:.2}", best_depth).green().bold());  
       
-    let total_duration = total_start_time.elapsed();  
+    // let total_duration = total_start_time.elapsed();  
       
-    // 6. 打印时间统计汇总表    
-    println!("{}", "\n========== 性能统计汇总 ==========".yellow().bold());    
-    println!("{:<20} | {:<20}", "阶段 (Stage)", "耗时 (Duration)");    
-    println!("{:-<20}-+-{:-<20}", "", "");    
+    // // 6. 打印时间统计汇总表    
+    // println!("{}", "\n========== 性能统计汇总 ==========".yellow().bold());    
+    // println!("{:<20} | {:<20}", "阶段 (Stage)", "耗时 (Duration)");    
+    // println!("{:-<20}-+-{:-<20}", "", "");    
         
-    println!("{:<20} | {}", "IO & 初始化", format!("{:?}", stats.io_time).cyan());    
-    println!("{:<20} | {}", "逻辑重写 (Rewrite)", format!("{:?}", stats.rewrite_time).cyan());    
-    println!("{:<20} | {}", "序列化 (Serialize)", format!("{:?}", stats.serialize_time).cyan());    
-    println!("{:<20} | {}", "提取求解 (Extract)", format!("{:?}", stats.extract_time).cyan());  
-    println!("{:<20} | {}", "综合 (Synthesis)", format!("{:?}", stats.synthesis_time).cyan());  // 新增这行  
-    println!("{:<20} | {}", "图重建 (Rebuild)", format!("{:?}", stats.rebuild_time).cyan());    
-    println!("{:-<20}-+-{:-<20}", "", "");    
-    println!("{:<20} | {}", "总运行时间", format!("{:?}", total_duration).green().bold());
+    // println!("{:<20} | {}", "IO & 初始化", format!("{:?}", stats.io_time).cyan());    
+    // println!("{:<20} | {}", "逻辑重写 (Rewrite)", format!("{:?}", stats.rewrite_time).cyan());    
+    // println!("{:<20} | {}", "序列化 (Serialize)", format!("{:?}", stats.serialize_time).cyan());    
+    // println!("{:<20} | {}", "提取求解 (Extract)", format!("{:?}", stats.extract_time).cyan());  
+    // println!("{:<20} | {}", "综合 (Synthesis)", format!("{:?}", stats.synthesis_time).cyan());  // 新增这行  
+    // println!("{:<20} | {}", "图重建 (Rebuild)", format!("{:?}", stats.rebuild_time).cyan());    
+    // println!("{:-<20}-+-{:-<20}", "", "");    
+    // println!("{:<20} | {}", "总运行时间", format!("{:?}", total_duration).green().bold());
 
-    // 8. 打印关键指标趋势  
-    print_metrics_trends(&metrics_history);  
+    // // 8. 打印关键指标趋势  
+    // print_metrics_trends(&metrics_history);  
       
-    println!("{}", "\n迭代式重写-提取流程完成 (带性能分析)".green());  
+    // println!("{}", "\n迭代式重写-提取流程完成 (带性能分析)".green());  
     Ok(())  
 }
 

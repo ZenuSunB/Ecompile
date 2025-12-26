@@ -16,12 +16,4 @@
 
 - 为什么迭代式子图改写会在关键路径上改写出巨量扇出 ------ 没进行unbuffer
 
-- Egraph节点成本建模
-
-/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl
-read -m /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/cache/EPFL_hyp.v
-topo
-write_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/test/test.eqn
-stime
-sample_critical_paths_with_anchors -N 5 -A 2 -v /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/test
-cec /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/test/test.eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/test/pure_sop_network.eqn
+- Egraph节点成本建模 ------ 建模误差高，效果有限，线性成本函数难以反映综合复杂性

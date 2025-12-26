@@ -90,16 +90,18 @@ Abc_Obj_t * Abc_SclFindMostCriticalFanin( SC_Man * p, int * pfRise, Abc_Obj_t * 
     *pfRise = 0;
     // find min-slack node
     Abc_ObjForEachFanin( pNode, pFanin, i )
-        if ( fMinSlack > Abc_SclObjGetSlack( p, pFanin, p->MaxDelay0 ) )
+        if ( fMinSlack > Abc_SclObjGetSlack( p, pFanin, 0 ) )
         {
-            fMinSlack = Abc_SclObjGetSlack( p, pFanin, p->MaxDelay0 );
+            fMinSlack = Abc_SclObjGetSlack( p, pFanin, 0 );
             pPivot = pFanin;
         }
     if ( pPivot == NULL )
         return NULL;
     // find its leading phase
     pArr = Abc_SclObjTime( p, pPivot );
-    *pfRise = (pArr->rise >= pArr->fall);
+    // *pfRise = (pArr->rise >= pArr->fall);
+    *pfRise = Abc_SclObjGetSlackR( p, pPivot, 0 ) <= Abc_SclObjGetSlackF( p, pPivot, 0 );
+
     return pPivot;
 }
 
@@ -314,15 +316,27 @@ static inline void Abc_SclTimeNodePrint( SC_Man * p, Abc_Obj_t * pObj, int fRise
     printf( "Cout =%6.1f ff  ", Abc_SclObjLoadMax(p, pObj) );
     printf( "Cmax =%6.1f ff  ", pCell ? SC_CellPin(pCell, pCell->n_inputs)->max_out_cap : 0.0 );
     printf( "G =%5d  ",         pCell ? (int)(100.0 * Abc_SclObjLoadAve(p, pObj) / SC_CellPinCapAve(pCell)) : 0 );
+    // 打印departure和departure+maxDelay来评估slack
+    SC_Pair * pDept = Abc_SclObjDept(p, pObj);
+    SC_Pair * pTime = Abc_SclObjTime(p, pObj);  
+    float fMaxDelay = Abc_MaxFloat(pTime->rise, pTime->fall);  
+    float fDeparture = Abc_MaxFloat(pDept->rise, pDept->fall);  
+    float fMaxDelay_fDeparture = Abc_MaxFloat(pDept->rise + pTime->rise, pDept->fall + pTime->fall);  
+    // float fMaxDelay = fRise? pTime->rise: pTime->fall;
+    // float fDeparture = fRise? pDept->rise: pDept->fall;
+    // float fMaxDelay_fDeparture = fDeparture + fMaxDelay;
+    printf( "D =%6.1f ps  ",   fMaxDelay );
+    printf( "Dep =%6.1f ps  ",   fDeparture );
+    printf( "Dep+D =%6.1f ps",   fMaxDelay_fDeparture );
 //    printf( "SL =%6.1f ps",     Abc_SclObjSlackMax(p, pObj, p->MaxDelay0) );
-    if (Abc_ObjIsNode(pObj))
-    {
-        SC_Cell * pCell = Abc_SclObjCell(pObj);  
-        float curDrive = (float)pCell->Order;
-        float maxDrive = (float)pCell->nGates;
-        printf( "  Drive = %.2f / %.2f", curDrive, maxDrive );
-        printf( "  Upsize Pot = %.1f%%", 100.0 * (maxDrive - curDrive) / maxDrive );
-    }
+    // if (Abc_ObjIsNode(pObj))
+    // {
+    //     SC_Cell * pCell = Abc_SclObjCell(pObj);  
+    //     float curDrive = (float)pCell->Order;
+    //     float maxDrive = (float)pCell->nGates;
+    //     printf( "  Drive = %.2f / %.2f", curDrive, maxDrive );
+    //     printf( "  Upsize Pot = %.1f%%", 100.0 * (maxDrive - curDrive) / maxDrive );
+    // }
     printf( "\n" );
 }
 
@@ -456,12 +470,10 @@ void Abc_SclTimeNtkPrint( SC_Man * p, int fShowAll, int fPrintPath )
 //        printf( "Critical path: \n" );        
         // find the longest cell name
         pObj = Abc_ObjFanin0(pPivot);
-        i = 0;
         while ( pObj && Abc_ObjIsNode(pObj) )
         {
-            i++;
             nLength = Abc_MaxInt( nLength, strlen(Abc_SclObjCell(pObj)->pName) );
-            pObj = Abc_SclFindMostCriticalFanin2( p, &fRise, pObj );
+            pObj = Abc_SclFindMostCriticalFanin( p, &fRise, pObj );
         }
 
         // print timing
@@ -474,7 +486,7 @@ void Abc_SclTimeNtkPrint( SC_Man * p, int fShowAll, int fPrintPath )
                 printf( "Path%3d --", i-- );
                 Abc_SclTimeNodePrint( p, pObj, fRise, nLength, maxDelay );
                 pPrev = pObj;
-                pObj = Abc_SclFindMostCriticalFanin2( p, &fRise, pObj );
+                pObj = Abc_SclFindMostCriticalFanin( p, &fRise, pObj );
             }
         }
         else
@@ -488,7 +500,9 @@ void Abc_SclTimeNtkPrint( SC_Man * p, int fShowAll, int fPrintPath )
             {
                 Vec_PtrPush( vPath, pObj );
                 pPrev = pObj;
-                pObj = Abc_SclFindMostCriticalFanin2( p, &fRise, pObj );
+                pObj = Abc_SclFindMostCriticalFanin( p, &fRise, pObj );
+                if (pObj)
+                    pObj->fMarkA = fRise;
             }
 
             Vec_PtrForEachEntryReverse( Abc_Obj_t *, vPath, pObj, i )
@@ -508,16 +522,16 @@ void Abc_SclTimeNtkPrint( SC_Man * p, int fShowAll, int fPrintPath )
                 if ( Abc_ObjIsBuffer(pObj) )    
                 {    
                     printf( "\n=== BUFFER TREE ANALYSIS (Node %d) ===\n", Abc_ObjId(pObj) );    
-                    
                     // 创建isLast数组用于树形绘制  
                     int isLast[100]; // 假设最多100层  
                     Abc_SclPrintBufferTreeFromNode( p, pObj, 0, isLast, 0 );  
-                    
                     printf( "=== END BUFFER TREE ===\n\n" );    
                 }
 
                 printf( "Path%3d --", Vec_PtrSize(vPath)-1-i );
+                fRise = pObj->fMarkA;
                 Abc_SclTimeNodePrint( p, pObj, fRise, nLength, maxDelay );
+                pObj->fMarkA = 0;
             }
             Abc_SclPrintCriticalPathDriveStats( p, vPath );  
             Abc_SclPrintCriticalPathDiagnostic( p, vPath );

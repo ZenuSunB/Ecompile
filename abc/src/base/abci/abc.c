@@ -623,6 +623,9 @@ static int Abc_CommandBaBufferCrit( Abc_Frame_t * pAbc, int argc, char ** argv )
 
 static int Abc_CommandSampleCriticalPaths( Abc_Frame_t * pAbc, int argc, char ** argv );
 static int Abc_CommandSamplePathsWithAnchors( Abc_Frame_t * pAbc, int argc, char ** argv );
+static int Abc_CommandWriteSopEqn( Abc_Frame_t * pAbc, int argc, char ** argv );
+
+static int Abc_CommandExtractSlowWindow_Netlist( Abc_Frame_t * pAbc, int argc, char ** argv );
 
 extern int glo_fMapped;
 // ----------------------------------my function endin---------------------------------
@@ -1425,8 +1428,9 @@ void Abc_Init( Abc_Frame_t * pAbc )
 
     Cmd_CommandAdd( pAbc, "Timing",  "sample_critical_paths",      Abc_CommandSampleCriticalPaths,       0 );
     Cmd_CommandAdd( pAbc, "Timing",  "sample_critical_paths_with_anchors",      Abc_CommandSamplePathsWithAnchors,       0 );
+    Cmd_CommandAdd( pAbc, "I/O",  "write_sop_eqn",      Abc_CommandWriteSopEqn,       0 );
 
-    
+    Cmd_CommandAdd( pAbc, "Timing",  "extract_slow_window_netlist",      Abc_CommandExtractSlowWindow_Netlist,       0 );
     // ---------------------------------------my function endin-------------------------------------------
 
 }
@@ -51134,6 +51138,7 @@ usage:
     Abc_Print( -2, "\t-h     : print the command usage\n");  
     return 1;  
 }
+
 // --------------------------------------- FFR begin------------------------------------
 int Abc_CommandWriteFfr( Abc_Frame_t * pAbc, int argc, char ** argv )  
 {  
@@ -52870,7 +52875,7 @@ void _CollectCutNodes_rec( Abc_Obj_t * pNode, Vec_Ptr_t * vNodes )
 
 // --------------------------------------- KeyTimingPath begin------------------------------------
 extern Vec_Int_t * Abc_SclRefineSubgraphWithKaHyPar( SC_Man * p, Vec_Int_t * vCandidates, int targetSize );
-static Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(SC_Man * p, int Window, int FaninDepth, int fVerbose, int max_critical_num, int FanoutCuts);  
+static Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(SC_Man * p, int Window, int FaninDepth, int fVerbose, int max_critical_num, int FanoutCuts, int is_Departure);  
 static int * Abc_SclGenerateInitialPartition(Abc_Ntk_t * pNtk, int nvtxs);  
 static int * Abc_SclGenerateEdgeWeights(Abc_Ntk_t * pNtk, int nhedges, size_t * eptr, int * eind, int nvtxs);
 static void Abc_SclGenerateHypergraph(Abc_Ntk_t * pNtkAig, int * pnvtxs, int * pnhedges, size_t ** peptr, int ** peind);  
@@ -52899,13 +52904,14 @@ int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, c
     int fVerbose = 0;  
     int fUseKaHyPar = 0;  
     int max_critical_num = 100000;
+    int is_Departure = 1;
     Abc_Obj_t * pObj, * pFanin, * pFanout;
     int i, k;  
     char FileName[1000];  
       
     // 参数解析  
     Extra_UtilGetoptReset();  
-    while ( ( c = Extra_UtilGetopt( argc, argv, "WDMFokvh" ) ) != EOF )  
+    while ( ( c = Extra_UtilGetopt( argc, argv, "WDMFokvhd" ) ) != EOF )  
     {  
         switch ( c )  
         {  
@@ -52968,6 +52974,9 @@ int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, c
         case 'v':  
             fVerbose ^= 1;  
             break;  
+        case 'd':  
+            is_Departure ^= 1;  
+            break;
         case 'h':  
             goto usage;  
         default:  
@@ -52998,11 +53007,11 @@ int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, c
     }  
       
     // 时序分析  
-    p = Abc_SclManStart( pLib, pNtk, 0, 0, 0, 0 );  
-    Abc_SclTimeNtkRecompute( p, NULL, NULL, 0, 0 );  
+    p = Abc_SclManStart( pLib, pNtk, 0, 1, 0, 0 );  
+    // Abc_SclTimeNtkRecompute( p, NULL, NULL, 1, 0 );  
       
     // 提取关键节点  
-    vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContext( p, Window, FaninDepth, fVerbose, max_critical_num, FanoutCuts );  
+    vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContext( p, Window, FaninDepth, fVerbose, max_critical_num, FanoutCuts, is_Departure);  
 
     if ( vCriticalNodes == NULL )  
     {  
@@ -53027,7 +53036,7 @@ int Abc_CommandExtractCriticalPartition_Netlist( Abc_Frame_t * pAbc, int argc, c
     sprintf(FileName, "mkdir -p %s", pOutputDir);  
     system(FileName);  
       
-    // 参考 Abc_SclWritePartitionedEqns：为每个分区创建子图  
+    // 为每个分区创建子图  
     for (int partId = 0; partId < 2; partId++)  
     {  
         Abc_NtkCleanCopy(pNtk);  
@@ -53250,6 +53259,7 @@ usage:
     Abc_Print( -2, "\t-o <dir> : output directory for netlist subgraphs [default = \"%s\"]\n", "partitions" );  
     Abc_Print( -2, "\t           (outputs: subgraph_0.v for critical, subgraph_1.v for non-critical)\n" );  
     Abc_Print( -2, "\t-k       : toggle using KaHyPar for partitioning [default = %s]\n", fUseKaHyPar? "yes": "no" );  
+    Abc_Print( -2, "\t-d       : toggle using departure for critical path identification [default = %s]\n", is_Departure? "yes": "no" );  
     Abc_Print( -2, "\t-v       : toggle printing verbose information [default = %s]\n", fVerbose? "yes": "no" );  
     Abc_Print( -2, "\t-h       : print the command usage\n");  
     Abc_Print( -2, "\t\n" );  
@@ -53659,7 +53669,8 @@ extern Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(
     int FaninDepth,  
     int fVerbose,
     int max_critical_num,
-    int FanoutCuts
+    int FanoutCuts,
+    int is_Departure
 )     
 {      
     Vec_Int_t * vPathPos;    
@@ -53671,29 +53682,24 @@ extern Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(
     int i, iObjId, nInitialSize, nAfterFanin, nAfterFanout;    
 
     // Step 1: 识别关键输出和节点      
-    bool is_Dept = 0;
-    if (max_critical_num == 0) {
-        is_Dept = 1;
-    }
     Abc_SclTimeNtkRecompute( p, &p->SumArea, &p->MaxDelay, 1, 0 ); 
     vPathPos = Abc_SclFindCriticalCoWindow( p, Window );     
-    vCriticalNodes = Abc_SclFindCriticalNodeWindow( p, vPathPos, Window, is_Dept );    
+    vCriticalNodes = Abc_SclFindCriticalNodeWindow( p, vPathPos, Window, is_Departure );    
 
     if ( fVerbose ) 
     {
         Abc_Print( 1, "Step 1: Found %d critical outputs (Window=%d%%)\n", 
                    Vec_IntSize(vPathPos), Window );
-        
         // =========================================================
         // [新增 1] 预处理：构建 O(1) 查找表 mCriticalNodes
         // =========================================================
-        // 假设 vCriticalNodes 是该作用域内已存在的变量（由前面代码生成）
         int iEntry, iIter;
         Vec_Int_t * mCriticalNodes = Vec_IntStart( Abc_NtkObjNumMax(p->pNtk) + 1 );
         Vec_IntForEachEntry( vCriticalNodes, iEntry, iIter )
             Vec_IntWriteEntry( mCriticalNodes, iEntry, 1 );
 
         // 引入需要的外部函数声明
+        extern Abc_Obj_t * Abc_SclFindMostCriticalFanin( SC_Man * p, int * pfRise, Abc_Obj_t * pNode );
         extern Abc_Obj_t * Abc_SclFindMostCriticalFanin2( SC_Man * p, int * pfRise, Abc_Obj_t * pNode );
 
         // 复制一份 vPathPos
@@ -53748,7 +53754,10 @@ extern Vec_Int_t * Abc_SclExtractCriticalSubgraphWithContext(
                     
                     total_cnt++;
                     // 回溯最关键扇入
-                    pTemp = Abc_SclFindMostCriticalFanin2( p, &fRise, pTemp );
+                    if (is_Departure)
+                        pTemp = Abc_SclFindMostCriticalFanin( p, &fRise, pTemp );
+                    else
+                        pTemp = Abc_SclFindMostCriticalFanin2( p, &fRise, pTemp );
                 }
                 
                 float ratio = (total_cnt > 0) ? (covered_cnt * 100.0 / total_cnt) : 0.0;
@@ -54242,11 +54251,11 @@ int Abc_CommandExtractCriticalPartition( Abc_Frame_t * pAbc, int argc, char ** a
 
     // 创建时序管理器并计算时序      
     // 拓扑排序网络
-    p = Abc_SclManStart( pLib, pNtk, 0, 0, 0, 0 );
-    Abc_SclTimeNtkRecompute( p, NULL, NULL, 0, 0 );      
+    p = Abc_SclManStart( pLib, pNtk, 0, 1, 0, 0 );
+    // Abc_SclTimeNtkRecompute( p, NULL, NULL, 1, 0 );      
           
     // 识别并扩展关键路径子图      
-    vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContext( p, Window, FaninDepth, fVerbose, 1000000, 3);      
+    vCriticalNodes = Abc_SclExtractCriticalSubgraphWithContext( p, Window, FaninDepth, fVerbose, 1000000, 3, 0);      
         
     if ( fVerbose )    
     {    
@@ -54900,7 +54909,6 @@ void Abc_SclGenerateHypergraph(
 // --------------------------------------eqn partition endin
 // --------------------------------------- KeyTimingPath endin------------------------------------
 
-
 // ----------------------------------------自定义buffer tree begin---------------------------------------------
 int Abc_CommandBaBuffer( Abc_Frame_t * pAbc, int argc, char ** argv )  
 {  
@@ -55068,8 +55076,9 @@ int Scl_SortPathCompare( const void * a, const void * b )
     if ( diff < 0 ) return -1;
     return 0;
 }
+
 // --------------------------------------------------------------------------
-// -   无anchor的普通版本
+// -   无anchor的版本
 // --------------------------------------------------------------------------
 // --------------------------------------------------------------------------
 // 递归函数：计算精确的 Path Delay
@@ -55326,14 +55335,12 @@ int Abc_CommandSampleCriticalPaths( Abc_Frame_t * pAbc, int argc, char ** argv )
       
     // 修正2: 正确初始化时序管理器  
     p = Abc_SclManStart( (SC_Lib *)pAbc->pLibScl, pNtk, 0, 1, 0, 0 );  
+    // Abc_SclTimeNtkRecompute( p, &p->SumArea0, &p->MaxDelay0, 1, 0 );  
     if ( p == NULL )  
     {  
         printf( "Error: Failed to start timing manager.\n" );  
         return 1;  
     }  
-      
-    // 修正3: 使用正确的时序计算函数  
-    Abc_SclTimeNtkRecompute( p, &p->SumArea0, &p->MaxDelay0, 1, 0 );  
       
     // 调用多路径采样函数  
     Abc_SclSampleCriticalPathsSorted( p, nPaths, pFileName );  
@@ -55350,7 +55357,7 @@ usage:
 }
 
 // --------------------------------------------------------------------------
-// -   有anchor的高级版本
+// -   有anchor的版本
 // --------------------------------------------------------------------------
 // --------------------------------------------------------------------------
 // 数据结构定义
@@ -55375,7 +55382,6 @@ MappingManager_t * Abc_WriteEqnWithMapping( Abc_Ntk_t * pNtk, char * pFileName )
 void Abc_FreeMappingManager( MappingManager_t * pMan );
 char * Abc_GetEqnName( MappingManager_t * pMan, Abc_Obj_t * pObj );
 void Abc_SclWriteSopToEqn( FILE * pFile, char * pSop, Vec_Ptr_t * vFanins, MappingManager_t * pMan );
-
 void Abc_SamplePathsWithAnchors( SC_Man * p, int nPaths, int numAnchors, MappingManager_t * pMap, char * outDir, int fVerbose );
 void Abc_ExtractPathWithAnchors( SC_Man * p, Abc_Obj_t * pPo, int pathIdx, int numAnchors, MappingManager_t * pMap, FILE * pFile, int * pFound );
 Vec_Ptr_t * Abc_SclFindCriticalPath( SC_Man * p, Abc_Obj_t * pPo );
@@ -55463,13 +55469,13 @@ int Abc_CommandSamplePathsWithAnchors( Abc_Frame_t * pAbc, int argc, char ** arg
       
     // 5. 时序管理器初始化  
     p = Abc_SclManStart( (SC_Lib *)pAbc->pLibScl, pNtk, 0, 1, 0, 0 );    
+    // Abc_SclTimeNtkRecompute( p, &p->SumArea0, &p->MaxDelay0, 1, 0 );    
     if ( p == NULL )    
     {    
         Abc_Print( -1, "Error: Failed to start timing manager.\n" );    
         ABC_FREE(pEqnFile);  
         return 1;    
     }    
-    Abc_SclTimeNtkRecompute( p, &p->SumArea0, &p->MaxDelay0, 1, 0 );    
         
     // 6. 执行路径采样  
     // 注意：Abc_WriteEqnWithMapping 内部会打开 pEqnFile 进行写入
@@ -55481,7 +55487,6 @@ int Abc_CommandSamplePathsWithAnchors( Abc_Frame_t * pAbc, int argc, char ** arg
     }    
     if ( fVerbose ) printf("Save pure_sop_eqn in %s/pure_sop_network.eqn\n", pOutputDir);
 
-    
     Abc_SamplePathsWithAnchors( p, nPaths, numAnchors, pMapping, pOutputDir, fVerbose );    
         
     // 7. 清理资源  
@@ -55501,53 +55506,7 @@ usage:
 }
 
 // --------------------------------------------------------------------------
-// 2. 路径采样主逻辑
-// --------------------------------------------------------------------------
-void Abc_SamplePathsWithAnchors( SC_Man * p, int nPaths, int numAnchors, MappingManager_t * pMap, char * outDir, int fVerbose )
-{
-    char fileName[1000];
-    sprintf(fileName, "%s/anchors.csv", outDir);
-    FILE * pFile = fopen(fileName, "w");
-    if ( !pFile ) { printf("Error: Cannot create %s\n", fileName); return; }
-
-    // CSV Header: path_idx, start_point(PI), anchor_name, delay_to_anchor
-    fprintf(pFile, "path_idx,start_point,anchor_name_in_eqn,delay\n");
-
-    // 1. 获取 PO 并按 Delay 排序
-    int nPos = Abc_NtkPoNum(p->pNtk);
-    Scl_PathSort_t * pPoSort = ABC_ALLOC(Scl_PathSort_t, nPos);
-    Abc_Obj_t * pPo, * pDriver;
-    int i;
-
-    Abc_NtkForEachPo(p->pNtk, pPo, i) {
-        pDriver = Abc_ObjFanin0(pPo);
-        pPoSort[i].Id = Abc_ObjId(pPo);
-        pPoSort[i].pObj = pPo;
-        // 获取该 PO 的最大 Arrival Time
-        pPoSort[i].Delay = Abc_SclObjTimeMax(p, pDriver);
-    }
-    qsort((void *)pPoSort, nPos, sizeof(Scl_PathSort_t), Scl_SortPathCompare);
-
-    // 2. 遍历 Critical POs
-    int pathsCollected = 0;
-    for (i = 0; i < nPos && pathsCollected < nPaths; i++) {
-        pPo = pPoSort[i].pObj;
-        if ( pPoSort[i].Delay < 1.0 ) continue; // 忽略无效路径
-
-        int found = 0;
-        // 提取单条关键路径
-        Abc_ExtractPathWithAnchors(p, pPo, pathsCollected, numAnchors, pMap, pFile, &found);
-        
-        if ( found ) pathsCollected++;
-    }
-
-    ABC_FREE(pPoSort);
-    fclose(pFile);
-    printf("Sampled %d paths to %s\n", pathsCollected, fileName);
-}
-
-// --------------------------------------------------------------------------
-// 5. EQN 生成与映射记录 (Final Fix)
+// 2. EQN 生成与映射记录 (Final Fix)
 // --------------------------------------------------------------------------
 MappingManager_t * Abc_WriteEqnWithMapping( Abc_Ntk_t * pNtk, char * pFileName )       
 {      
@@ -55575,7 +55534,7 @@ MappingManager_t * Abc_WriteEqnWithMapping( Abc_Ntk_t * pNtk, char * pFileName )
     Abc_NtkForEachNode(pNtk, pObj, i) {      
         int id = Abc_ObjId(pObj);  
         char buf[100];  
-        sprintf(buf, "n%d", id);  
+        sprintf(buf, "new_%d", id);  
         pMan->mappings[id].eqnName = Extra_UtilStrsav(buf);  
     }      
       
@@ -55589,7 +55548,9 @@ MappingManager_t * Abc_WriteEqnWithMapping( Abc_Ntk_t * pNtk, char * pFileName )
     // D. 写入OUTORDER (使用PO名称)  
     fprintf(pFile, "OUTORDER =");      
     Abc_NtkForEachPo(pNtk, pObj, i) {    
-        fprintf(pFile, " %s", Abc_ObjName(pObj));    
+        if(Abc_ObjName(pObj)[0]!='n') {
+            fprintf(pFile, " %s", Abc_ObjName(pObj));   
+        }
     }    
     fprintf(pFile, ";\n");      
       
@@ -55648,9 +55609,8 @@ MappingManager_t * Abc_WriteEqnWithMapping( Abc_Ntk_t * pNtk, char * pFileName )
     return pMan;      
 }
 
-
 // --------------------------------------------------------------------------
-// 辅助：解析 SOP 字符串并写出 EQN 表达式
+// 2.a 辅助：解析 SOP 字符串并写出 EQN 表达式
 // --------------------------------------------------------------------------
 void Abc_SclWriteSopToEqn( FILE * pFile, char * pSop, Vec_Ptr_t * vFanins, MappingManager_t * pMan )    
 {    
@@ -55771,8 +55731,55 @@ void Abc_SclWriteSopToEqn( FILE * pFile, char * pSop, Vec_Ptr_t * vFanins, Mappi
       
     if ( fFirstCube ) fprintf( pFile, "0" );  
 }
+
 // --------------------------------------------------------------------------
-// 3. 提取单条路径并选锚点 (核心)
+// 3. 路径采样主逻辑
+// --------------------------------------------------------------------------
+void Abc_SamplePathsWithAnchors( SC_Man * p, int nPaths, int numAnchors, MappingManager_t * pMap, char * outDir, int fVerbose )
+{
+    char fileName[1000];
+    sprintf(fileName, "%s/path_samples.csv", outDir);
+    FILE * pFile = fopen(fileName, "w");
+    if ( !pFile ) { printf("Error: Cannot create %s\n", fileName); return; }
+
+    // CSV Header: path_idx, start_point(PI), anchor_name, delay_to_anchor
+    fprintf(pFile, "path_idx,delay,start_point,anchor_name_in_eqn\n");
+
+    // 1. 获取 PO 并按 Delay 排序
+    int nPos = Abc_NtkPoNum(p->pNtk);
+    Scl_PathSort_t * pPoSort = ABC_ALLOC(Scl_PathSort_t, nPos);
+    Abc_Obj_t * pPo, * pDriver;
+    int i;
+
+    Abc_NtkForEachPo(p->pNtk, pPo, i) {
+        pDriver = Abc_ObjFanin0(pPo);
+        pPoSort[i].Id = Abc_ObjId(pPo);
+        pPoSort[i].pObj = pPo;
+        // 获取该 PO 的最大 Arrival Time
+        pPoSort[i].Delay = Abc_SclObjTimeMax(p, pDriver);
+    }
+    qsort((void *)pPoSort, nPos, sizeof(Scl_PathSort_t), Scl_SortPathCompare);
+
+    // 2. 遍历 Critical POs
+    int pathsCollected = 0;
+    for (i = 0; i < nPos && pathsCollected < nPaths; i++) {
+        pPo = pPoSort[i].pObj;
+        if ( pPoSort[i].Delay < 1.0 ) continue; // 忽略无效路径
+
+        int found = 0;
+        // 提取单条关键路径
+        Abc_ExtractPathWithAnchors(p, pPo, pathsCollected, numAnchors, pMap, pFile, &found);
+        
+        if ( found ) pathsCollected++;
+    }
+
+    ABC_FREE(pPoSort);
+    fclose(pFile);
+    printf("Sampled %d paths to %s\n", pathsCollected, fileName);
+}
+
+// --------------------------------------------------------------------------
+// 4. 提取单条路径并选锚点 (核心)
 // --------------------------------------------------------------------------
 void Abc_ExtractPathWithAnchors( SC_Man * p, Abc_Obj_t * pPo, int pathIdx, int numAnchors, MappingManager_t * pMap, FILE * pFile, int * pFound )
 {
@@ -55796,7 +55803,6 @@ void Abc_ExtractPathWithAnchors( SC_Man * p, Abc_Obj_t * pPo, int pathIdx, int n
     // 2. 采样锚点
     // 策略：我们总是记录 numAnchors 个点。
     // 其中最后一个点强制为 PO。
-    
     for ( int k = 1; k <= numAnchors; k++ ) {
         int idxInPath;
         
@@ -55826,7 +55832,8 @@ void Abc_ExtractPathWithAnchors( SC_Man * p, Abc_Obj_t * pPo, int pathIdx, int n
 
         if ( anchorName ) {
             float delay = Abc_SclObjTimeMax(p, pAnchor);
-            fprintf(pFile, "%d,%s,%s,%.4f\n", pathIdx, piName, anchorName, delay);
+            // fprintf(pFile, "%d,%s,%s,%.4f\n", pathIdx, piName, anchorName, delay);
+            fprintf(pFile, "%d,%.4f,%s,%s\n", pathIdx, delay, piName, anchorName);
         }
     }
 
@@ -55835,7 +55842,7 @@ void Abc_ExtractPathWithAnchors( SC_Man * p, Abc_Obj_t * pPo, int pathIdx, int n
 }
 
 // --------------------------------------------------------------------------
-// 4. 时序驱动回溯 (替代 DFS)
+// 4.a 时序驱动回溯 (替代 DFS)
 // --------------------------------------------------------------------------
 Vec_Ptr_t * Abc_SclFindCriticalPath( SC_Man * p, Abc_Obj_t * pPo )
 {
@@ -55894,7 +55901,6 @@ char * Abc_GetEqnName( MappingManager_t * pMan, Abc_Obj_t * pObj )
     return NULL;  
 }
 
-
 // 辅助: 释放资源
 void Abc_FreeMappingManager( MappingManager_t * pMan ) {
     if ( !pMan ) return;
@@ -55906,7 +55912,731 @@ void Abc_FreeMappingManager( MappingManager_t * pMan ) {
     ABC_FREE(pMan);
 }
 
+// --------------------------------------------------------------------------
+// 1. 命令入口函数: write_sog_eqn
+// --------------------------------------------------------------------------
+int Abc_CommandWriteSopEqn( Abc_Frame_t * pAbc, int argc, char ** argv )
+{
+    Abc_Ntk_t * pNtk = Abc_FrameReadNtk(pAbc);
+    char * pFileName;
+    int c;
+    int fVerbose = 0;
+    MappingManager_t * pMapping = NULL;
+
+    Extra_UtilGetoptReset();
+    while ( ( c = Extra_UtilGetopt( argc, argv, "vh" ) ) != EOF )
+    {
+        switch ( c )
+        {
+        case 'v':
+            fVerbose ^= 1;
+            break;
+        case 'h':
+            goto usage;
+        default:
+            goto usage;
+        }
+    }
+
+    if ( argc != globalUtilOptind + 1 )
+    {
+        Abc_Print( -1, "Error: Missing output filename.\n" );
+        goto usage;
+    }
+
+    pFileName = argv[globalUtilOptind];
+
+    if ( pNtk == NULL )
+    {
+        Abc_Print( -1, "Error: Empty network.\n" );
+        return 1;
+    }
+
+    if ( !Abc_NtkIsMappedLogic(pNtk) )
+    {
+        Abc_Print( -1, "Error: Network must be mapped into standard cells (run 'map' or 'read_lib').\n" );
+        return 1;
+    }
+
+    // 执行核心写入操作
+    if ( fVerbose ) Abc_Print( 1, "Writing SOG EQN to file: %s\n", pFileName );
+    
+    pMapping = Abc_WriteEqnWithMapping( pNtk, pFileName );
+
+    if ( pMapping == NULL )
+    {
+        Abc_Print( -1, "Error: Failed to write EQN file.\n" );
+        return 1;
+    }
+
+    // 独立命令通常不需要保留映射，用完即毁
+    // 如果后续需要复用，可以考虑返回 pMapping 或存入 Frame
+    Abc_FreeMappingManager( pMapping );
+    
+    return 0;
+
+usage:
+    Abc_Print( -2, "usage: write_sog_eqn [-vh] <file.eqn>\n" );
+    Abc_Print( -2, "\t        writes the mapped network into a pure SOP-based EQN file\n" );
+    Abc_Print( -2, "\t        preserving PI/PO names and standardizing internal names.\n" );
+    Abc_Print( -2, "\t-v      : verbose output\n" );
+    Abc_Print( -2, "\t-h      : print the command usage\n");
+    return 1;
+}
 // ----------------------------------------自定义采样关键路径方法 endin------------------------------------------
+
+// ----------------------------------------高slew子电路获取算法 begin------------------------------------------
+Abc_Obj_t * Abc_SclFindWorstDelayIncrementCell( SC_Man * p, Vec_Ptr_t * vCriticalPath );
+float Abc_SclComputeDelayIncrement( SC_Man * p, Abc_Obj_t * pObj );
+Vec_Int_t * Abc_SlowWindowExpansion( SC_Man * p, Abc_Obj_t * pAnchor, int maxNodes, int maxDepth );
+Abc_Obj_t * Abc_SclFindWorstOutput( SC_Man * p );
+float Abc_SclComputeTimingScore( SC_Man * p, Abc_Obj_t * pObj, float alpha );
+Abc_Obj_t * Abc_SclFindWorstTimingCell( SC_Man * p, Vec_Ptr_t * vCriticalPath, float alpha );
+int Abc_SplitPostMappingNetlistBy( SC_Man * p, Abc_Ntk_t * pNtk, Vec_Int_t * vWindowNodes, char * pOutputDir );
+void Abc_SclWriteBoundaryTimingCsv( SC_Man * p, Abc_Ntk_t * pNtk, Vec_Ptr_t * vBoundaryNodes, Vec_Int_t * vBoundaryTypes, char * pOutputDir, int partId );
+/**Function*************************************************************  
+  
+  Synopsis    [Extract slow window based on maximum delay increment]  
+  
+  Description [Finds critical path, identifies cell with max delay increment,  
+               and extracts a window around it for optimization]  
+                 
+***********************************************************************/  
+int Abc_CommandExtractSlowWindow_Netlist( Abc_Frame_t * pAbc, int argc, char ** argv )  
+{  
+    Abc_Ntk_t * pNtk, * pWindowNtk = NULL;  
+    SC_Lib * pLib;  
+    SC_Man * p = NULL;  
+    Vec_Ptr_t * vCriticalPath = NULL;  
+    Vec_Int_t * vWindowNodes = NULL;  
+    Abc_Obj_t * pWorstCell = NULL;  
+    int WindowSize = 50;  
+    int ExpansionDepth = 3;  
+    char * pOutputFile = "slow_window";  
+    int c;  
+    int fVerbose = 0;  
+    char FileName[1000];  
+      
+    // Parameter parsing  
+    Extra_UtilGetoptReset();  
+    while ( ( c = Extra_UtilGetopt( argc, argv, "WDE:vho" ) ) != EOF )  
+    {  
+        switch ( c )  
+        {  
+        case 'W':  
+            if ( globalUtilOptind >= argc )  
+            {  
+                Abc_Print( -1, "Command line switch \"-W\" should be followed by an integer.\n" );  
+                goto usage;  
+            }  
+            WindowSize = atoi(argv[globalUtilOptind]);  
+            globalUtilOptind++;  
+            if ( WindowSize < 5 || WindowSize > 500 )  
+                goto usage;  
+            break;  
+        case 'D':  
+            if ( globalUtilOptind >= argc )  
+            {  
+                Abc_Print( -1, "Command line switch \"-D\" should be followed by an integer.\n" );  
+                goto usage;  
+            }  
+            ExpansionDepth = atoi(argv[globalUtilOptind]);  
+            globalUtilOptind++;  
+            if ( ExpansionDepth < 1 || ExpansionDepth > 10 )  
+                goto usage;  
+            break;  
+        case 'o':  
+            if ( globalUtilOptind >= argc )  
+            {  
+                Abc_Print( -1, "Command line switch \"-o\" should be followed by a filename.\n" );  
+                goto usage;  
+            }  
+            pOutputFile = argv[globalUtilOptind];  
+            globalUtilOptind++;  
+            break;  
+        case 'v':  
+            fVerbose ^= 1;  
+            break;  
+        case 'h':  
+            goto usage;  
+        default:  
+            goto usage;  
+        }  
+    } 
+    if (fVerbose) {
+        Abc_Print( 1, "Parameters: WindowSize = %d, ExpansionDepth = %d, OutputFile = %s\n", 
+                   WindowSize, ExpansionDepth, pOutputFile );
+    }
+      
+    // Check network  
+    pNtk = Abc_FrameReadNtk(pAbc);  
+    if ( pNtk == NULL )  
+    {  
+        Abc_Print( -1, "Empty network.\n" );  
+        return 1;  
+    }  
+      
+    if ( !Abc_NtkIsMappedLogic(pNtk) )  
+    {  
+        Abc_Print( -1, "The network must be mapped first using \"map\" command.\n" );  
+        return 1;  
+    }  
+      
+    // Check library  
+    pLib = Abc_FrameReadLibScl();  
+    if ( pLib == NULL )  
+    {  
+        Abc_Print( -1, "A standard cell library must be loaded using \"read_scl\" command.\n" );  
+        return 1;  
+    }  
+      
+    // Timing analysis  
+    p = Abc_SclManStart( pLib, pNtk, 0, 1, 0, 0 );
+    // Abc_SclTimeNtkRecompute( p, &p->SumArea0, &p->MaxDelay0, 1, 0 );
+    
+    // Find critical path through worst output  
+    Abc_Obj_t * pWorstPo = Abc_SclFindWorstOutput( p );
+    vCriticalPath = Abc_SclFindCriticalPath( p, pWorstPo );
+      
+    if ( vCriticalPath == NULL )  
+    {  
+        Abc_Print( -1, "Failed to find critical path.\n" );  
+        Abc_SclManFree(p);  
+        return 1;  
+    }  
+    
+    // Find cell with maximum delay increment on critical path  
+    pWorstCell = Abc_SclFindWorstTimingCell( p, vCriticalPath, 0.5 );  
+      
+    if ( pWorstCell == NULL )  
+    {  
+        Abc_Print( -1, "Failed to find worst delay increment cell.\n" );  
+        Vec_PtrFree( vCriticalPath );  
+        Abc_SclManFree(p);  
+        return 1;  
+    }  
+      
+    if ( fVerbose )  
+        Abc_Print( 1, "Worst delay increment cell: %s (delay increment = %.2f ps, score = %.2f)\n",   
+                   Abc_ObjName(pWorstCell),   
+                   Abc_SclComputeDelayIncrement( p, pWorstCell ), Abc_SclComputeTimingScore( p, pWorstCell, 0.5 ) );  
+      
+    // Extract window around the worst cell  
+    vWindowNodes = Abc_SlowWindowExpansion( p, pWorstCell, WindowSize, ExpansionDepth );
+    // debug, print vWindowNodes name
+    if (fVerbose) {
+        for (int i = 0; i < Vec_IntSize(vWindowNodes); i++) {
+            int nodeId = Vec_IntEntry(vWindowNodes, i);
+            Abc_Obj_t * pNode = Abc_NtkObj(pNtk, nodeId);
+            Abc_Print( 1, "Window Node %d: %s\n", nodeId, Abc_ObjName(pNode) );
+        }
+    }
+
+    if ( vWindowNodes == NULL )  
+    {  
+        Abc_Print( -1, "Failed to extract window.\n" );  
+        Vec_PtrFree( vCriticalPath );  
+        Abc_SclManFree(p);  
+        return 1;  
+    }  
+      
+    // Replace the single netlist creation with:  
+    if ( Abc_SplitPostMappingNetlistBy( p, pNtk, vWindowNodes, pOutputFile ) != 0 )  
+    {  
+        Abc_Print( -1, "Failed to create partition netlists.\n" );  
+        Vec_IntFree( vWindowNodes );  
+        Vec_PtrFree( vCriticalPath );  
+        Abc_SclManFree(p);  
+        return 1;  
+    }  
+    
+    if ( fVerbose )  
+    {  
+        Abc_Print( 1, "Window partition written to output/subgraph_0.v\n" );  
+        Abc_Print( 1, "Remainder partition written to output/subgraph_1.v\n" );  
+    }
+
+    // Cleanup  
+    Vec_IntFree( vWindowNodes );  
+    Vec_PtrFree( vCriticalPath );  
+    Abc_SclManFree(p);  
+    return 0;  
+  
+usage:  
+    Abc_Print( -2, "usage: extract_slow_window_netlist [-W <num>] [-D <num>] [-o <file>] [-vh]\n" );  
+    Abc_Print( -2, "\t         extracts window around cell with max delay increment\n" );  
+    Abc_Print( -2, "\t-W <num> : maximum window size in nodes [default = %d]\n", WindowSize );  
+    Abc_Print( -2, "\t           (valid range: 10-500)\n" );  
+    Abc_Print( -2, "\t-D <num> : expansion depth from anchor cell [default = %d]\n", ExpansionDepth );  
+    Abc_Print( -2, "\t           (valid range: 1-10)\n" );  
+    Abc_Print( -2, "\t-o <file>: output Verilog filename [default = \"%s\"]\n", pOutputFile );  
+    Abc_Print( -2, "\t-v       : toggle printing verbose information [default = %s]\n", fVerbose? "yes": "no" );  
+    Abc_Print( -2, "\t-h       : print the command usage\n");  
+    Abc_Print( -2, "\t\n" );  
+    Abc_Print( -2, "\tNote: The network must be mapped first using \"map\" command.\n" );  
+    Abc_Print( -2, "\t      A standard cell library must be loaded using \"read_scl\" command.\n" );  
+    return 1;  
+}
+
+/**Function*************************************************************  
+  
+  Synopsis    [Find cell with maximum delay increment on critical path]  
+  
+  Description [Calculates delay increment for each cell on critical path  
+               and returns the one with maximum value]  
+                 
+***********************************************************************/  
+float Abc_SclComputeTimingScore( SC_Man * p, Abc_Obj_t * pObj, float alpha )  
+{  
+    // 计算延迟增量
+    float fDelayIncrement = Abc_SclComputeDelayIncrement(p, pObj);  
+    // 获取输出slew
+    float fOutputSlew = Abc_SclObjSlewMax(p, pObj);  
+    // 综合评分：延迟增量 + alpha * 输出slew
+    return fDelayIncrement + alpha * fOutputSlew;  
+}
+
+Abc_Obj_t * Abc_SclFindWorstTimingCell( SC_Man * p, Vec_Ptr_t * vCriticalPath, float alpha )  
+{  
+    Abc_Obj_t * pWorstCell = NULL, * pObj;  
+    float fWorstScore = 0.0;  
+    int i;  
+      
+    Vec_PtrForEachEntry( Abc_Obj_t *, vCriticalPath, pObj, i )  
+    {  
+        if ( !Abc_ObjIsNode(pObj) )  
+            continue;  
+        float fScore = Abc_SclComputeTimingScore( p, pObj, alpha );  
+        if ( fScore > fWorstScore )  
+        {  
+            fWorstScore = fScore;  
+            pWorstCell = pObj;  
+        }  
+    }  
+    return pWorstCell;  
+}
+
+/**Function*************************************************************  
+  
+  Synopsis    [Compute delay increment for a cell]  
+  
+  Description [Delay increment = output arrival time - max input arrival time]  
+                 
+***********************************************************************/  
+float Abc_SclComputeDelayIncrement( SC_Man * p, Abc_Obj_t * pObj )  
+{  
+    float fArrOut, fArrInMax;  
+    Abc_Obj_t * pFanin;  
+    int i;  
+    if ( !Abc_ObjIsNode(pObj) )  
+        return 0.0;  
+    fArrOut = Abc_SclObjTimeMax( p, pObj );  
+    // Find maximum input arrival time  
+    fArrInMax = -ABC_INFINITY;  
+    Abc_ObjForEachFanin( pObj, pFanin, i )  
+    {  
+        float fArrIn = Abc_SclObjTimeMax( p, pFanin );  
+        if ( fArrIn > fArrInMax )  
+            fArrInMax = fArrIn;  
+    }  
+    return fArrOut - fArrInMax;  
+}  
+  
+/**Function*************************************************************  
+  
+  Synopsis    [Expand window around anchor cell]  
+  
+  Description [Performs BFS expansion from anchor cell within constraints]  
+                 
+***********************************************************************/  
+// TODO Version Base
+Vec_Int_t * Abc_SlowWindowExpansion( SC_Man * p, Abc_Obj_t * pAnchor, int maxNodes, int maxDepth ) 
+{ 
+    Vec_Int_t * vWindow = Vec_IntAlloc( 100 ); 
+    Vec_Ptr_t * vFrontier = Vec_PtrAlloc( 100 ); 
+    
+    // 1. 显式初始化 vDepth 为 -1，这样还可以顺便用来做 visited 检查（O(1) 复杂度）
+    Vec_Int_t * vDepth = Vec_IntStart( Abc_NtkObjNumMax(p->pNtk)); 
+    Vec_IntFill(vDepth, Abc_NtkObjNumMax(p->pNtk), -1); // 填充 -1
+
+    // Start with anchor cell
+    Vec_PtrPush( vFrontier, pAnchor ); 
+    Vec_IntPush( vWindow, Abc_ObjId(pAnchor) );
+    Vec_IntWriteEntry( vDepth, Abc_ObjId(pAnchor), 0 ); // 标记 Anchor 深度为 0
+
+    while ( Vec_PtrSize(vFrontier) > 0 && Vec_IntSize(vWindow) < maxNodes ) 
+    { 
+        Abc_Obj_t * pCurrent = (Abc_Obj_t*)Vec_PtrPop( vFrontier ); 
+        int currentDepth = Vec_IntEntry( vDepth, Abc_ObjId(pCurrent) ); 
+
+        if ( currentDepth >= maxDepth ) 
+            continue; 
+
+        // Expand fanins 
+        Abc_Obj_t * pFanin; 
+        int i; 
+        Abc_ObjForEachFanin( pCurrent, pFanin, i ) 
+        { 
+            // 2. 逻辑修正：检查是否访问过
+            if ( Abc_ObjIsNode(pFanin) && Vec_IntEntry(vDepth, Abc_ObjId(pFanin)) == -1 ) 
+            { 
+                Vec_IntPush( vWindow, Abc_ObjId(pFanin) ); 
+                Vec_PtrPush( vFrontier, pFanin ); 
+                Vec_IntWriteEntry( vDepth, Abc_ObjId(pFanin), currentDepth + 1 ); 
+
+                if ( Vec_IntSize(vWindow) >= maxNodes ) 
+                    break; 
+            } 
+        }
+        // Expand fanouts
+        if ( Vec_IntSize(vWindow) < maxNodes ) 
+        { 
+            Abc_Obj_t * pFanout; 
+            Abc_ObjForEachFanout( pCurrent, pFanout, i ) 
+            { 
+                if ( Abc_ObjIsNode(pFanout) && Vec_IntEntry(vDepth, Abc_ObjId(pFanout)) == -1 ) 
+                { 
+                    Vec_IntPush( vWindow, Abc_ObjId(pFanout) ); 
+                    Vec_PtrPush( vFrontier, pFanout ); 
+                    Vec_IntWriteEntry(vDepth, Abc_ObjId(pFanout), currentDepth + 1); 
+                    if ( Vec_IntSize(vWindow) >= maxNodes )
+                        break; 
+                } 
+            } 
+        } 
+    } 
+    Vec_PtrFree( vFrontier ); 
+    Vec_IntFree( vDepth ); 
+    return vWindow; 
+}
+  
+/**Function*************************************************************  
+  
+  Synopsis    [Find worst output (with maximum arrival time)]  
+  
+  Description [Helper function to find the output with worst timing]  
+                 
+***********************************************************************/  
+Abc_Obj_t * Abc_SclFindWorstOutput( SC_Man * p )  
+{  
+    Abc_Obj_t * pWorstPo = NULL, * pObj;
+    float fMaxArrival = -ABC_INFINITY;
+    int i;
+    Abc_NtkForEachCo( p->pNtk, pObj, i )  
+    {  
+        Abc_Obj_t * pDriver = Abc_ObjFanin0(pObj);  
+        float fArrival = Abc_SclObjTimeMax( p, pDriver );  
+        if ( fArrival > fMaxArrival )  
+        {  
+            fMaxArrival = fArrival;  
+            pWorstPo = pObj;  
+        }  
+    }  
+    return pWorstPo;  
+}
+
+/**Function*************************************************************  
+  
+  Synopsis    [Write boundary timing information to CSV]  
+  
+  Description [Creates CSV file with boundary timing data]  
+                 
+***********************************************************************/  
+void Abc_SclWriteBoundaryTimingCsv( SC_Man * p, Abc_Ntk_t * pNtk,   
+                                   Vec_Ptr_t * vBoundaryNodes, Vec_Int_t * vBoundaryTypes,  
+                                   char * pOutputDir, int partId )  
+{  
+    char FileName[1000];  
+    FILE * pFile;  
+    Abc_Obj_t * pObj;  
+    int i;  
+      
+    sprintf(FileName, "%s/subgraph_%d.csv", pOutputDir, partId);  
+    pFile = fopen(FileName, "w");  
+    if (pFile == NULL) {  
+        Abc_Print(-1, "Cannot open CSV file for writing.\n");  
+        return;  
+    }  
+      
+    // Write CSV header  
+    fprintf(pFile, "boundary_name,type,max_delay,slew,load,departure,max_delay+departure\n");  
+      
+    // Write boundary timing data  
+    Vec_PtrForEachEntry( Abc_Obj_t *, vBoundaryNodes, pObj, i )  
+    {  
+        int boundaryType = Vec_IntEntry( vBoundaryTypes, i );  
+        char boundaryName[1000];  
+        sprintf(boundaryName, "boundary_%s", Abc_ObjName(pObj));  
+          
+        // Get timing information  
+        SC_Pair * pTime = Abc_SclObjTime(p, pObj);  
+        SC_Pair * pSlew = Abc_SclObjSlew(p, pObj);  
+        SC_Pair * pLoad = Abc_SclObjLoad(p, pObj);  
+        SC_Pair * pDept = Abc_SclObjDept(p, pObj);  
+          
+        float fMaxDelay = Abc_MaxFloat(pTime->rise, pTime->fall);  
+        float fSlew = Abc_MaxFloat(pSlew->rise, pSlew->fall);  
+        float fLoad = 0.5 * (pLoad->rise + pLoad->fall);  
+        float fDeparture = Abc_MaxFloat(pDept->rise, pDept->fall);  
+        float fMaxDelay_fDeparture = Abc_MaxFloat(pDept->rise + pTime->rise, pDept->fall + pTime->fall);  
+          
+        // Write CSV row  
+        fprintf(pFile, "%s,%s,%.2f,%.2f,%.2f,%.2f,%.2f\n",  
+                boundaryName,  
+                boundaryType == 1 ? "pi" : "po",  
+                fMaxDelay,  
+                fSlew,  
+                fLoad,  
+                fDeparture,
+                fMaxDelay_fDeparture);  
+    }  
+    // debug, 存储原网表上每个node的信息到 sprintf(FileName, "%s/all.csv", pOutputDir); 中
+    // {
+    //     char AllFileName[1000];
+    //     sprintf(AllFileName, "%s/all.csv", pOutputDir);
+    //     FILE * pAllFile = fopen(AllFileName, "w");
+    //     if (pAllFile == NULL) {  
+    //         Abc_Print(-1, "Cannot open all CSV file for writing.\n");  
+    //         return;
+    //     }
+    //     fprintf(pAllFile, "node_name,type,max_delay,slew,load,departure,max_delay+departure\n");
+    //     Abc_NtkForEachObj(pNtk, pObj, i) {
+    //         char nodeName[1000];  
+    //         sprintf(nodeName, "node_%s", Abc_ObjName(pObj));  
+    //         int nodeType;
+    //         if (Abc_ObjIsCi(pObj)) nodeType = 1;
+    //         else if (Abc_ObjIsCo(pObj)) nodeType = 2;
+    //         else nodeType = 0;
+    //         // Get timing information  
+    //         SC_Pair * pTime = Abc_SclObjTime(p, pObj);  
+    //         SC_Pair * pSlew = Abc_SclObjSlew(p, pObj);  
+    //         SC_Pair * pLoad = Abc_SclObjLoad(p, pObj);  
+    //         SC_Pair * pDept = Abc_SclObjDept(p, pObj);
+    //         float fMaxDelay = Abc_MaxFloat(pTime->rise, pTime->fall);  
+    //         float fSlew = Abc_MaxFloat(pSlew->rise, pSlew->fall);  
+    //         float fLoad = 0.5 * (pLoad->rise + pLoad->fall);  
+    //         float fDeparture = Abc_MaxFloat(pDept->rise, pDept->fall);  
+    //         float fMaxDelay_fDeparture = Abc_MaxFloat(pDept->rise + pTime->rise, pDept->fall + pTime->fall);  
+    //         // Write CSV row  
+    //         fprintf(pAllFile, "%s,%s,%.2f,%.2f,%.2f,%.2f,%.2f\n",  
+    //                 nodeName,  
+    //                 nodeType == 1 ? "pi" : (nodeType == 2 ? "po" : "node"),  
+    //                 fMaxDelay,  
+    //                 fSlew,  
+    //                 fLoad,  
+    //                 fDeparture,
+    //                 fMaxDelay_fDeparture);  
+    //     }
+    //     fclose(pAllFile);  
+    // }
+    fclose(pFile);  
+}
+
+/**Function*************************************************************  
+  
+  Synopsis    [Split netlist into window and remainder subgraphs]  
+  
+  Description [Creates two netlists: subgraph_0 (window) and subgraph_1 (remainder)]  
+                 
+***********************************************************************/  
+int Abc_SplitPostMappingNetlistBy( SC_Man * p, Abc_Ntk_t * pNtk, Vec_Int_t * vWindowNodes, char * pOutputDir )  
+{  
+    Abc_Ntk_t * pWindowNtk = NULL, * pRemainderNtk = NULL;  
+    Abc_Ntk_t * pWindowNetlist = NULL, * pRemainderNetlist = NULL;  
+    Vec_Int_t * vNodeMarks = NULL;  
+    Abc_Obj_t * pObj, * pFanin, * pFanout;  
+    int i, k;  
+    char FileName[1000];  
+      
+    // Mark window nodes (0 = window, 1 = remainder)  
+    vNodeMarks = Vec_IntStart(Abc_NtkObjNumMax(pNtk));  
+    Vec_IntFill(vNodeMarks, Abc_NtkObjNumMax(pNtk), 1);  // Initialize all as remainder 
+      
+    Abc_NtkForEachObjVec(vWindowNodes, pNtk, pObj, i) {  
+        Vec_IntWriteEntry(vNodeMarks, Abc_ObjId(pObj), 0);  // Mark window nodes  
+    }  
+      
+    // Create output directory  
+    sprintf(FileName, "mkdir -p %s", pOutputDir);  
+    system(FileName);  
+      
+    // Create both partitions  
+    for (int partId = 0; partId < 2; partId++) {  
+        Abc_NtkCleanCopy(pNtk);  
+          
+        Abc_Ntk_t * pNtkNew = Abc_NtkAlloc(ABC_NTK_LOGIC, pNtk->ntkFunc, 1);  
+        char pNtkName[100];  
+        sprintf(pNtkName, "subgraph_%d", partId);  
+        pNtkNew->pName = Extra_UtilStrsav(pNtkName);  
+          
+        // Track inputs and outputs  
+        st__table * pInputMap  = st__init_table(st__ptrcmp, st__ptrhash);  
+        st__table * pOutputMap = st__init_table(st__ptrcmp, st__ptrhash);  
+        Vec_Ptr_t * vInputs    = Vec_PtrAlloc(100);  
+        Vec_Ptr_t * vOutputs   = Vec_PtrAlloc(100);  
+        Vec_Ptr_t * vTopoNodes = Vec_PtrAlloc(100);  
+          
+        // --- Pass 1: Find all I/Os and internal nodes ---  
+        Abc_NtkForEachObj(pNtk, pObj, i) {  
+            int objPartId = Vec_IntEntry(vNodeMarks, Abc_ObjId(pObj));  
+            if (objPartId != partId)  
+                continue;  
+                  
+            // Add to topological list  
+            if (Abc_ObjIsCi(pObj) || Abc_ObjIsNode(pObj))  
+                Vec_PtrPush(vTopoNodes, pObj);  
+              
+            // Check fanins - find boundary inputs  
+            Abc_ObjForEachFanin(pObj, pFanin, k) {  
+                if (Abc_ObjIsNode(pFanin)) {  
+                    int faninPartId = Vec_IntEntry(vNodeMarks, Abc_ObjId(pFanin));  
+                    if (faninPartId != partId && !st__lookup(pInputMap, (char *)pFanin, NULL)) {  
+                        st__insert(pInputMap, (char *)pFanin, (char *)1);  
+                        Vec_PtrPush(vInputs, pFanin);  
+                    }  
+                }  
+            }  
+              
+            // Handle original POs  
+            if (Abc_ObjIsCo(pObj)) {  
+                Abc_Obj_t * pDriver = Abc_ObjFanin0(pObj);  
+                if (!st__lookup(pOutputMap, (char *)pDriver, NULL)) {  
+                    st__insert(pOutputMap, (char *)pDriver, (char *)1);  
+                    Vec_PtrPush(vOutputs, pDriver);  
+                }  
+            }  
+              
+            // Check fanouts - find boundary outputs  
+            Abc_ObjForEachFanout(pObj, pFanout, k) {  
+                if (Abc_ObjIsCi(pObj))  
+                    continue;  
+                      
+                int fanoutPartId = Vec_IntEntry(vNodeMarks, Abc_ObjId(pFanout));  
+                if (fanoutPartId != partId) {  
+                    if (!st__lookup(pOutputMap, (char *)pObj, NULL)) {  
+                        st__insert(pOutputMap, (char *)pObj, (char *)2);  
+                        Vec_PtrPush(vOutputs, pObj);  
+                    }  
+                }  
+            }  
+        }  
+          
+        // --- Pass 2: Create PIs for original PIs ---  
+        Abc_NtkForEachPi(pNtk, pObj, i) {  
+            int fUsedByThisPart = 0;  
+            Abc_ObjForEachFanout(pObj, pFanin, k) {  
+                if (Abc_ObjIsNode(pFanin) && Vec_IntEntry(vNodeMarks, Abc_ObjId(pFanin)) == partId) {  
+                    fUsedByThisPart = 1;  
+                    break;  
+                }  
+            }  
+            if (fUsedByThisPart) {  
+                pObj->pCopy = Abc_NtkCreatePi(pNtkNew);  
+                Abc_ObjAssignName(pObj->pCopy, Abc_ObjName(pObj), NULL);  
+            }  
+        }  
+          
+        // --- Pass 3: Create boundary PIs ---  
+        Vec_PtrForEachEntry(Abc_Obj_t *, vInputs, pObj, i) {  
+            pObj->pCopy = Abc_NtkCreatePi(pNtkNew);  
+            char boundaryName[1000];  
+            sprintf(boundaryName, "boundary_%s", Abc_ObjName(pObj));  
+            Abc_ObjAssignName(pObj->pCopy, boundaryName, NULL);  
+        }  
+          
+        // --- Pass 4: Copy internal logic ---  
+        Vec_PtrSort(vTopoNodes, (int (*)(void))_Abc_ObjLevelCompare);  
+          
+        Vec_PtrForEachEntry(Abc_Obj_t *, vTopoNodes, pObj, i) {  
+            if (Abc_ObjIsNode(pObj)) {  
+                pObj->pCopy = Abc_NtkDupObj(pNtkNew, pObj, 0);  
+                  
+                // Connect fanins  
+                Abc_ObjForEachFanin(pObj, pFanin, k) {  
+                    if (pFanin->pCopy) {  
+                        Abc_ObjAddFanin(pObj->pCopy, pFanin->pCopy);  
+                    }  
+                }  
+            }  
+        }  
+          
+        // --- Pass 5: Create POs ---  
+        Vec_PtrForEachEntry(Abc_Obj_t *, vOutputs, pObj, i) {  
+            char * pValue = NULL;  
+            int markValue = 0;  
+            if (st__lookup(pOutputMap, (char *)pObj, &pValue))  
+                markValue = (int)(ABC_PTRINT_T)pValue;  
+              
+            // Original POs (markValue == 1)  
+            if (markValue == 1) {  
+                Abc_ObjForEachFanout(pObj, pFanout, k) {  
+                    if (Abc_ObjIsCo(pFanout) && Vec_IntEntry(vNodeMarks, Abc_ObjId(pFanout)) == partId) {  
+                        Abc_Obj_t * pPoOrig = Abc_NtkCreatePo(pNtkNew);  
+                        Abc_ObjAssignName(pPoOrig, Abc_ObjName(pFanout), NULL);  
+                        Abc_ObjAddFanin(pPoOrig, pObj->pCopy);  
+                    }  
+                }  
+            }  
+              
+            // Boundary outputs (markValue == 2)  
+            if (markValue == 2) {  
+                Abc_Obj_t * pPoCross = Abc_NtkCreatePo(pNtkNew);  
+                char boundaryName[1000];  
+                sprintf(boundaryName, "boundary_%s", Abc_ObjName(pObj));  
+                Abc_ObjAssignName(pPoCross, boundaryName, NULL);  
+                Abc_ObjAddFanin(pPoCross, pObj->pCopy);  
+            }  
+        }  
+          
+        // Save partition network  
+        if (partId == 0) {  
+            pWindowNtk = pNtkNew;  
+            // Save boundary timing CSV
+            Vec_Ptr_t * vBoundaryNodes = Vec_PtrAlloc(100);  
+            Vec_Int_t * vBoundaryTypes = Vec_IntAlloc(100);  
+            Vec_PtrForEachEntry(Abc_Obj_t *, vInputs, pObj, i) {  
+                Vec_PtrPush(vBoundaryNodes, pObj);  
+                Vec_IntPush(vBoundaryTypes, 1);
+            }  
+            Vec_PtrForEachEntry(Abc_Obj_t *, vOutputs, pObj, i) {  
+                Vec_PtrPush(vBoundaryNodes, pObj);  
+                Vec_IntPush(vBoundaryTypes, 0);
+            }  
+            Abc_SclWriteBoundaryTimingCsv(p, pNtk, vBoundaryNodes, vBoundaryTypes, pOutputDir, partId);  
+            Vec_PtrFree(vBoundaryNodes);  
+            Vec_IntFree(vBoundaryTypes); 
+        } else {  
+            pRemainderNtk = pNtkNew;  
+        }  
+
+        // Cleanup  
+        st__free_table(pInputMap);  
+        st__free_table(pOutputMap);  
+        Vec_PtrFree(vInputs);  
+        Vec_PtrFree(vOutputs);  
+        Vec_PtrFree(vTopoNodes);  
+    }  
+      
+    // Convert to netlists and write files  
+    pWindowNetlist = Abc_NtkToNetlist(pWindowNtk);  
+    pRemainderNetlist = Abc_NtkToNetlist(pRemainderNtk);  
+      
+    sprintf(FileName, "%s/subgraph_0.v", pOutputDir);  
+    Io_WriteVerilog(pWindowNetlist, FileName, 0);  
+      
+    sprintf(FileName, "%s/subgraph_1.v", pOutputDir);  
+    Io_WriteVerilog(pRemainderNetlist, FileName, 0);  
+      
+    // Cleanup  
+    Vec_IntFree(vNodeMarks);  
+    Abc_NtkDelete(pWindowNtk);  
+    Abc_NtkDelete(pRemainderNtk);  
+    Abc_NtkDelete(pWindowNetlist);  
+    Abc_NtkDelete(pRemainderNetlist);  
+      
+    return 0;  
+}
+// ----------------------------------------高slew子电路获取算法 endin------------------------------------------
 
 // ----------------------------------------------------------------------------------#
 // ----------------------------- my function endin-----------------------------------#

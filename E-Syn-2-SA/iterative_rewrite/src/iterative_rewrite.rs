@@ -26,7 +26,8 @@ use extraction_gym::extract::faster_bottom_up::{
 use extraction_gym::extract::ExtractionResult;
 use extraction_gym::extract::Extractor;
 use extraction_gym::extract::faster_greedy_dag::FasterGreedyDagExtractor;  
-use extraction_gym::extract::fastest_slewdelay_greedy::FastestSlewDelayParallelSA;  
+use extraction_gym::extract::fastest_slewdelay_greedy::FastestInteractionSA;
+use extraction_gym::extract::fastest_slewdelay_greedy::SAParams;  
 use extraction_gym::extract::fastest_delay_greedy::FastestDelayGreedyExtractor;  
 use extraction_gym::extract::cost_conversion::call_abc_external_area;
 use extraction_gym::extract::cost_conversion::call_abc_external_delay;
@@ -40,9 +41,8 @@ use egraph_serialize::*;
 use crate::utils::utils::{
     read_eqn_to_egraph,
     read_eqn_to_egraph_with_po_mapping,
+    read_eqn_to_egraph_with_anchor_mapping,
     rebuild_egraph,
-    rebuild_egraph_from_extraction,
-    parse_node_to_prop,
     calculate_egraph_depth,
     calculate_egraph_unit_depth,
     find_po_by_mapping,
@@ -57,7 +57,6 @@ use crate::utils::utils::{
     IterativeRewriteConfig
 
 };
-use crate::utils::cost_model::CostAgent;
 
 // -----------------------------------------------------------------
 // -                          主迭代重写函数                         -
@@ -121,9 +120,9 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
     let circuit0_opt_path: PathBuf = config.work_dir.join("circuit0_opt.eqn");
     std::fs::copy(&config.input_eqn, &circuit0_opt_path)
         .context("复制初始 EQN 文件失败")?;
-    let (mut current_egraph, root_ids) = read_eqn_to_egraph(&circuit0_opt_path)    
+    let (mut current_egraph, current_root_ids) = read_eqn_to_egraph(&circuit0_opt_path)    
         .context("读取 EQN 文件失败")?;    
-    let mut current_roots: Vec<Id> = root_ids.iter().map(|&id| Id::from(id)).collect();    
+    let mut current_roots: Vec<Id> = current_root_ids.iter().map(|&id| Id::from(id)).collect();    
     stats.io_time = io_start.elapsed(); // 记录 IO 时间
     println!("初始文件加载耗时: {}", format!("{:?}", stats.io_time).yellow());
 
@@ -146,10 +145,10 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
         // ---------------------------- 4.0 判断是否进行子图改写 ----------------------------
         if config.use_subgraph {  
             // ------------------------- 拆分子图 -------------------------  
-            if (outer_iter < config.outer_iterations-1 || config.last_global_opt != true) {
+            if outer_iter < config.outer_iterations-1 || config.last_global_opt != true {
                 let split_start = Instant::now();  
                 println!("{}", "进行关键路径子图拆分...".cyan());   
-                let abc_command = format!("read -m {}/best.v; topo; extract_critical_partition_netlist -v -W {} -D {} -M {} -F {} -o {}/subgraphs/;", config.work_dir.display(), config.subgraph_w, config.subgraph_d, config.subgraph_m, config.subgraph_f, config.work_dir.display());  
+                let abc_command = format!("read -m {}/best.v; topo; extract_critical_partition_netlist -v -W {} -D {} -M {} -F {} -d -o {}/subgraphs/;", config.work_dir.display(), config.subgraph_w, config.subgraph_d, config.subgraph_m, config.subgraph_f, config.work_dir.display());  
                 match call_abc_external_with_mode_with_command(&abc_command, Some("critic_po")) { 
                     Ok((_, critic_po_mesg)) => {  
                         for line in critic_po_mesg.lines() {
@@ -166,14 +165,14 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
                 // ------------------------- 转换子图 -------------------------  
                 let convert_start = Instant::now();  
                 let abc_command = format!("read -m {}/subgraphs/subgraph_0.v; write_eqn {}/subgraphs/subgraph_0.eqn", config.work_dir.display(), config.work_dir.display());  
-                call_abc_external_with_mode_with_command(&abc_command, None);  
+                let _ = call_abc_external_with_mode_with_command(&abc_command, None);  
                 let convert_elapsed = convert_start.elapsed();  
                 println!("  >> [统计] 转换子图eqn IO时间: {}", format!("{:?}", convert_elapsed).yellow());  
                 
                 // ------------------------- 读取子图 -------------------------  
                 let read_start = Instant::now();  
                 let subgraph_eqn_path = config.work_dir.join("subgraphs").join("subgraph_0.eqn");  
-                let (subgraph_egraph, subgraph_root_ids) = read_eqn_to_egraph(&subgraph_eqn_path)      
+                let (subgraph_egraph, subgraph_root_ids, subgraph_po_mapping) = read_eqn_to_egraph_with_po_mapping(&subgraph_eqn_path)      
                     .context("读取子图 EQN 文件失败")?;  
                 current_egraph = subgraph_egraph;  
                 current_roots = subgraph_root_ids.iter().map(|&id| Id::from(id)).collect();  
@@ -189,14 +188,14 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
                 // ------------------------- 转换全图 -------------------------  
                 let convert_start = Instant::now();  
                 let abc_command = format!("read -m {}/best.v; write_eqn {}/circuit0_opt.eqn", config.work_dir.display(), config.work_dir.display());  
-                call_abc_external_with_mode_with_command(&abc_command, None);  
+                let _ = call_abc_external_with_mode_with_command(&abc_command, None);  
                 let convert_elapsed = convert_start.elapsed();  
                 println!("  >> [统计] 转换全图eqn IO时间: {}", format!("{:?}", convert_elapsed).yellow());  
                 
                 // ------------------------- 读取全图 -------------------------  
                 let read_start = Instant::now();  
                 let eqn_path = config.work_dir.join("circuit0_opt.eqn");  
-                let (egraph, root_ids) = read_eqn_to_egraph(&eqn_path)      
+                let (egraph, root_ids, po_mapping) = read_eqn_to_egraph_with_po_mapping(&eqn_path)      
                     .context("读取全图 EQN 文件失败")?;  
                 current_egraph = egraph;  
                 current_roots = root_ids.iter().map(|&id| Id::from(id)).collect();  
@@ -211,7 +210,6 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
         // ---------------------------- 4.1 饱和阶段 ----------------------------
         println!("{}", "开始饱和阶段...".cyan());    
         let (saturated, rewrite_dur, rewrite_report) =  saturate_circuit(&current_egraph, &current_roots, &rules, &config)?;
-
         stats.rewrite_time += rewrite_dur; // 累加重写时间
         println!("  >> [信息] 饱和完成:\n     饱和前: {} 个节点, {} 个等价类\n     饱和后: {} 个节点, {} 个等价类",      
             current_egraph.total_size().to_string().purple(),      
@@ -219,7 +217,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
             saturated.egraph.total_size().to_string().purple(),      
             saturated.egraph.number_of_classes().to_string().purple()    
         );    
-        
+   
         // ---------------------------- 4.2 提取阶段 ----------------------------
         println!("{}", "开始提取阶段...".cyan());    
         let (extracted_egraph, extracted_roots, mut current_cost, extract_timing) = extract_best_circuit(    
@@ -227,24 +225,26 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
             &saturated.roots,    
             &config,    
         )?;    
+        // debug, 打印current_egraph深度信息
+        // let extracted_cost_depth = calculate_egraph_depth(&extracted_egraph, &extracted_roots, &config);
+        // println!("  >> [信息] 提取后表达式成本深度: {}", extracted_cost_depth.to_string().purple());
 
         // ---------------------------- 4.3 提取合并阶段 ----------------------------  
-        if (config.use_subgraph) {  
-            if(outer_iter < config.outer_iterations-1 || config.last_global_opt != true) {
+        if config.use_subgraph {  
+            if outer_iter < config.outer_iterations-1 || config.last_global_opt != true {
                 let io_start = Instant::now();  
                 println!("{}", "进行关键路径子图合并...".cyan());   
                 // ------------------------- 调用abc将改写后的.v网表和非关键路径子图合并为完整网表，并覆盖rewrite_result.v
                 let abc_command;
-                if (config.merge_opt_efforts == 2) {
-                    abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; &get -n; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
-                }
-                else if (config.merge_opt_efforts == 1) {
+                if config.merge_opt_efforts == 2 {
+                    // TODO
+                    abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; unbuffer; buffer -S 20; unbuffer -i; buffer -S 20 -b; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
+                } else if config.merge_opt_efforts == 1 {
                     abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; unbuffer; buffer; upsize; dnsize; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
-                } else if (config.merge_opt_efforts == 0) {
+                } else if config.merge_opt_efforts == 0 {
                     abc_command = format!("read_merged_netlists {}/rewrite_result.v {}/subgraphs/subgraph_1.v; topo; unbuffer; buffer; stime; write {}/rewrite_result.v;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
                 } else {
                     return Err(anyhow::anyhow!("不支持的子图合并优化努力参数: {}", config.merge_opt_efforts));
-
                 }
                 match call_abc_external_with_mode_with_command(&abc_command, Some(config.rewrite_mode.as_str())) { 
                     Ok((abc_metric, _)) => {  
@@ -259,85 +259,78 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
             }
         } 
 
-        // -----------------------------收集深度信息
-        let (mut aig_dept, mut expr_cost_depth, mut critic_path_cost_depth, mut critic_path_info) = (0, 0.0, 0.0, String::new());
-        {
-            println!("{}", "计算深度信息...".cyan());   
-            let csv_path = config.work_dir.join("path_samples.csv");
-            let abc_command = format!("read -m {}/rewrite_result.v; sample_critical_paths -N 50 {}; strash; ps;", config.work_dir.display(), csv_path.display());  
-            match call_abc_external_with_mode_with_command(&abc_command, Some("get_aig_depth")) { 
-                Ok((_, depth_mesg)) => {  
-                    aig_dept = depth_mesg.trim().parse::<i32>().unwrap_or(0);
-                }  
-                Err(e) => {  
-                    return Err(anyhow::anyhow!("ABC 获取AIG深度失败: {}", e));  
-                }  
-            }  
+        // -----------------------------收集深度信息并更新成本模型
+        let (mut aig_dept, mut expr_cost_depth, mut critic_path_cost_depth, mut critic_path_info) = (0, 0.0, 100.0, String::new());
+        // {
+        //     let cost_agent_start = Instant::now();  
+        //     println!("{}", "计算深度信息...".cyan());   
+        //     let anchor_dir = config.work_dir.join("anchor/");
+        //     let csv_path = anchor_dir.join("path_samples.csv");
+        //     let pure_sop_eqn_path = config.work_dir.join("anchor/pure_sop_network.eqn");  
+        //     let abc_command: String = format!("read -m {}/rewrite_result.v; topo; sample_critical_paths_with_anchors -N 30 -A 10 {}; strash; ps;", config.work_dir.display(), anchor_dir.display());  
+        //     let (pure_sop_egraph, pure_sop_root_ids, anchor_mapping);
+        //     match call_abc_external_with_mode_with_command(&abc_command, Some("get_aig_depth")) { 
+        //         Ok((_, depth_mesg)) => {  
+        //             aig_dept = depth_mesg.trim().parse::<i32>().unwrap_or(0);
+        //             (pure_sop_egraph, pure_sop_root_ids, anchor_mapping) = read_eqn_to_egraph_with_anchor_mapping(&pure_sop_eqn_path).context("读取 pure_sop_eqn.eqn 文件失败")?;
+        //             let pure_sop_roots: Vec<Id> = pure_sop_root_ids.iter().map(|&id| Id::from(id)).collect();
+        //             expr_cost_depth = calculate_egraph_depth(&pure_sop_egraph, &pure_sop_roots, &config);
 
-            // 读取 rewrite_result.v 转换为 temp.eqn，并转换为 e-graph 计算深度
-            let temp_eqn_path = config.work_dir.join("temp_depth.eqn");  
-            let (temp_egraph, temp_root_ids, po_mapping);
-            let abc_command = format!("read -m {}/rewrite_result.v; write_eqn {};", config.work_dir.display(), temp_eqn_path.display());  
-            match call_abc_external_with_mode_with_command(&abc_command, None) { 
-                Ok((_, _)) => {  
-                    (temp_egraph, temp_root_ids, po_mapping) = read_eqn_to_egraph_with_po_mapping(&temp_eqn_path).context("读取 temp_depth.eqn 文件失败")?;
-                    let temp_roots: Vec<Id> = temp_root_ids.iter().map(|&id| Id::from(id)).collect();
-                    expr_cost_depth = calculate_egraph_depth(&temp_egraph, &temp_roots, &config);
-                }
-                Err(e) => {  
-                    return Err(anyhow::anyhow!("ABC 获取表达式深度失败: {}", e));  
-                }  
-            }
+        //         }  
+        //         Err(e) => {  
+        //             return Err(anyhow::anyhow!("ABC 获取AIG深度失败: {}", e));  
+        //         }  
+        //     }  
 
-            let abc_command = format!("read -m {}/rewrite_result.v; topo; stime -p;", config.work_dir.display());        
-            match call_abc_external_with_mode_with_command(&abc_command, Some("get_critic_sp_ep")) {       
-                Ok((_, sp_ep_str)) => {        
-                    // 解析关键路径起点和终点，例如: "pi001,po005"      
-                    let parts: Vec<&str> = sp_ep_str.trim().split(',').collect();      
-                    let start_name = parts[0].trim();      
-                    let end_name = parts[1].trim();      
-                    critic_path_info = format!("  >> [信息] 关键路径: {} -> {}", start_name, end_name);
-                    // 使用映射查找PO节点    
-                    let end_root = find_po_by_mapping(&po_mapping, end_name);    
-                    let start_leaf = find_leaf_by_name(&temp_egraph, start_name);    
-                    match (start_leaf, end_root) {      
-                        (Some(start_id), Some(end_id)) => {      
-                            critic_path_cost_depth = calculate_path_depth(&temp_egraph, start_id, end_id, &config);
-                        }      
-                        (None, Some(_)) => {      
-                            println!("  >> [警告] 未找到关键路径起点: {}", start_name);      
-                        }      
-                        (Some(_), None) => {      
-                            println!("  >> [警告] 未找到关键路径终点: {}", end_name);      
-                        }      
-                        (None, None) => {      
-                            println!("  >> [警告] 未找到关键路径起点和终点: {} -> {}", start_name, end_name);      
-                        }      
-                    }    
-                }      
-                Err(e) => {        
-                    return Err(anyhow::anyhow!("ABC 获取关键路径失败: {}", e));        
-                }        
-            }
+        //     let abc_command = format!("read -m {}/rewrite_result.v; topo; stime -p;", config.work_dir.display());        
+        //     match call_abc_external_with_mode_with_command(&abc_command, Some("get_critic_sp_ep")) {       
+        //         Ok((_, sp_ep_str)) => {        
+        //             // 解析关键路径起点和终点，例如: "pi001,po005"      
+        //             let parts: Vec<&str> = sp_ep_str.trim().split(',').collect();      
+        //             let start_name = parts[0].trim();      
+        //             let end_name = parts[1].trim();      
+        //             critic_path_info = format!("  >> [信息] 关键路径: {} -> {}", start_name, end_name);
+        //             // 使用映射查找PO节点    
+        //             let end_root = find_po_by_mapping(&anchor_mapping, end_name);    
+        //             let start_leaf = find_leaf_by_name(&pure_sop_egraph, start_name);    
+        //             match (start_leaf, end_root) {      
+        //                 (Some(start_id), Some(end_id)) => {      
+        //                     critic_path_cost_depth = calculate_path_depth(&pure_sop_egraph, start_id, end_id, &config);
+        //                 }      
+        //                 (None, Some(_)) => {      
+        //                     println!("  >> [警告] 未找到关键路径起点: {}", start_name);      
+        //                 }      
+        //                 (Some(_), None) => {      
+        //                     println!("  >> [警告] 未找到关键路径终点: {}", end_name);      
+        //                 }      
+        //                 (None, None) => {      
+        //                     println!("  >> [警告] 未找到关键路径起点和终点: {} -> {}", start_name, end_name);      
+        //                 }      
+        //             }    
+        //         }      
+        //         Err(e) => {        
+        //             return Err(anyhow::anyhow!("ABC 获取关键路径失败: {}", e));        
+        //         }        
+        //     }
 
-            // 集中打印深度信息
-            println!("  >> [信息] AIG 深度: {}", aig_dept.to_string().purple());
-            println!("  >> [信息] 表达式成本深度: {}", expr_cost_depth.to_string().purple());
-            println!("  >> [信息] 关键路径成本深度: {}", critic_path_cost_depth.to_string().purple());
-            println!("{}", critic_path_info);
+        //     // 集中打印深度信息
+        //     println!("  >> [信息] AIG 深度: {}", aig_dept.to_string().purple());
+        //     println!("  >> [信息] 表达式成本深度: {}", expr_cost_depth.to_string().purple());
+        //     println!("  >> [信息] 关键路径成本深度: {}", critic_path_cost_depth.to_string().purple());
+        //     println!("{}", critic_path_info);
 
-            // config.cost_agent.clear();
-            config.cost_agent.update_data_from_csv(csv_path.to_str().unwrap(), &temp_egraph, &po_mapping)?;
-            config.cost_agent.update_cost_model();
-            // config.cost_agent.print_history_data();
-        }
+        //     // config.cost_agent.clear();
+        //     // config.cost_agent.update_data_from_csv(csv_path.to_str().unwrap(), &pure_sop_egraph, &anchor_mapping)?;
+        //     // config.cost_agent.update_cost_model_v2();
+        //     // config.cost_agent.print_history_data();
+        //     stats.cost_model_time += cost_agent_start.elapsed(); 
+        //     println!("  >> [统计] 更新成本模型时间: {}", format!("{:?}", cost_agent_start.elapsed()).yellow());
+        // }
 
-
-
-        // -----------------------------debug cec检验
+        // // -----------------------------debug cec检验
         // {
         //     println!("{}", "进行cec等价性检验...".cyan());   
-        //     let abc_command = format!("read -m {}/rewrite_result.v; strash; write_eqn {}/temp4cec.eqn; cec {}/temp4cec.eqn {}/ori.eqn;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
+        //     let abc_command = format!("read -m {}/rewrite_result.v; write_eqn {}/temp4cec.eqn; cec {}/temp4cec.eqn {}/ori.eqn;", config.work_dir.display(), config.work_dir.display(), config.work_dir.display(), config.work_dir.display());  
         //     match call_abc_external_with_mode_with_command(&abc_command, Some("cec_check")) { 
         //         Ok((_, cec_result)) => {  
         //             if cec_result == "Yes" {
@@ -441,10 +434,11 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
     println!("{:<20} | {:<20}", "阶段 (Stage)", "耗时 (Duration)");    
     println!("{:-<20}-+-{:-<20}", "", "");    
     println!("{:<20} | {}", "IO & 初始化", format!("{:?}", stats.io_time).cyan());    
+    println!("{:<20} | {}", "成本模型 (Cost Model)", format!("{:?}", stats.cost_model_time).cyan()); 
     println!("{:<20} | {}", "逻辑重写 (Rewrite)", format!("{:?}", stats.rewrite_time).cyan());    
     println!("{:<20} | {}", "序列化 (Serialize)", format!("{:?}", stats.serialize_time).cyan());    
     println!("{:<20} | {}", "提取求解 (Extract)", format!("{:?}", stats.extract_time).cyan());  
-    println!("{:<20} | {}", "综合 (Synthesis)", format!("{:?}", stats.synthesis_time).cyan());  // 新增这行  
+    println!("{:<20} | {}", "综合 (Synthesis)", format!("{:?}", stats.synthesis_time).cyan()); 
     println!("{:<20} | {}", "图重建 (Rebuild)", format!("{:?}", stats.rebuild_time).cyan());    
     println!("{:-<20}-+-{:-<20}", "", "");    
     println!("{:<20} | {}", "总运行时间", format!("{:?}", total_duration).green().bold());
@@ -641,7 +635,7 @@ pub fn extract_best_circuit(
     // 1. 序列化 E-graph  
     let (serialized_egraph, root_eclasses, serialize_time) =  
         serialize_egraph_with_costs_fast_json(egraph, roots, config)?;  
-    
+
     // 2. 执行提取  
     let (extraction_result, extract_time, synthesis_time) =    
         perform_extraction(config, &serialized_egraph, &root_eclasses)?;
@@ -651,14 +645,12 @@ pub fn extract_best_circuit(
         warn!("{}", "提取结果缺少 ABC 成本，使用节点数量作为替代".yellow());  
         extraction_result.choices.len() as f64  
     });
-    println!("{}", format!("  >> [信息] 提取完成，成本: {:.2}", cost)); 
+    println!("{}", format!("  >> [信息] 真实成本: {:.2}", cost).blue().bold()); 
     println!("  >> [统计] 提取耗时: {}", format!("{:?}", extract_time).yellow());
     println!("  >> [统计] 综合耗时: {}", format!("{:?}", synthesis_time).yellow());
 
     // 4. 重建 E-graph  
-    let (extracted_egraph, extracted_roots, rebuild_time) =  
-        rebuild_egraph(&extraction_result, &serialized_egraph, &root_eclasses)?;  
-      
+    let (extracted_egraph, extracted_roots, rebuild_time) = rebuild_egraph(&extraction_result, &serialized_egraph, &root_eclasses)?;
     // 5. 打包时间数据  
     let timing = ExtractionTiming {  
         serialize: serialize_time,  
@@ -809,7 +801,6 @@ fn perform_extraction(
             (extraction_result, extract_duration, synthesis_duration)    
         }  
         "fastest-greedy-delay" => {      
-            // 同上修改  
             let extractor: Box<dyn Extractor> = Box::new(FastestDelayGreedyExtractor);    
               
             let extract_start = Instant::now();    
@@ -837,18 +828,17 @@ fn perform_extraction(
             (extraction_result, extract_duration, synthesis_duration)    
         }  
         "fastest-greedy-slewdelay" => {      
-            let sa_extractor = FastestSlewDelayParallelSA {
-                // 模拟退火特定参数
-                num_samples: config.parallel_ann_num, // CLI: --parallel-ann-num
-                total_iters: config.ann_iterations,   // CLI: --ann-iterations
-                cooling_rate: 0.5, // CLI: --temperature-ratio 
-                initial_temp: 10.0,  // 初始温度通常固定
-                random_prob: 0.80, 
-                delay_weight: config.delay_weight,
-                // w1_critical_fanout: 1.0,
-                // w2_all_fanout: 1.0,  
+            // 1. 配置 SA 参数 (可以使用默认值，或者从 config 中读取)
+            let sa_params = SAParams {
+                ..Default::default()
             };
-            // 装箱
+            // 2. 初始化提取器
+            let sa_extractor = FastestInteractionSA::new(
+                sa_params,
+                &config.cost_agent.op_cost_map,
+                &config.cost_agent.op_interaction_map
+            );
+
             let extractor: Box<dyn Extractor> = Box::new(sa_extractor);
               
             let extract_start = Instant::now();    
@@ -912,7 +902,7 @@ fn perform_synthesis_task(
             .ok_or_else(|| anyhow::anyhow!("Pipeline output is empty"))?;  
 
     let build_eqn_duration = build_eqn_start.elapsed();
-    println!("  >> [统计] 构建 EQN 耗时: {}", format!("{:?}", build_eqn_duration).yellow());
+    // println!("  >> [统计] 构建 EQN 耗时: {}", format!("{:?}", build_eqn_duration).yellow());
     let synthesis_start = Instant::now();  
     let example_eqn_path = config.work_dir.join("rewrite_result.eqn");  
     let _ = std::fs::write(&example_eqn_path, eqn_content);  

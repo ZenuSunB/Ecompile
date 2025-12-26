@@ -62,11 +62,10 @@ pub fn call_abc_external_with_mode(
     let vout = PathBuf::from("/dev/shm").join(format!("tmp_{idx}.v"));
 
     // 3. ABC 脚本构建 (修复了作用域问题)
-    // 之前你的写法中，script 在 if 括号结束时就会被销毁，导致后面 Command 无法引用。
-    // 这里使用 if 作为表达式直接赋值。
     let script = if mode == "delay" {
         format!(
-            "read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; &get -n; &st; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime; write {v}",
+            // "read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; &get -n; &st; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime; write {v}",
+            "read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; &get -n; &st; &dch; &nf; &put; topo; stime; write {v}",
             p = path.display(),
             v = vout.display(),
         )

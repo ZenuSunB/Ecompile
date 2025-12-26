@@ -8,6 +8,8 @@ is_use_cache="true"
 target_dir="EPFL"
 target_eqn="adder.eqn"
 target="${target_dir}/${target_eqn}"
+work_dir="${work_dir}/${target_dir}/${target_eqn%.eqn}"
+mkdir -p ${work_dir}
 # 提取模式和提取器
 mode="delay"
 extraction_mode=${EXTRACTIONS[0]}
@@ -206,6 +208,10 @@ abc -c "read_scl ${LIB_FILE}; read -m ${work_dir}/best.v; \
 
 abc -c "read_eqn ${work_dir}/ori.eqn; miter ${work_dir}/best4cec.eqn; &get; &cec -m"
 
+abc -c "read_scl ${LIB_FILE}; read -m ${work_dir}/best.v; \
+        topo; stime -p;" > ${work_dir}/stime.log
+
+echo "${work_dir}/stime.log"
 # 从ALL_RESULTS_CSV文件中提取${target_dir}_${target_eqn}（注意target_eqn中的.eqn删除）所在的行输出出来，
 # 注意输出行也得包括mode关键字。提取出来后，按","分割，并打印标题行，标题行为：circuit,tool,mode,area,delay,depth,gates,status,runtime_sec,timestamp
 ALL_RESULTS_CSV="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/batch_synthesis/synthesis_results.csv"

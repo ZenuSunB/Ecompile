@@ -1,6 +1,8 @@
 use anyhow::Result;
 use egg::*;
 use nalgebra::{DMatrix, DVector};
+use osqp::{CscMatrix, Problem, Settings};
+use std::borrow::Cow;
 use std::collections::HashMap;
 use std::collections::VecDeque;
 // 从 e-rewriter 导入
@@ -44,17 +46,52 @@ impl Default for CostAgent {
                 ("+".to_string(), 3.0),
                 ("!".to_string(), 2.0),
                 ("PI".to_string(), 0.0),
-                ("default".to_string(), 1.0),
+                ("default".to_string(), 0.0),
             ]),
             op_interaction_map: HashMap::new(),
             history_data: VecDeque::new(),
-            max_history_size: 200,
+            max_history_size: 2000,
         }
     }
 }
 
 // Memo 类型定义
 type CriticalPathMemo = HashMap<Id, Option<(f64, String, Option<Id>)>>;
+
+// --- 辅助函数：将 DMatrix 转换为 OSQP 的 CscMatrix ---
+fn to_csc_matrix(mat: &DMatrix<f64>, upper_only: bool) -> CscMatrix {
+    let (nrows, ncols) = mat.shape();
+    let mut values = Vec::new();
+    let mut row_indices = Vec::new();
+    let mut col_ptr = Vec::with_capacity(ncols + 1);
+
+    col_ptr.push(0);
+
+    // 列优先遍历
+    for j in 0..ncols {
+        for i in 0..nrows {
+            // 核心修复：如果是 P 矩阵模式，且当前元素在下三角 (i > j)，则跳过
+            if upper_only && i > j {
+                continue;
+            }
+
+            let val = mat[(i, j)];
+            if val.abs() > 1e-12 {
+                values.push(val);
+                row_indices.push(i);
+            }
+        }
+        col_ptr.push(values.len());
+    }
+
+    CscMatrix {
+        nrows,
+        ncols,
+        indptr: Cow::from(col_ptr),
+        indices: Cow::from(row_indices),
+        data: Cow::from(values),
+    }
+}
 
 impl CostAgent {
     // --- 成本查询方法 ---
@@ -63,13 +100,18 @@ impl CostAgent {
             .op_cost_map
             .get(op_name)
             .or_else(|| self.op_cost_map.get("default"))
-            .unwrap_or(&1.0)
+            .unwrap_or(&0.0)
     }
     pub fn get_cost_by_node(&self, node: &Prop) -> f64 {
         let key = match node {
             Prop::And(_) => "*",
             Prop::Or(_) => "+",
             Prop::Not(_) => "!",
+            Prop::Symbol(s)
+                if s.as_str().starts_with("pi") || s.as_str().starts_with("boundary") =>
+            {
+                "PI"
+            }
             _ => "default",
         };
         self.get_cost_by_name(key)
@@ -81,35 +123,40 @@ impl CostAgent {
             Prop::And(_) => "*",
             Prop::Or(_) => "+",
             Prop::Not(_) => "!",
+            Prop::Symbol(s)
+                if s.as_str().starts_with("pi") || s.as_str().starts_with("boundary") =>
+            {
+                "PI"
+            }
             _ => "default",
         };
 
         // 2. 获取固有延迟 (Intrinsic)
+        if driver_op == "default" {
+            return 0.0;
+        }
+
         let intrinsic = self.get_cost_by_name(driver_op);
 
         // 3. 计算交互负载延迟 (Interaction Load)
         let target_ops = Self::get_target_ops();
-        let mut load_delay = 0.0;
+        let mut load_delay: f64 = 0.0;
 
         // 遍历每种接收端类型
         for (i, &count) in fanout_stats.iter().enumerate() {
             if count > 0 {
-                // 如果这个接收端有连接，去查对应的交互系数 K
-                // key 格式例如: "*:+" (AND驱动OR)
-                let receiver_op = target_ops.get(i).unwrap_or(&"default");
+                let Some(receiver_op) =  target_ops.get(i) else {
+                    continue;
+                };
                 let key = format!("{}:{}", driver_op, receiver_op);
-
-                // 查表 (如果没有训练出该组合，回退到 0.0)
                 let k_interaction = *self.op_interaction_map.get(&key).unwrap_or(&0.0);
-
                 load_delay += k_interaction * (count as f64);
             }
         }
-
         intrinsic + load_delay
     }
 
-    // --- 【单一真值源】定义所有支持的算子及其顺序 ---
+    // --- 定义所有支持的算子及其顺序 ---
     pub fn get_target_ops() -> Vec<&'static str> {
         vec!["*", "+", "!", "PI"]
     }
@@ -254,7 +301,6 @@ impl CostAgent {
             Some(x) => {
                 println!("  >> [CostAgent] Interaction Model Solved.");
 
-
                 // --- 2. 打印固有成本 (Intrinsic) ---
                 println!("\n   === Intrinsic Costs (Gate Self-Delay) ===");
                 println!("   {:<4} | {:<10}", "Op", "Cost");
@@ -315,7 +361,7 @@ impl CostAgent {
                 for entry in &self.history_data {
                     // 使用刚训练好的参数进行预测
                     // 预测逻辑必须和 calculate_node_delay 完全一致
-                    let mut predicted = 0.0; 
+                    let mut predicted = 0.0;
 
                     for (i, op) in entry.ops.iter().enumerate() {
                         // 1. Intrinsic
@@ -358,9 +404,182 @@ impl CostAgent {
         }
     }
 
+    pub fn update_cost_model_v2(&mut self) {
+        let history_len = self.history_data.len();
+        if history_len == 0 {
+            return;
+        }
+
+        // --- 1. 数据准备 ---
+        let ops_list = Self::get_target_ops();
+        let num_ops = ops_list.len();
+        let op_indices: HashMap<&str, usize> = ops_list
+            .iter()
+            .enumerate()
+            .map(|(i, &op)| (op, i))
+            .collect();
+
+        let num_cols = num_ops + (num_ops * num_ops);
+        let mut a_data = Vec::with_capacity(history_len * num_cols);
+        let mut b_data = Vec::with_capacity(history_len);
+
+        for entry in &self.history_data {
+            b_data.push(entry.delay);
+            let mut row = vec![0.0; num_cols];
+            for (i, op) in entry.ops.iter().enumerate() {
+                if let Some(&driver_idx) = op_indices.get(op.as_str()) {
+                    row[driver_idx] += 1.0;
+                    if let Some(details) = entry.fanout_details.get(i) {
+                        for (receiver_idx, &count) in details.iter().enumerate() {
+                            if count > 0 {
+                                let col_idx = num_ops + (driver_idx * num_ops) + receiver_idx;
+                                row[col_idx] += count as f64;
+                            }
+                        }
+                    }
+                }
+            }
+            a_data.extend(row);
+        }
+
+        let a_mat = DMatrix::from_row_slice(history_len, num_cols, &a_data);
+        let b_vec = DVector::from_column_slice(&b_data);
+
+        // --- 2. 构建 QP 矩阵 ---
+        let lambda = 0.01;
+        let ata = a_mat.transpose() * &a_mat;
+        let atb = a_mat.transpose() * &b_vec;
+
+        let identity = DMatrix::identity(num_cols, num_cols);
+        let p_dense = 2.0 * (ata + identity * lambda);
+        // P 矩阵必须是上三角 (true)
+        let p_csc = to_csc_matrix(&p_dense, true);
+        let q_vec: Vec<f64> = (-2.0 * atb).as_slice().to_vec();
+        let a_cons_dense = DMatrix::identity(num_cols, num_cols);
+
+        // 约束矩阵 A 必须是完整的 (false)，虽然这里是单位矩阵上下三角一样，但通用逻辑是 false
+        let a_cons_csc = to_csc_matrix(&a_cons_dense, false);
+
+        // 设置约束
+        let mut l_vec = vec![0.0; num_cols];
+        for i in 0..num_ops {
+            l_vec[i] = 1.0;
+        }
+        let mut u_vec = vec![f64::INFINITY; num_cols];
+        for i in num_ops..num_cols {
+            u_vec[i] = 0.0;
+        }
+
+        // --- 3. 配置与求解 ---
+        let settings = Settings::default()
+            .verbose(false)
+            .alpha(1.0)
+            .eps_abs(1e-5)
+            .eps_rel(1e-5);
+
+        let mut prob = Problem::new(p_csc, &q_vec, a_cons_csc, &l_vec, &u_vec, &settings)
+            .expect("Failed to setup OSQP problem");
+
+        let result = prob.solve();
+
+        // --- 4. 结果解析与打印 ---
+        match result.x() {
+            Some(x_solution) => {
+                // --- 4.1 打印固有成本 (Intrinsic) ---
+                println!("   === Intrinsic Costs (NNLS Optimized) ===");
+                println!("   {:<4} | {:<10}", "Op", "Cost");
+                println!("   {:-<4}-|-{:-<10}", "", "");
+                for (i, op) in ops_list.iter().enumerate() {
+                    let val = x_solution[i];
+                    self.op_cost_map.insert(op.to_string(), val);
+                    println!("   {:<4} | {:<10.4}", op, val);
+                }
+                // --- 4.2 打印交互矩阵 (Interaction Matrix) ---
+                println!("\n   === Interaction Matrix (Driver -> Receiver) ===");
+                // 表头
+                print!("   {:<6} |", "Dr\\Rc");
+                for op in &ops_list {
+                    print!(" {:^8} |", op);
+                }
+                println!();
+                // 分隔线
+                print!("   {:-<6}-+", "");
+                for _ in &ops_list {
+                    print!("{:-<10}+", "");
+                }
+                println!();
+                // 数据行
+                for driver_i in 0..num_ops {
+                    let d_name = ops_list[driver_i];
+                    print!("   {:<6} |", d_name);
+                    for receiver_i in 0..num_ops {
+                        let r_name = ops_list[receiver_i];
+                        // 计算对应的列索引: Intrinsic偏移量 + (行号 * 列数) + 列号
+                        let col_idx = num_ops + (driver_i * num_ops) + receiver_i;
+                        let val = x_solution[col_idx];
+                        let key = format!("{}:{}", d_name, r_name);
+                        self.op_interaction_map.insert(key, val);
+                        if val < 0.0001 {
+                            print!(" {:^8} |", ".");
+                        } else {
+                            print!(" {:^8.4} |", val);
+                        }
+                    }
+                    println!();
+                }
+                println!();
+                // --- 4.3 计算并打印拟合误差 (RMSE & Relative Error) ---
+                let mut sum_sq_error = 0.0;
+                let mut sum_delay = 0.0;
+                for entry in &self.history_data {
+                    // 使用刚训练好的参数进行预测
+                    let mut predicted = 0.0;
+                    for (i, op) in entry.ops.iter().enumerate() {
+                        // 1. Intrinsic
+                        predicted += self.get_cost_by_name(op);
+
+                        // 2. Interaction
+                        if let Some(details) = entry.fanout_details.get(i) {
+                            for (receiver_idx, &count) in details.iter().enumerate() {
+                                if count > 0 {
+                                    let r_name = ops_list[receiver_idx];
+                                    let key = format!("{}:{}", op, r_name);
+                                    if let Some(&k) = self.op_interaction_map.get(&key) {
+                                        predicted += k * (count as f64);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let diff = predicted - entry.delay;
+                    sum_sq_error += diff * diff;
+                    sum_delay += entry.delay;
+                }
+                let mse = sum_sq_error / (history_len as f64);
+                let rmse = mse.sqrt();
+                let avg_delay = if history_len > 0 {
+                    sum_delay / (history_len as f64)
+                } else {
+                    0.0
+                };
+                let relative_error = if avg_delay > 1e-6 {
+                    (rmse / avg_delay) * 100.0
+                } else {
+                    0.0
+                };
+                println!("   ------------------------------------------");
+                println!("   [评估] 均方根误差 (RMSE): {:.4}", rmse);
+                println!("   [评估] 平均相对误差:      {:.2}%", relative_error);
+                println!("   ------------------------------------------");
+            }
+            None => println!(">> [CostAgent] OSQP Solver Failed (Infeasible or Error)."),
+        }
+    }
+
     pub fn clear(&mut self) {
         self.history_data.clear();
     }
+
     // --- 辅助方法 ---
     fn build_graph_indices(
         &self,
@@ -378,6 +597,11 @@ impl CostAgent {
                     Prop::And(_) => "*",
                     Prop::Or(_) => "+",
                     Prop::Not(_) => "!",
+                    Prop::Symbol(s)
+                        if s.as_str().starts_with("pi") || s.as_str().starts_with("boundary") =>
+                    {
+                        "PI"
+                    }
                     _ => "default",
                 };
 
@@ -507,7 +731,7 @@ impl CostAgent {
     ) -> f64 {
         let intrinsic = self.get_cost_by_name(driver_op);
 
-        let target_ops = ["*", "+", "!", "PI"];
+        let target_ops = Self::get_target_ops();
         let mut load_delay = 0.0;
 
         for (i, &count) in fanout_counts.iter().enumerate() {
@@ -519,5 +743,28 @@ impl CostAgent {
             }
         }
         intrinsic + load_delay
+    }
+
+    pub fn print_history_data(&self) {
+        println!("--- CostAgent History Data ---");
+        for (i, entry) in self.history_data.iter().enumerate() {
+            // 打印每个path的信息，包括pi、anchor（po）、delay、表达式delay
+            // 计算表达式delay
+            let mut expr_delay = 0.0;
+            for (j, op) in entry.ops.iter().enumerate() {
+                let fanout_stats = &entry.fanout_details[j];
+                let node_delay = self.calculate_detailed_delay(op, fanout_stats);
+                expr_delay += node_delay;
+            }
+            println!(
+                "Path #{}, PI: {}, Anchor: {}, Expression Delay: {:.4}, Real Delay: {:.4}",
+                i + 1,
+                entry.pi_name,
+                entry.po_name,
+                expr_delay,
+                entry.delay
+            );
+        }
+        println!("------------------------------");
     }
 }

@@ -387,7 +387,6 @@ pub fn process_file(file_name: &str) -> (egg::Id, Vec<Id>, i32) {
     (last_element, input_id, one_out_sig)
 }
 
-
 pub fn process_file_with_po_mapping(file_name: &str) -> (egg::Id, Vec<Id>, i32, HashMap<String, Id>) {  
     let file = File::open(file_name).expect("Unable to open the eqn file");  
     let reader = BufReader::new(file);  
@@ -579,7 +578,7 @@ fn tokenize(expr: &str) -> Vec<Token> {
                     }
                 } else {
                     // 遇到未知字符，直接跳过或 panic，这里选择跳过
-                    chars.next();
+                    panic!("Unexpected character in EQN: '{}'", c);
                 }
             }
         }
@@ -730,7 +729,6 @@ pub fn process_file_with_po_mapping_full(
     let mut out_vars: HashMap<String, u64> = HashMap::new(); // 记录哪些是 PO
     let mut po_mapping: HashMap<String, Id> = HashMap::new(); // 结果 PO Map
     let mut input_id: Vec<Id> = Vec::new();
-    let mut id2concat: Vec<Id> = Vec::new(); // 按照 OUTORDER 顺序存储输出 ID
     
     // 初始化常量
     let id0 = egraph.add(SymbolLang::leaf("0"));
@@ -777,9 +775,6 @@ pub fn process_file_with_po_mapping_full(
         // 检查是否是 PO
         if out_vars.contains_key(&lhs_name) {
             po_mapping.insert(lhs_name.clone(), root_id);
-            // 这里我们需要保持 OUTORDER 的顺序吗？
-            // 原始代码是遍历 Reader，所以是按出现顺序 push 到 id2concat 的。
-            // 这里我们先暂存，最后根据 OUTORDER 重新整理顺序比较稳妥。
         }
     }
 
@@ -856,6 +851,107 @@ pub fn process_file_with_po_mapping_full(
 
     (last_element, input_id, one_out_sig, po_mapping)
 }
+
+// 返回值: (Root Id, Input Ids, One Out Sig, 所有变量的 Map)
+pub fn process_file_with_anchor_mapping_full(
+    file_name: &str,
+) -> (egg::Id, Vec<Id>, i32, HashMap<String, Id>) {
+    let file = File::open(file_name).expect("Unable to open the eqn file");
+    let reader = BufReader::new(file);
+    let mut egraph: EGraph<SymbolLang, ()> = EGraph::default();
+
+    // 核心存储
+    let mut vars: HashMap<String, Id> = HashMap::new();
+    let mut input_id: Vec<Id> = Vec::new();
+    
+    // 初始化常量
+    let id0 = egraph.add(SymbolLang::leaf("0"));
+    vars.insert("0".to_string(), id0);
+    let id1 = egraph.add(SymbolLang::leaf("1"));
+    vars.insert("1".to_string(), id1);
+
+    let lines: Vec<String> = reader.lines().map(|l| l.unwrap()).collect();
+
+    // 1. 第一遍扫描：INORDER / OUTORDER
+    let mut output_names: Vec<String> = Vec::new();
+
+    for line in &lines {
+        let line = line.trim();
+        if line.starts_with('#') || line.is_empty() { continue; }
+
+        if line.starts_with("INORDER") {
+            let inputs = line.trim_start_matches("INORDER = ").trim().trim_end_matches(';').split_whitespace();
+            for input in inputs {
+                let id = egraph.add(SymbolLang::leaf(input));
+                vars.insert(input.to_string(), id);
+                input_id.push(id);
+            }
+        } else if line.starts_with("OUTORDER") {
+            let outputs = line.trim_start_matches("OUTORDER = ").trim().trim_end_matches(';').split_whitespace();
+            for output in outputs {
+                output_names.push(output.to_string());
+            }
+        }
+    }
+
+    // 2. 解析赋值语句
+    for line in &lines {
+        let line = line.trim();
+        if line.starts_with('#') || line.is_empty() 
+            || line.starts_with("INORDER") || line.starts_with("OUTORDER") { 
+            continue; 
+        }
+        let (_lhs_name, _root_id) = parse_assignment(line, &mut egraph, &mut vars);
+    }
+
+    // 3. 构建 Concat 树 (为了保持与原逻辑一致)
+    let mut ordered_output_ids: Vec<Id> = Vec::new();
+    for name in &output_names {
+        if let Some(&id) = vars.get(name) {
+            ordered_output_ids.push(id);
+        } else {
+             // 可能是直接连到 0 或 1
+             eprintln!("Warning: Output {} not found in vars", name);
+        }
+    }
+
+    let mut one_out_sig = 0;
+    let last_element: Id;
+
+    if ordered_output_ids.is_empty() {
+        last_element = id0; 
+    } else if ordered_output_ids.len() == 1 {
+        one_out_sig = 1;
+        last_element = ordered_output_ids[0];
+    } else {
+        let mut prev_concat = egraph.add(SymbolLang::new(
+            "Concat",
+            vec![ordered_output_ids[0], ordered_output_ids[1]]
+        ));
+        for i in 2..ordered_output_ids.len() {
+            prev_concat = egraph.add(SymbolLang::new(
+                "Concat",
+                vec![prev_concat, ordered_output_ids[i]]
+            ));
+        }
+        last_element = prev_concat;
+    }
+
+    egraph.rebuild();
+    
+    // 写入 JSON
+    let json_str = serde_json::to_string_pretty(&egraph).unwrap();
+    let output_dir = Path::new(file_name).parent().unwrap_or(Path::new(""));
+    let output_file = format!(
+        "{}.json",
+        PathBuf::from(file_name).file_name().unwrap().to_string_lossy()
+    );
+    let output_path = output_dir.join(output_file);
+    fs::write(output_path, json_str).expect("Failed to write JSON file");
+
+    // 返回 vars，它包含了所有节点 (PI, PO, Anchors) 的 ID
+    (last_element, input_id, one_out_sig, vars)
+}
 // -----------------------------process eqn full version endin------------------------------------
 
 
@@ -870,7 +966,6 @@ pub fn preprocess_file_concat(file_name: &str) -> Result<(), io::Error> {
     // Flags to detect INORDER and OUTORDER sections
     let mut in_inorder_section = false;
     let mut in_outorder_section = false;
-
     for line in reader.lines() {
         let line = line?;
 
@@ -929,6 +1024,7 @@ pub fn preprocess_file_concat(file_name: &str) -> Result<(), io::Error> {
 
     Ok(())
 }
+
 
 pub fn preprocess_file_order(file_name: &str) -> Result<(), io::Error> {
     // Open the file for reading

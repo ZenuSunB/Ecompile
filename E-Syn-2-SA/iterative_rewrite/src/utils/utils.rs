@@ -1,18 +1,21 @@
 use anyhow::Result;
 use colored::*;
 use egg::*;
-use log::info;
+use log::{info, warn};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
+use std::collections::{HashSet, VecDeque};
 use std::sync::Arc;
 use serde::{Serialize};  
 use indexmap::IndexMap; 
-
 // 从 e-rewriter 导入
 use e_rewriter::utils::language::Prop;
 use e_rewriter::utils::preprocess::{
-    preprocess_file_concat, preprocess_file_order, process_file, process_file_with_po_mapping, process_file_with_po_mapping_full,
+    preprocess_file_concat, preprocess_file_order, 
+    process_file, process_file_with_po_mapping, 
+    process_file_with_po_mapping_full,
+    process_file_with_anchor_mapping_full,
     process_json_prop,
 };
 use e_rewriter::utils::runner_modified::Report as Report;
@@ -61,6 +64,7 @@ pub struct RewriteStats {
     pub extract_time: Duration,
     pub synthesis_time: Duration,
     pub rebuild_time: Duration,
+    pub cost_model_time: Duration,
 }
 
 /// 用于profile存储csv的结构体
@@ -212,7 +216,7 @@ impl Default for IterativeRewriteConfig {
 // -----------------------------------------------------------------
 // -                            辅助函数                            -
 // -----------------------------------------------------------------
-
+// 读取 EQN 并返回 E-graph 及根节点 ID 列表
 pub fn read_eqn_to_egraph(eqn_path: &PathBuf) -> Result<(egg::EGraph<Prop, ()>, Vec<usize>)> {
     preprocess_file_concat(&eqn_path.to_string_lossy())?;
     preprocess_file_order(&eqn_path.to_string_lossy())?;
@@ -226,6 +230,7 @@ pub fn read_eqn_to_egraph(eqn_path: &PathBuf) -> Result<(egg::EGraph<Prop, ()>, 
     Ok((egraph, root_ids))
 }
 
+// 读取 EQN 并返回 E-graph 及 PO 映射
 pub fn read_eqn_to_egraph_with_po_mapping(
     eqn_path: &PathBuf,
 ) -> Result<(egg::EGraph<Prop, ()>, Vec<usize>, HashMap<String, Id>)> {
@@ -242,18 +247,36 @@ pub fn read_eqn_to_egraph_with_po_mapping(
     Ok((egraph, root_ids, po_mapping)) // 返回PO映射
 }
 
-/// 从提取结果重建 E-graph, 以便下一轮改写
+// 读取 EQN 并返回 E-graph 及 Anchor 映射
+pub fn read_eqn_to_egraph_with_anchor_mapping(
+    eqn_path: &PathBuf,
+) -> Result<(egg::EGraph<Prop, ()>, Vec<usize>, HashMap<String, Id>)> {
+    preprocess_file_concat(&eqn_path.to_string_lossy())?;
+    preprocess_file_order(&eqn_path.to_string_lossy())?;
+    let (root_id, _input_vec_id, _input_vec_symbol, anchor_mapping) =
+        process_file_with_anchor_mapping_full(&eqn_path.to_string_lossy());
+    let json_file = eqn_path.with_extension("eqn.json");
+    let modified_json_file = process_json_prop(&json_file);
+    let converted_json_data = std::fs::read_to_string(&modified_json_file)?;
+    let mut egraph: egg::EGraph<Prop, ()> = serde_json::from_str(&converted_json_data)?;
+    egraph.rebuild();
+    let root_ids = vec![root_id.into()];
+    Ok((egraph, root_ids, anchor_mapping)) // 返回PO映射
+}
+
+/// 从提取结果重建 E-graph，并包含深度的一致性与扇出校验
 pub fn rebuild_egraph(
     extraction_result: &ExtractionResult,
     serialized_egraph: &egraph_serialize::EGraph,
     root_eclasses: &[ClassId],
 ) -> Result<(egg::EGraph<Prop, ()>, Vec<Id>, Duration)> {
     let start = Instant::now();
-
+    // 1. 执行重建
     let (extracted_egraph, extracted_roots) =
         rebuild_egraph_from_extraction(extraction_result, serialized_egraph, root_eclasses)?;
 
     let duration = start.elapsed();
+
     println!(
         "  >> [统计] 图重建耗时: {}",
         format!("{:?}", duration).yellow()
@@ -268,6 +291,7 @@ pub fn rebuild_egraph(
     Ok((extracted_egraph, extracted_roots, duration))
 }
 
+// 从提取结果重建 E-graph 的核心函数
 pub fn rebuild_egraph_from_extraction(
     extraction_result: &extraction_gym::extract::ExtractionResult,
     serialized_egraph: &egraph_serialize::EGraph,
@@ -325,22 +349,22 @@ pub fn rebuild_egraph_from_extraction(
         )?;
         new_roots.push(root_id);
     }
-    new_egraph.rebuild();
+    // new_egraph.rebuild();
     Ok((new_egraph, new_roots))
 }
 
+// 解析操作符和子节点以构建 Prop 节点
 pub fn parse_node_to_prop(op: &str, children: &[Id]) -> Result<Prop> {
     use e_rewriter::utils::language::Prop;
     match op {
         "true" => Ok(Prop::Bool(true)),
         "false" => Ok(Prop::Bool(false)),
+        "1" => Ok(Prop::Bool(true)),
+        "0" => Ok(Prop::Bool(false)),
         "*" if children.len() == 2 => Ok(Prop::And([children[0], children[1]])),
         "!" if children.len() == 1 => Ok(Prop::Not(children[0])),
         "+" if children.len() == 2 => Ok(Prop::Or([children[0], children[1]])),
-        "->" if children.len() == 2 => Ok(Prop::Implies([children[0], children[1]])),
-        "let" if children.len() == 2 => Ok(Prop::Let([children[0], children[1]])),
         "&" if children.len() == 2 => Ok(Prop::Concat([children[0], children[1]])),
-        "root" if children.len() == 2 => Ok(Prop::Rooting([children[0], children[1]])),
         _ if children.is_empty() => Ok(Prop::Symbol(op.into())),
         _ => Err(anyhow::anyhow!(
             "Unknown operator: {} with {} children",
@@ -355,6 +379,7 @@ pub  fn find_po_by_mapping(po_mapping: &HashMap<String, Id>, name: &str) -> Opti
     po_mapping.get(name).copied()
 }
 
+// 使用名称查找叶子节点
 pub fn find_leaf_by_name(egraph: &egg::EGraph<Prop, ()>, name: &str) -> Option<Id> {
     for class in egraph.classes() {
         for node in class.nodes.iter() {
@@ -478,7 +503,7 @@ fn compute_fanout_map(egraph: &egg::EGraph<Prop, ()>) -> HashMap<Id, Vec<usize>>
                 Prop::And(_) => "*",
                 Prop::Or(_) => "+",
                 Prop::Not(_) => "!",
-                Prop::Symbol(s) if s.as_str().starts_with("pi") || s.as_str().starts_with("PI") => "PI",
+                Prop::Symbol(s) if s.as_str().starts_with("pi") || s.as_str().starts_with("boundary") => "PI",
                 _ => "default",
             };
 
@@ -523,7 +548,7 @@ pub fn calculate_egraph_depth_with_mode(
         egraph: &egg::EGraph<Prop, ()>,
         id: Id,
         depths: &mut HashMap<Id, f64>,
-        fanout_map: Option<&HashMap<Id, Vec<usize>>>, // <--- 类型变更
+        fanout_map: Option<&HashMap<Id, Vec<usize>>>,
         config: &IterativeRewriteConfig,
     ) -> f64 {
         let id = egraph.find(id);
@@ -542,10 +567,10 @@ pub fn calculate_egraph_depth_with_mode(
             .map(|v| v.as_slice())
             .unwrap_or(empty_stats);
 
+        // 这里可以确保class.nodes 只有1一个节点
+        assert_eq!(class.nodes.len(), 1, "Expected exactly one node per class");
         for node in &class.nodes {
-            // <--- 核心修改：调用新的 calculate_node_delay，传入 stats 切片
             let node_total_delay = config.cost_agent.calculate_node_delay(node, current_fanout_stats);
-
             let node_path_depth = if node.children().is_empty() {
                 node_total_delay 
             } else {
@@ -558,7 +583,6 @@ pub fn calculate_egraph_depth_with_mode(
             };
             max_eclass_depth = max_eclass_depth.max(node_path_depth);
         }
-
         depths.insert(id, max_eclass_depth);
         max_eclass_depth
     }
@@ -570,6 +594,155 @@ pub fn calculate_egraph_depth_with_mode(
 
     max_overall_depth
 }
+
+// pub fn calculate_egraph_depth_with_mode(
+//     egraph: &egg::EGraph<Prop, ()>, 
+//     roots: &[Id], 
+//     config: &IterativeRewriteConfig,
+//     use_fanout_model: bool 
+// ) -> f64 {
+//     // 1. 准备 Fanout Map
+//     let fanout_map = if use_fanout_model {
+//         Some(compute_fanout_map(egraph))
+//     } else {
+//         None
+//     };
+    
+//     // memo: 记录 id -> max_depth
+//     let mut depths = HashMap::new();
+    
+//     // [新增] trace_map: 记录 id -> (选择的节点, 该节点自身的延迟, 关键子节点id)
+//     // 用于后续回溯打印路径
+//     let mut trace_map: HashMap<Id, (Prop, f64, Option<Id>)> = HashMap::new();
+    
+//     let mut max_overall_depth: f64 = 0.0;
+//     // 记录导致全局最大深度的那个 root
+//     let mut critical_root: Option<Id> = None;
+
+//     // 内部递归函数
+//     fn compute_depth(
+//         egraph: &egg::EGraph<Prop, ()>,
+//         id: Id,
+//         depths: &mut HashMap<Id, f64>,
+//         trace_map: &mut HashMap<Id, (Prop, f64, Option<Id>)>, // 传入 trace_map
+//         fanout_map: Option<&HashMap<Id, Vec<usize>>>,
+//         config: &IterativeRewriteConfig,
+//     ) -> f64 {
+//         let canonical_id = egraph.find(id);
+//         if let Some(&depth) = depths.get(&canonical_id) {
+//             return depth;
+//         }
+
+//         let class = &egraph[canonical_id];
+//         let mut max_eclass_depth: f64 = -1.0; // 初始为负，确保至少更新一次(考虑全0情况)
+        
+//         // 临时变量，用于记录当前 Class 的最优选择
+//         let mut best_node: Option<&Prop> = None;
+//         let mut best_node_delay: f64 = 0.0;
+//         let mut best_critical_child: Option<Id> = None;
+
+//         let empty_stats = &[] as &[usize];
+//         let current_fanout_stats = fanout_map
+//             .and_then(|m| m.get(&canonical_id))
+//             .map(|v| v.as_slice())
+//             .unwrap_or(empty_stats);
+
+//         for node in &class.nodes {
+//             // 1. 计算当前节点的单体延迟 (Intrinsic + Load)
+//             let node_total_delay = config.cost_agent.calculate_node_delay(node, current_fanout_stats);
+
+//             let node_path_depth;
+//             let mut critical_child_for_this_node: Option<Id> = None;
+
+//             if node.children().is_empty() {
+//                 // 叶子节点 (如 PI, Constant)
+//                 node_path_depth = node_total_delay;
+//             } else {
+//                 // 非叶子节点，寻找延迟最大的子路径
+//                 let mut max_child_depth: f64 = 0.0;
+                
+//                 for &child_id in node.children() {
+//                     let child_depth = compute_depth(egraph, child_id, depths, trace_map, fanout_map, config);
+//                     if child_depth >= max_child_depth {
+//                         max_child_depth = child_depth;
+//                         critical_child_for_this_node = Some(child_id);
+//                     }
+//                 }
+//                 node_path_depth = max_child_depth + node_total_delay;
+//             };
+
+//             // 2. 更新 Class 的最大深度
+//             if node_path_depth > max_eclass_depth {
+//                 max_eclass_depth = node_path_depth;
+                
+//                 // 记录最佳候选
+//                 best_node = Some(node);
+//                 best_node_delay = node_total_delay;
+//                 best_critical_child = critical_child_for_this_node;
+//             }
+//         }
+
+//         // 3. 记录回溯信息
+//         if let Some(node) = best_node {
+//             trace_map.insert(canonical_id, (node.clone(), best_node_delay, best_critical_child));
+//         }
+
+//         depths.insert(canonical_id, max_eclass_depth);
+//         max_eclass_depth
+//     }
+
+//     // --- 主循环 ---
+//     for &root in roots {
+//         let depth = compute_depth(egraph, root, &mut depths, &mut trace_map, fanout_map.as_ref(), config);
+//         if depth > max_overall_depth {
+//             max_overall_depth = depth;
+//             critical_root = Some(root);
+//         }
+//     }
+
+//     // --- 打印关键路径 ---
+//     if let Some(start_node) = critical_root {
+//         println!("\n{}", "=== Critical Path Trace ===".yellow().bold());
+//         let mut current_id = Some(start_node);
+//         let mut path_step = 0;
+//         let mut accum_delay = 0.0;
+
+//         while let Some(id) = current_id {
+//             let canonical = egraph.find(id);
+            
+//             if let Some((node, delay, next_child)) = trace_map.get(&canonical) {
+//                 // 简单的 Op 名称提取，根据你的 Prop 定义可能需要调整
+//                 let op_name = match node {
+//                     Prop::Symbol(s) => s.to_string(),
+//                     Prop::And(_) => "*".to_string(),
+//                     Prop::Or(_) => "+".to_string(),
+//                     Prop::Not(_) => "!".to_string(),
+//                     // 这里补充其他可能的匹配，或者直接用 Debug format
+//                     _ => format!("{:?}", node), 
+//                 };
+
+//                 accum_delay += delay;
+                
+//                 println!(
+//                     "  [{:02}] Cost: {:6.2} | Sum: {:6.2} | Node: {}", 
+//                     path_step, 
+//                     delay, 
+//                     accum_delay, // 这里显示累加延迟，即到达该节点输出端的总延迟
+//                     op_name.green()
+//                 );
+
+//                 current_id = *next_child;
+//                 path_step += 1;
+//             } else {
+//                 println!("  [End] Trace broken or leaf reached.");
+//                 break;
+//             }
+//         }
+//         println!("===========================\n");
+//     }
+
+//     max_overall_depth
+// }
 
 pub fn calculate_path_depth(
     egraph: &egg::EGraph<Prop, ()>, 
@@ -587,6 +760,7 @@ pub fn calculate_path_depth_with_mode(
     config: &IterativeRewriteConfig,
     use_fanout_model: bool
 ) -> f64 {
+    // 1. 预计算 Fanout Map (如果启用)
     let fanout_map = if use_fanout_model {
         Some(compute_fanout_map(egraph))
     } else {
@@ -600,43 +774,58 @@ pub fn calculate_path_depth_with_mode(
         node: Id,
         start: Id,
         memo: &mut HashMap<Id, Option<f64>>,
-        fanout_map: Option<&HashMap<Id, Vec<usize>>>, // <--- 类型变更
+        fanout_map: Option<&HashMap<Id, Vec<usize>>>, 
         config: &IterativeRewriteConfig,
     ) -> Option<f64> {
         let canonical_id = egraph.find(node);
+        let start_canonical_id = egraph.find(start);
 
+        // 1. 查表缓存
         if let Some(&cached) = memo.get(&canonical_id) {
             return cached;
         }
 
-        // Base Case: PI
-        if canonical_id == egraph.find(start) {
-            memo.insert(canonical_id, Some(0.0)); 
-            return Some(0.0);
-        }
-
-        let class = &egraph[canonical_id];
-
-        if class.nodes.iter().all(|n| n.children().is_empty()) {
-            memo.insert(canonical_id, None);
-            return None;
-        }
-
-        // 获取 Fanout 统计
+        // 准备 Fanout 统计数据 (通用逻辑)
         let empty_stats = &[] as &[usize];
         let current_fanout_stats = fanout_map
             .and_then(|m| m.get(&canonical_id))
             .map(|v| v.as_slice())
             .unwrap_or(empty_stats);
 
+        let class = &egraph[canonical_id];
+
+        // 2. Base Case: 到达了起点 (Start Node / PI)
+        if canonical_id == start_canonical_id {
+            // 找到该等价类中延迟最大的那个实现 (通常 PI 只有一个实现，但为了鲁棒性)
+            let mut max_start_cost = 0.0;
+            for n in &class.nodes {
+                let cost = config.cost_agent.calculate_node_delay(n, current_fanout_stats);
+                if cost > max_start_cost {
+                    max_start_cost = cost;
+                }
+            }
+            memo.insert(canonical_id, Some(max_start_cost));
+            return Some(max_start_cost);
+        }
+
+        // 3. Dead End Check: 如果不是起点，且没有子节点 (悬空的叶子)，则此路不通
+        if class.nodes.iter().all(|n| n.children().is_empty()) {
+            memo.insert(canonical_id, None);
+            return None;
+        }
+
+        // 4. Recursive Step: 递归计算
         let mut max_depth: Option<f64> = None;
+        
         for node in class.nodes.iter() {
-            // <--- 核心修改：调用新的接口
+            // 计算当前节点的延迟 (Intrinsic + Load)
             let node_total_cost = config.cost_agent.calculate_node_delay(node, current_fanout_stats);
 
             for &child_id in node.children().iter() {
-                if let Some(child_depth) = dfs(egraph, child_id, start, memo, fanout_map, config) {
-                    let depth = child_depth + node_total_cost;
+                // 递归寻找子节点的路径深度
+                if let Some(child_accumulated_depth) = dfs(egraph, child_id, start, memo, fanout_map, config) {
+                    // [关键公式] 路径深度 = 子路径深度 + 当前节点延迟
+                    let depth = child_accumulated_depth + node_total_cost;
                     max_depth = Some(max_depth.map_or(depth, |d: f64| d.max(depth)));
                 }
             }
@@ -646,5 +835,7 @@ pub fn calculate_path_depth_with_mode(
         max_depth
     }
 
+    // 从终点开始逆向搜索回起点
     dfs(egraph, end, start, &mut memo, fanout_map.as_ref(), config).unwrap_or(0.0)
 }
+
