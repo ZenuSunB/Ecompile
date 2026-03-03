@@ -159,6 +159,10 @@ struct Args {
     #[arg(long, default_value = "")]
     poconfig: String,
 
+    // 近似综合参数, 错误模式：ham 或 error
+    #[arg(long, default_value = "40")]
+    error_mode: String,
+
     // 近似综合参数, 最大汉明距离
     #[arg(long, default_value = "40")]
     max_ham_dist: usize,
@@ -231,6 +235,7 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         is_semantic_eq_check: args.is_semantic_eq_check,
         current_mode: 0,
         poconfig: args.poconfig,
+        error_mode: args.error_mode,
         max_ham_dist: args.max_ham_dist,
         max_error_dist: args.max_error_dist,
     };

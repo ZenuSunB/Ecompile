@@ -202,6 +202,7 @@ pub struct IterativeRewriteConfig {
 
     // 近似综合参数
     pub poconfig: String,
+    pub error_mode: String,
     pub max_ham_dist: usize,
     pub max_error_dist: String,
 }
@@ -240,6 +241,7 @@ impl Default for IterativeRewriteConfig {
             mode_str: "1f;10sc;9sw".to_string(),
             is_semantic_eq_check: false,
             current_mode: 0,
+            error_mode: "ham".to_string(),
             max_ham_dist: 0,
             max_error_dist: "0xFF".to_string(),
             poconfig: "".to_string(),
