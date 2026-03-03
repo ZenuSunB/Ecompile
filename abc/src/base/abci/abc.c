@@ -60188,42 +60188,52 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t * pAbc, int 
 {
     Sasimi_Params_t Params;
     memset( &Params, 0, sizeof(Sasimi_Params_t) );
-    Params.nPatterns    = 2048; 
-    Params.nMinGain     = 0;  
-    Params.nMinLevelDiff= 0;    
-    Params.nMaxError    = 0;    
-    Params.nTopK        = 50; 
-    Params.pExtPatterns = NULL;
-    Params.nExtPatNum   = 0;
+    Params.nPatterns        = 2048; 
+    Params.nMinGain         = 0;  
+    Params.nMinLevelDiff    = 0;    
+    Params.nMaxError        = 0;    
+    Params.nTopK            = 50; 
+    Params.pExtPatterns     = NULL;
+    Params.nExtPatNum       = 0;
+
+    // 统一命名：Error-Distance 参数
+    Params.fUseErrorDistance = 0;
+    Params.pPoConfigFile     = NULL;
+    Params.pMaxErrorDistStr  = "0";
 
     int c, i;
     Sasimi_Cand_t * pCand; 
     char * pFileNameIn;
-    char * pFileNameOut;      // 输出候选列表文件 (.txt)
-    char * pFileNamePat = NULL;
-    char * pFileNameGold = NULL;
+    char * pFileNameOut;        // 输出候选列表文件 (.txt)
+    char * pFileNamePat   = NULL;
+    char * pFileNameGold  = NULL;
     char * pFileNameFinal = NULL; // 输出最终网表文件 (.eqn)
     char * pFileNameCands = NULL; // 输入候选文件 (Verification Mode)
     int fVerbose = 0;
 
     Abc_Ntk_t * pNtkInput = NULL;
-    Abc_Ntk_t * pNtkGold = NULL;
+    Abc_Ntk_t * pNtkGold  = NULL;
 
     Extra_UtilGetoptReset();
-    while ( ( c = Extra_UtilGetopt( argc, argv, "Rtmkpgvhocd" ) ) != EOF ) { // Added 'd'
+    while ( ( c = Extra_UtilGetopt( argc, argv, "RtmkpgvhocdeP" ) ) != EOF ) {
         switch ( c ) {
-        case 'R': if ( globalUtilOptind >= argc ) goto usage; Params.nPatterns = atoi(argv[globalUtilOptind++]); break;
-        case 't': if ( globalUtilOptind >= argc ) goto usage; Params.nMinGain = atoi(argv[globalUtilOptind++]); break;
+        case 'R': if ( globalUtilOptind >= argc ) goto usage; Params.nPatterns     = atoi(argv[globalUtilOptind++]); break;
+        case 't': if ( globalUtilOptind >= argc ) goto usage; Params.nMinGain      = atoi(argv[globalUtilOptind++]); break;
         case 'd': if ( globalUtilOptind >= argc ) goto usage; Params.nMinLevelDiff = atoi(argv[globalUtilOptind++]); break;
-        case 'm': if ( globalUtilOptind >= argc ) goto usage; Params.nMaxError = atoi(argv[globalUtilOptind++]); break;
-        case 'k': if ( globalUtilOptind >= argc ) goto usage; Params.nTopK = atoi(argv[globalUtilOptind++]); break;
-        case 'p': if ( globalUtilOptind >= argc ) goto usage; pFileNamePat = argv[globalUtilOptind++]; break;
-        case 'g': if ( globalUtilOptind >= argc ) goto usage; pFileNameGold = argv[globalUtilOptind++]; break;
-        case 'o': if ( globalUtilOptind >= argc ) goto usage; pFileNameFinal = argv[globalUtilOptind++]; break;
-        case 'c': if ( globalUtilOptind >= argc ) goto usage; pFileNameCands = argv[globalUtilOptind++]; break;
+        case 'm': if ( globalUtilOptind >= argc ) goto usage; Params.nMaxError     = atoi(argv[globalUtilOptind++]); break;
+
+        // Error-Distance 模式
+        case 'e': if ( globalUtilOptind >= argc ) goto usage; Params.pMaxErrorDistStr  = argv[globalUtilOptind++]; Params.fUseErrorDistance = 1; break;
+        case 'P': if ( globalUtilOptind >= argc ) goto usage; Params.pPoConfigFile      = argv[globalUtilOptind++]; Params.fUseErrorDistance = 1; break;
+
+        case 'k': if ( globalUtilOptind >= argc ) goto usage; Params.nTopK         = atoi(argv[globalUtilOptind++]); break;
+        case 'p': if ( globalUtilOptind >= argc ) goto usage; pFileNamePat         = argv[globalUtilOptind++]; break;
+        case 'g': if ( globalUtilOptind >= argc ) goto usage; pFileNameGold        = argv[globalUtilOptind++]; break;
+        case 'o': if ( globalUtilOptind >= argc ) goto usage; pFileNameFinal       = argv[globalUtilOptind++]; break;
+        case 'c': if ( globalUtilOptind >= argc ) goto usage; pFileNameCands       = argv[globalUtilOptind++]; break;
         case 'v': fVerbose ^= 1; break;
         case 'h': goto usage;
-        default: goto usage;
+        default : goto usage;
         }
     }
 
@@ -60233,6 +60243,12 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t * pAbc, int 
     }
     pFileNameIn  = argv[globalUtilOptind];
     pFileNameOut = argv[globalUtilOptind + 1];
+
+    // ED 模式参数约束
+    if ( Params.fUseErrorDistance && Params.pPoConfigFile == NULL ) {
+        Abc_Print( -1, "Error: -P <po_config> is required when using error-distance mode (-e).\n" );
+        goto usage;
+    }
 
     // =======================================================================
     // 1. 读取网表 & Baseline 预处理
@@ -60268,10 +60284,10 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t * pAbc, int 
         if ( fVerbose ) printf("Warning: No Golden Model provided. Using clean Input as Gold.\n");
         pNtkGold = Io_Read( pFileNameIn, IO_FILE_EQN, 1, 0 );
         if ( !Abc_NtkIsStrash(pNtkGold) ) {
-             Abc_NtkSweep(pNtkGold, 1);
-             Abc_Ntk_t * pTemp = Abc_NtkStrash( pNtkGold, 1, 0, 0 );
-             Abc_NtkDelete( pNtkGold );
-             pNtkGold = pTemp;
+            Abc_NtkSweep(pNtkGold, 1);
+            Abc_Ntk_t * pTemp = Abc_NtkStrash( pNtkGold, 1, 0, 0 );
+            Abc_NtkDelete( pNtkGold );
+            pNtkGold = pTemp;
         }
     }
 
@@ -60280,7 +60296,7 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t * pAbc, int 
     // =======================================================================
     int nTotalPis = Abc_NtkPiNum(pNtkGold);
     if ( Abc_NtkPiNum(pNtkInput) > nTotalPis ) nTotalPis = Abc_NtkPiNum(pNtkInput);
-    
+
     Params.nTotalPis = nTotalPis;
     Abc_NtkInsertPseudoPis( pNtkInput, nTotalPis );
     Abc_NtkInsertPseudoPis( pNtkGold,  nTotalPis );
@@ -60303,7 +60319,8 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t * pAbc, int 
             Params.nExtPatNum   = nLoaded;
             if ( Params.nExtPatNum > Params.nPatterns ) {
                 Params.nPatterns = Params.nExtPatNum;
-                if ( Params.nPatterns % 32 != 0 ) Params.nPatterns = ((Params.nPatterns / 32) + 1) * 32;
+                if ( Params.nPatterns % 32 != 0 )
+                    Params.nPatterns = ((Params.nPatterns / 32) + 1) * 32;
             }
         }
     }
@@ -60311,8 +60328,16 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t * pAbc, int 
     // =======================================================================
     // 4. 执行 SASIMI 查找
     // =======================================================================
-    if ( fVerbose ) printf("Running SASIMI Baseline (Pats=%d, Gain=%d, Err=%d)...\n", Params.nPatterns, Params.nMinGain, Params.nMaxError);
-    
+    if ( fVerbose ) {
+        if ( Params.fUseErrorDistance )
+            printf("Running SASIMI Baseline (Pats=%d, Gain=%d, ErrDist>%s, Config=%s)...\n",
+                   Params.nPatterns, Params.nMinGain, Params.pMaxErrorDistStr,
+                   Params.pPoConfigFile ? Params.pPoConfigFile : "(null)");
+        else
+            printf("Running SASIMI Baseline (Pats=%d, Gain=%d, Err=%d)...\n",
+                   Params.nPatterns, Params.nMinGain, Params.nMaxError);
+    }
+
     Vec_Ptr_t * vCands;
     if ( pFileNameCands ) {
         if ( fVerbose ) printf("Running SASIMI in Verification Mode (Cands=%s)...\n", pFileNameCands);
@@ -60325,7 +60350,8 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t * pAbc, int 
     // =======================================================================
     // 5. SAT 验证与导出
     // =======================================================================
-    Sasimi_VerifyAndExport( pNtkInput, pNtkGold, vCands, &Params,  pFileNameOut, pFileNameFinal, pFileNamePat, fVerbose );
+    Sasimi_VerifyAndExport( pNtkInput, pNtkGold, vCands, &Params,
+                            pFileNameOut, pFileNameFinal, pFileNamePat, fVerbose );
 
     // Cleanup
     Vec_PtrForEachEntry( Sasimi_Cand_t *, vCands, pCand, i ) ABC_FREE( pCand );
@@ -60337,7 +60363,7 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t * pAbc, int 
     return 0;
 
 usage:
-    Abc_Print( -2, "usage: sasimi_baseline_sat [-R <num>] [-p <file>] [-g <file>] [-t <num>] [-d <num>] [-m <num>] [-k <num>] [-o <file>] [-c <file>] [-v] <file_in> <file_out>\n" );
+    Abc_Print( -2, "usage: sasimi_baseline_sat [-R <num>] [-p <file>] [-g <file>] [-t <num>] [-d <num>] [-m <num>] [-e <num/hex>] [-P <po.cfg>] [-k <num>] [-o <file>] [-c <file>] [-v] <file_in> <file_out>\n" );
     Abc_Print( -2, "\t          performs SASIMI approximate synthesis on a standard netlist (Baseline Mode)\n" );
     Abc_Print( -2, "\t          Note: Injects 'rc_' pseudo-POs for all internal nodes to enable deep logic approximation.\n" );
     Abc_Print( -2, "\t-g <file> : golden model file (.eqn) for SAT verification [REQUIRED or uses input]\n" );
@@ -60346,6 +60372,8 @@ usage:
     Abc_Print( -2, "\t-t <num>  : minimum gain threshold to consider a candidate [default = %d]\n", Params.nMinGain );
     Abc_Print( -2, "\t-d <num>  : minimum level difference (Topological constraints) [default = %d]\n", Params.nMinLevelDiff );
     Abc_Print( -2, "\t-m <num>  : maximum error count allowed (Hamming distance) [default = %d]\n", Params.nMaxError );
+    Abc_Print( -2, "\t-e <thr>  : switch SAT check to weighted error-distance mode; threshold can be decimal or 0x hex [default = %s]\n", Params.pMaxErrorDistStr );
+    Abc_Print( -2, "\t-P <file> : PO-weight config file used by error-distance mode (required with -e)\n" );
     Abc_Print( -2, "\t-k <num>  : max candidates to keep/output [default = %d]\n", Params.nTopK );
     Abc_Print( -2, "\t-o <file> : output final approximated netlist file (.eqn)\n" );
     Abc_Print( -2, "\t-c <file> : external candidate file (for Verification Mode only)\n" );
@@ -61112,7 +61140,6 @@ static Abc_Obj_t * BuildGreaterThanConstBig( Abc_Ntk_t * pNtk, Vec_Ptr_t * sumVe
     }
     return isGT; 
 }
-
 
 // ===========================================================================
 // 辅助函数：绝对值差分构造 |A - B|

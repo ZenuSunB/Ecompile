@@ -38,7 +38,7 @@ abc -c "read_scl ${LIB_FILE}; \
 
 for iter in {1..20}; do
         echo "Iteration: ${iter}"
-        abc -c "sasimi_baseline_sat -m ${max_ham_dist} -v -R 8196 -k 100 \
+        abc -c "sasimi_baseline_sat -m ${max_ham_dist} -v -R 256 -k 100 \
                 -p ${work_dir}/counterexamples.pat \
                 -g ${work_dir}/ori.eqn \
                 -o ${work_dir}/als.eqn \
