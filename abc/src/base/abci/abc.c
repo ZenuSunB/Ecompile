@@ -631,11 +631,8 @@ static Abc_Ntk_t * Abc_NtkBuildHammingDistanceMiterFull( Abc_Ntk_t * pNtk1, Abc_
 static Abc_Ntk_t * Abc_NtkBuildErrorDistanceMiterFull( Abc_Ntk_t * pNtk1, Abc_Ntk_t * pNtk2, char * pConfigFileName, char * pThresholdStr );
 
 static int Abc_CommandDumpEqClasses( Abc_Frame_t * pAbc, int argc, char ** argv );
-// static int Abc_CommandDumpSASIMILACClasses( Abc_Frame_t * pAbc, int argc, char ** argv );
 static int Abc_CommandDumpSASIMILACClassesWithSATcheck( Abc_Frame_t * pAbc, int argc, char ** argv );
 static int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline( Abc_Frame_t * pAbc, int argc, char ** argv );
-
-// static int Abc_CommandDumpEqClassesWithDynamicCounterExample( Abc_Frame_t * pAbc, int argc, char ** argv );
 
 static int Abc_CommandHammingDistanceCheck( Abc_Frame_t * pAbc, int argc, char ** argv );
 static int Abc_CommandGetHammingDistanceCheckCNF( Abc_Frame_t * pAbc, int argc, char ** argv );
@@ -57935,206 +57932,6 @@ static int Abc_NtkVerifyHammingDistanceAndCollect( Abc_Ntk_t * pNtkGold, Abc_Ntk
     return nNewFailures;
 }
 
-// // ===========================================================================
-// // 主命令实现
-// // ===========================================================================
-// int Abc_CommandDumpEqClassesWithDynamicCounterExample(Abc_Frame_t * pAbc, int argc, char ** argv) 
-// {
-//     Fraig_Params_t Params, * pParams = &Params;
-//     Abc_Ntk_t * pNtkInput = NULL;
-//     Abc_Ntk_t * pNtkGold = NULL;  
-//     Abc_Ntk_t * pNtkTemp, * pNtkRes = NULL;
-//     int c, nPos, nPis;
-//     Po_Driver_t * pDrivers;
-    
-//     char * pFileNameIn;
-//     char * pFileNameOut;
-//     char * pFileNameResEqn = NULL;
-//     char * pFileNamePat = NULL;
-//     char * pFileNameGold = NULL; 
-
-//     int nMaxIter = 10;      
-//     int nCheckPats = 4096;  
-//     int ApproxErrorBound = 0; 
-     
-//     memset( pParams, 0, sizeof(Fraig_Params_t) );
-//     pParams->nPatsRand      = 2048; 
-//     pParams->nPatsDyna      = 2048; 
-//     pParams->nBTLimit       = 100; 
-//     pParams->fFuncRed       = 1; 
-//     pParams->fDoSparse      = 0; 
-//     pParams->fVerbose       = 0; 
-//     pParams->fUseApproximate= 0; 
-//     pParams->nApproxMaxDiff = 0; 
-//     pParams->fUseObs        = 0; 
-
-//     Extra_UtilGetoptReset();
-//     while ( ( c = Extra_UtilGetopt( argc, argv, "CRbmpsavhoIg" ) ) != EOF ) 
-//     {
-//         switch ( c ) {
-//         case 'C': if ( globalUtilOptind >= argc ) goto usage; pParams->nBTLimit = atoi(argv[globalUtilOptind++]); break;
-//         case 'R': if ( globalUtilOptind >= argc ) goto usage; pParams->nPatsRand = atoi(argv[globalUtilOptind++]); break;
-//         case 'b': if ( globalUtilOptind >= argc ) goto usage; ApproxErrorBound = atoi(argv[globalUtilOptind++]); break;
-//         case 'm': if ( globalUtilOptind >= argc ) goto usage; pParams->nApproxMaxDiff = atoi(argv[globalUtilOptind++]); break;
-//         case 'p': if ( globalUtilOptind >= argc ) goto usage; pFileNamePat = argv[globalUtilOptind++]; break;
-//         case 'o': if ( globalUtilOptind >= argc ) goto usage; pFileNameResEqn = argv[globalUtilOptind++]; break;
-//         case 'I': if ( globalUtilOptind >= argc ) goto usage; nMaxIter = atoi(argv[globalUtilOptind++]); break;
-//         case 'g': if ( globalUtilOptind >= argc ) goto usage; pFileNameGold = argv[globalUtilOptind++]; break;
-//         case 's': pParams->fDoSparse ^= 1; break;
-//         case 'a': pParams->fUseApproximate ^= 1; break;
-//         case 'v': pParams->fVerbose ^= 1; break;
-//         case 'h': goto usage;
-//         default: goto usage;
-//         }
-//     }
-
-//     if ( argc - globalUtilOptind != 2 ) {
-//         Abc_Print( -1, "Error: Missing input or output filename.\n" );
-//         goto usage;
-//     }
-//     pFileNameIn  = argv[globalUtilOptind];
-//     pFileNameOut = argv[globalUtilOptind + 1];
-
-//     // --- 读取 Input ---
-//     pNtkInput = Io_Read( pFileNameIn, IO_FILE_EQN, 1, 0 );
-//     if ( pNtkInput == NULL ) return 1; 
-//     if ( !Abc_NtkIsStrash(pNtkInput) ) { 
-//         pNtkTemp = Abc_NtkStrash( pNtkInput, 1, 0, 0 ); 
-//         if (pNtkTemp == NULL) { Abc_NtkDelete( pNtkInput ); return 1; }
-//         Abc_NtkDelete( pNtkInput ); 
-//         pNtkInput = pNtkTemp; 
-//     }
-//     // [关键] 强制对 Input 网表 PI 排序
-//     Abc_NtkInsertPseudoPis( pNtkInput, nPis); // 1. 补全
-//     Abc_NtkSortPisByName( pNtkInput );   // 2. 排序
-//     if ( pParams->fVerbose ) {Abc_NtkCheckPiOrder( pNtkInput, "Input" ); Abc_NtkCheckPoOrder( pNtkInput, "Input" );}
-
-//     // --- 读取 Golden ---
-//     if ( pFileNameGold ) {
-//         pNtkGold = Io_Read( pFileNameGold, IO_FILE_EQN, 1, 0 );
-//         if ( pNtkGold == NULL ) { Abc_NtkDelete( pNtkInput ); return 1; }
-//         if ( !Abc_NtkIsStrash(pNtkGold) ) {
-//             pNtkTemp = Abc_NtkStrash( pNtkGold, 1, 0, 0 );
-//             Abc_NtkDelete( pNtkGold );
-//             pNtkGold = pNtkTemp;
-//         }
-//     } else {
-//         pNtkGold = Abc_NtkDup( pNtkInput );
-//     }
-//     // [关键] 强制对 Golden 网表 PI 排序
-//     Abc_NtkSortPisByName( pNtkGold );
-//     nPis = Abc_NtkPiNum(pNtkGold);
-//     nPos = Abc_NtkPoNum(pNtkGold);
-//     // print nPis and nPos
-//     printf("Info: Number of PIs: %d, Number of POs: %d\n", nPis, nPos);
-//     if ( pParams->fVerbose )  {Abc_NtkCheckPiOrder( pNtkGold, "Golden" ); Abc_NtkCheckPoOrder( pNtkGold, "Golden" );}
-
-//     // --- 准备 Patterns ---
-//     Vec_Int_t * vAccPatterns = Vec_IntAlloc( 10000 );
-
-//     if ( pFileNamePat ) {
-//         FILE * pFileCheck = fopen( pFileNamePat, "r" );
-//         if ( pFileCheck ) {
-//             fclose( pFileCheck );
-//             int nLoaded = 0;
-//             int * pFilePats = LoadPatternsFromFile( pFileNamePat, nPis, &nLoaded );
-//             if ( pFilePats ) {
-//                 for(int i=0; i<nLoaded*nPis; i++) Vec_IntPush(vAccPatterns, pFilePats[i]);
-//                 ABC_FREE(pFilePats);
-//                 if (pParams->fVerbose) printf("Info: Loaded %d patterns from file.\n", nLoaded);
-//             }
-//         }
-//     }
-
-//     // --- CEGAR 循环 ---
-//     int iter;
-//     for ( iter = 0; iter < nMaxIter; iter++ )
-//     {
-//         // printf
-//         // 1. Synthesis (Fraig)
-//         // 因为 PI 已经排序，所以 pattern 直接使用，无需重映射
-//         int nCurrentPats = Vec_IntSize(vAccPatterns) / nPis;
-//         int * pCurrentPats = Vec_IntArray(vAccPatterns);
-//         if(nCurrentPats == 0) pCurrentPats = NULL; 
-
-//         printf(">> [Iter %d] Training with %d counter-examples...\n", iter, nCurrentPats);
-
-//         if ( pNtkRes ) Abc_NtkDelete( pNtkRes ); 
-        
-//         pNtkRes = Abc_NtkFraigWithApproximate( pNtkInput, pParams, 0, 0, pParams->fUseApproximate, 
-//                                                pCurrentPats, nCurrentPats, nPis );
-        
-//         if ( pNtkRes == NULL ) {
-//             printf("Error: Fraig failed at iteration %d.\n", iter);
-//             goto cleanup;
-//         }
-//         // [插入] 处理 pNtkRes (Fraig 可能会丢掉无用 PI，必须补全回来)
-//         Abc_NtkInsertPseudoPis( pNtkRes , nPis);
-//         Abc_NtkSortPisByName( pNtkRes );
-
-//         if ( pParams->fVerbose ) {Abc_NtkCheckPiOrder( pNtkRes, "Res" ); Abc_NtkCheckPoOrder( pNtkRes, "Res" );}
-
-//         // 2. Verification
-//         printf(">> [Iter %d] Verifying with %d random patterns...\n", iter, nCheckPats);
-//         int nFailures = Abc_NtkVerifyHammingDistanceAndCollect( pNtkGold, pNtkRes, nCheckPats, 
-//                                                                 ApproxErrorBound, vAccPatterns );
-
-//         printf(">> [Iter %d] Found %d new runtime counter-examples.\n", iter, nFailures);
-
-//         if ( nFailures == 0 ) {
-//             printf(">> Converged! No errors found.\n");
-//             break; 
-//         }
-
-//         if ( Vec_IntSize(vAccPatterns) / nPis > pParams->nPatsRand) {
-//             pParams->nPatsRand = (Vec_IntSize(vAccPatterns) / nPis) ;
-//         }
-//     }
-
-//     // --- 导出 ---
-//     if ( pNtkRes ) {
-//         pDrivers = Abc_NtkCollectPoDrivers(pNtkRes);
-//         int all_nPos = Abc_NtkPoNum(pNtkRes);
-//         if (pDrivers) {
-//             qsort(pDrivers, all_nPos, sizeof(Po_Driver_t), PoDriverCompare);
-//             if(!Abc_NtkDumpEquivClasses(pNtkRes, pDrivers, all_nPos, pFileNameOut))
-//                  printf("Error: Dumping failed.\n");
-//             ABC_FREE(pDrivers);
-//         }
-//         if ( pFileNameResEqn ) {
-//             Abc_NtkRemoveTempPos( pNtkRes );
-//             Io_Write( pNtkRes, pFileNameResEqn, IO_FILE_EQN );
-//         }
-//         Abc_NtkDelete( pNtkRes );
-//     }
-
-//     if ( pParams->fVerbose ) printf( "Success: Dumped to %s after %d iterations.\n", pFileNameOut, iter+1 ); 
-
-// cleanup:
-//     Vec_IntFree( vAccPatterns );
-//     if ( pNtkInput ) Abc_NtkDelete( pNtkInput );
-//     if ( pNtkGold )  Abc_NtkDelete( pNtkGold );
-//     return 0;
-
-// usage:
-//     Abc_Print( -2, "usage: get_eq_class_dynamic [-C <num>] [-R <num>] [-m <num>] [-b <num>] [-I <num>] [-p <file>] [-g <file>] [-o <file>] [-savh] <in.eqn> <out.txt>\n" );
-//     Abc_Print( -2, "\t         extracts approximate equivalence classes using a simulation-guided CEGAR loop\n" );
-//     Abc_Print( -2, "\t-C <num> : number of backtracks for one SAT problem [default = %d]\n", pParams->nBTLimit );
-//     Abc_Print( -2, "\t-R <num> : number of random patterns for internal Fraig training [default = %d]\n", pParams->nPatsRand );
-//     Abc_Print( -2, "\t-m <num> : internal Fraig: maximum local error distance (Hamming) [default = %d]\n", pParams->nApproxMaxDiff );
-//     Abc_Print( -2, "\t-b <num> : Verification: global maximum error bound (Hamming) [default = %d]\n", ApproxErrorBound );
-//     Abc_Print( -2, "\t-I <num> : maximum number of CEGAR iterations [default = %d]\n", nMaxIter );
-//     Abc_Print( -2, "\t-p <file>: load initial SAT counter-examples from file (.pat)\n" );
-//     Abc_Print( -2, "\t-g <file>: explicit golden EQN file for verification (optional, default=input)\n" );
-//     Abc_Print( -2, "\t-o <file>: output the optimized network in EQN format to <file>\n" );
-//     Abc_Print( -2, "\t-s       : toggle considering sparse functions [default = %s]\n", pParams->fDoSparse? "yes": "no" );
-//     Abc_Print( -2, "\t-a       : toggle approximate equivalence detection [default = %s]\n", pParams->fUseApproximate? "yes": "no" );
-//     Abc_Print( -2, "\t-v       : toggle verbose output [default = %s]\n", pParams->fVerbose? "yes": "no" );
-//     Abc_Print( -2, "\t-h       : print the command usage\n");
-//     Abc_Print( -2, "\t<in.eqn> : input network file\n" );
-//     Abc_Print( -2, "\t<out.txt>: output file for equivalence classes\n" );
-//     return 1;
-// }
 // ----------------------------------------查找等价点 endin------------------------------------------
 
 // ----------------------------------------查找SASIM等价点 begin------------------------------------------
@@ -58172,6 +57969,91 @@ typedef struct Sasimi_Odc_t_ {
     // 存储受影响 PO 的 Base Error Mask (Sim_Base ^ Gold)
     Vec_Ptr_t * vBaseMasks;
 } Sasimi_Odc_t;
+
+// 定义一个简单的结构体来暂存 substitute 信息
+typedef struct Sasimi_RawCand_t_ {
+    Abc_Obj_t * pObj;
+    int Gain;
+} Sasimi_RawCand_t;
+
+
+// ===========================================================================
+// 辅助结构与函数：PO Config 解析
+// ===========================================================================
+typedef struct PoWeightInfo_t_ {
+    char * pName;
+    int    weightIdx; // 对应 2^k 中的 k
+} PoWeightInfo_t;
+
+// 读取 poconfig 文件
+static Vec_Ptr_t * ReadPoConfig( char * pFileName )
+{
+    FILE * pFile = fopen( pFileName, "r" );
+    if ( !pFile ) { printf("Error: Cannot open config file %s\n", pFileName); return NULL; }
+
+    Vec_Ptr_t * vConfig = Vec_PtrAlloc( 100 );
+    char Buffer[1024];
+    char Name[512], PowerStr[512];
+    
+    while ( fgets( Buffer, 1024, pFile ) )
+    {
+        // 跳过注释和空行
+        if ( Buffer[0] == '#' || Buffer[0] == '\n' || Buffer[0] == '\0' ) continue;
+        // 跳过 TYPE 定义等非映射行
+        if ( strncmp(Buffer, "TYPE", 4) == 0 ) continue;
+
+        if ( sscanf( Buffer, "%s %s", Name, PowerStr ) == 2 )
+        {
+            // 解析 2^k
+            char * pUnsigned = strchr( PowerStr, '^' );
+            if ( pUnsigned )
+            {
+                PoWeightInfo_t * pEntry = ABC_ALLOC( PoWeightInfo_t, 1 );
+                pEntry->pName = Extra_UtilStrsav( Name );
+                pEntry->weightIdx = atoi( pUnsigned + 1 ); 
+                Vec_PtrPush( vConfig, pEntry );
+            }
+        }
+    }
+    fclose( pFile );
+    return vConfig;
+}
+
+static int GetWeightIndex( Vec_Ptr_t * vConfig, char * pName )
+{
+    PoWeightInfo_t * pEntry;
+    int i;
+    Vec_PtrForEachEntry( PoWeightInfo_t *, vConfig, pEntry, i )
+        if ( !strcmp(pEntry->pName, pName) ) return pEntry->weightIdx;
+    return -1;
+}
+
+static void FreePoConfig( Vec_Ptr_t * vConfig )
+{
+    PoWeightInfo_t * pEntry;
+    int i;
+    Vec_PtrForEachEntry( PoWeightInfo_t *, vConfig, pEntry, i )
+    {
+        ABC_FREE( pEntry->pName );
+        ABC_FREE( pEntry );
+    }
+    Vec_PtrFree( vConfig );
+}
+
+// 辅助函数：释放 ODC 结构体
+static void Sasimi_OdcFree( Sasimi_Odc_t * pOdc ) {
+    if ( !pOdc ) return;
+    void * pMask; int i;
+    Vec_PtrForEachEntry( void *, pOdc->vFlipMasks, pMask, i ) {
+        ABC_FREE( pMask );
+    }
+    Vec_PtrForEachEntry( void *, pOdc->vBaseMasks, pMask, i ) {
+        ABC_FREE( pMask );
+    }
+    Vec_PtrFree( pOdc->vBaseMasks );
+    Vec_PtrFree( pOdc->vFlipMasks );
+    ABC_FREE( pOdc );
+}
 
 // ===========================================================================
 // 2. 辅助函数：名字与常数检查 (修复 Crash 的关键)
@@ -58325,6 +58207,34 @@ static int Sasimi_CalculateCost( Abc_Ntk_t * pNtk, Abc_Obj_t * pSub ) {
     // 从 pSub 开始回溯
     // 注意：如果 pSub 本身就是 Border，按照逻辑会返回 0
     return Sasimi_CalculateCost_rec( pSub );
+}
+
+// 辅助函数：递归标记 TFI (Transitive Fanin)
+void Sasimi_MarkRealTfi_rec( Abc_Obj_t * pObj ) {
+    if ( pObj->fMarkA ) return; // 已经标记过
+    pObj->fMarkA = 1;           // 标记为“真实逻辑有效”
+    if ( Abc_ObjIsPi(pObj) ) return;
+    Abc_Obj_t * pFanin;
+    int i;
+    Abc_ObjForEachFanin( pObj, pFanin, i ) {
+        Sasimi_MarkRealTfi_rec( pFanin );
+    }
+}
+
+// 辅助函数：主标记函数
+void Sasimi_MarkValidLogic( Abc_Ntk_t * pNtk ) {
+    Abc_Obj_t * pObj;
+    int i;
+    // 1. 清除所有标记
+    Abc_NtkCleanMarkA( pNtk );
+    // 2. 仅从“真实 PO”开始回溯
+    Abc_NtkForEachPo( pNtk, pObj, i ) {
+        // 关键：在这里过滤掉 Pseudo-PO！
+        // 假设你的伪 PO 名字有特征，或者你可以通过 Fanin0 的名字判断
+        if ( Sasimi_IsPseudoPo(pObj) ) continue; 
+        // 这里的 pObj 是 PO，我们要标记它的驱动 (Fanin0)
+        Sasimi_MarkRealTfi_rec( Abc_ObjFanin0(pObj) );
+    }
 }
 
 // ===========================================================================
@@ -58531,23 +58441,6 @@ static Sasimi_Odc_t * Sasimi_ComputeGlobalErrorMasks_Full(
     return pOdc;
 }
 
-
-// 辅助函数：释放 ODC 结构体
-static void Sasimi_OdcFree( Sasimi_Odc_t * pOdc ) {
-    if ( !pOdc ) return;
-    void * pMask; int i;
-    Vec_PtrForEachEntry( void *, pOdc->vFlipMasks, pMask, i ) {
-        ABC_FREE( pMask );
-    }
-    Vec_PtrForEachEntry( void *, pOdc->vBaseMasks, pMask, i ) {
-        ABC_FREE( pMask );
-    }
-    Vec_PtrFree( pOdc->vBaseMasks );
-    Vec_PtrFree( pOdc->vFlipMasks );
-    ABC_FREE( pOdc );
-}
-
-
 static int * Sasimi_PrecomputePatternBaseErrors( 
     Abc_Ntk_t * pNtk, 
     Vec_Ptr_t * vSortedPosInput, 
@@ -58589,32 +58482,105 @@ static int * Sasimi_PrecomputePatternBaseErrors(
     return pBaseErrors;
 }
 
-// 辅助函数：递归标记 TFI (Transitive Fanin)
-void Sasimi_MarkRealTfi_rec( Abc_Obj_t * pObj ) {
-    if ( pObj->fMarkA ) return; // 已经标记过
-    pObj->fMarkA = 1;           // 标记为“真实逻辑有效”
-    if ( Abc_ObjIsPi(pObj) ) return;
-    Abc_Obj_t * pFanin;
-    int i;
-    Abc_ObjForEachFanin( pObj, pFanin, i ) {
-        Sasimi_MarkRealTfi_rec( pFanin );
-    }
+// ===================== ED helpers for SASIMI candidate stage =====================
+static ABC_INT64_T Sasimi_Pow2Weight64( int k )
+{
+    if ( k < 0 ) return 0;
+    if ( k >= 62 ) return (ABC_INT64_T)0x3fffffffffffffff; // saturate
+    return ((ABC_INT64_T)1) << k;
 }
 
-// 辅助函数：主标记函数
-void Sasimi_MarkValidLogic( Abc_Ntk_t * pNtk ) {
-    Abc_Obj_t * pObj;
+
+// 将 sorted PO 列表映射为 ED 权重（按 mask 下标一一对应）
+// 返回长度 = Vec_PtrSize(vSortedPosInput) 的数组；未配置权重则为 0
+static ABC_INT64_T * Sasimi_BuildMaskIdxWeights(
+    Vec_Ptr_t * vSortedPosInput,
+    char * pPoConfigFile
+)
+{
     int i;
-    // 1. 清除所有标记
-    Abc_NtkCleanMarkA( pNtk );
-    // 2. 仅从“真实 PO”开始回溯
-    Abc_NtkForEachPo( pNtk, pObj, i ) {
-        // 关键：在这里过滤掉 Pseudo-PO！
-        // 假设你的伪 PO 名字有特征，或者你可以通过 Fanin0 的名字判断
-        if ( Sasimi_IsPseudoPo(pObj) ) continue; 
-        // 这里的 pObj 是 PO，我们要标记它的驱动 (Fanin0)
-        Sasimi_MarkRealTfi_rec( Abc_ObjFanin0(pObj) );
+    Abc_Obj_t * pPo;
+    int n = Vec_PtrSize(vSortedPosInput);
+    ABC_INT64_T * pW = ABC_ALLOC( ABC_INT64_T, n );
+    Vec_Ptr_t * vCfg;
+    if ( !pW ) return NULL;
+    for ( i = 0; i < n; i++ ) pW[i] = 0;
+
+    if ( pPoConfigFile == NULL )
+        return pW; // no config => all zeros
+
+    vCfg = ReadPoConfig( pPoConfigFile );
+    if ( !vCfg )
+        return pW;
+
+    Vec_PtrForEachEntry( Abc_Obj_t *, vSortedPosInput, pPo, i ) {
+        int kIdx = GetWeightIndex( vCfg, Abc_ObjName(pPo) );
+        pW[i] = Sasimi_Pow2Weight64( kIdx );
     }
+    FreePoConfig( vCfg );
+    return pW;
+}
+
+static ABC_INT64_T Sasimi_ParseMaxErrDist64( const char * pStr )
+{
+    // 注意：这里只用于候选阶段快速剪枝，最终正确性由 SAT miter 保证
+    // 超大值会饱和到 INT64_MAX，避免解析失败导致错剪
+    unsigned long long v = 0ULL;
+    char * endp = NULL;
+    if ( pStr == NULL || *pStr == '\0' ) return 0;
+
+    if ( pStr[0] == '0' && (pStr[1] == 'x' || pStr[1] == 'X') )
+        v = strtoull( pStr + 2, &endp, 16 );
+    else
+        v = strtoull( pStr, &endp, 10 );
+
+    if ( endp == NULL || *endp != '\0' ) return (ABC_INT64_T)0x7fffffffffffffffLL;
+    if ( v > (unsigned long long)0x7fffffffffffffffLL ) return (ABC_INT64_T)0x7fffffffffffffffLL;
+    return (ABC_INT64_T)v;
+}
+
+// 预计算每个 pattern 的 Base Error（HD或ED）
+// 返回长度 nPatterns 的数组
+static ABC_INT64_T * Sasimi_PrecomputePatternBaseErrorsAny(
+    Abc_Ntk_t * pNtk,
+    Vec_Ptr_t * vSortedPosInput,
+    Vec_Ptr_t * vSimInfo,
+    Vec_Ptr_t * vGoldPosVals,
+    int nWords,
+    int nPatterns,
+    int fUseErrorDistance,
+    ABC_INT64_T * pMaskIdxWeights
+)
+{
+    int i, w, b;
+    Abc_Obj_t * pPo;
+    int nPos = Vec_PtrSize(vSortedPosInput);
+    ABC_INT64_T * pBase = ABC_ALLOC( ABC_INT64_T, nPatterns );
+    if ( !pBase ) return NULL;
+    for ( i = 0; i < nPatterns; i++ ) pBase[i] = 0;
+
+    Vec_PtrForEachEntry( Abc_Obj_t *, vSortedPosInput, pPo, i ) {
+        unsigned * pSim  = (unsigned *)Vec_PtrEntry( vSimInfo, Abc_ObjId(pPo) );
+        unsigned * pGold = (unsigned *)Vec_PtrEntry( vGoldPosVals, i );
+        ABC_INT64_T wgt = (fUseErrorDistance ? pMaskIdxWeights[i] : 1);
+
+        for ( w = 0; w < nWords; w++ ) {
+            unsigned diff = pSim[w] ^ pGold[w];
+            if ( diff == 0 ) continue;
+            for ( b = 0; b < 32; b++ ) {
+                int patIdx = w * 32 + b;
+                if ( patIdx >= nPatterns ) break;
+                if ( (diff >> b) & 1 ) {
+                    ABC_INT64_T nv = pBase[patIdx] + wgt;
+                    pBase[patIdx] = (nv < pBase[patIdx]) ? (ABC_INT64_T)0x7fffffffffffffffLL : nv;
+                }
+            }
+        }
+    }
+
+    // 防御：如果PO数为0，仍返回全0
+    (void)nPos;
+    return pBase;
 }
 
 // ===========================================================================
@@ -58633,6 +58599,304 @@ void Sasimi_MarkValidLogic( Abc_Ntk_t * pNtk ) {
  * @param pParams   算法参数 (Pattern数, 误差阈值, TopK 等)
  * @return Vec_Ptr_t* 包含 (Sasimi_Cand_t *) 的候选列表
  */
+// static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pNtkGold, Sasimi_Params_t * pParams ) {
+//     // ===========================================================================
+//     // 变量声明
+//     // ===========================================================================
+//     int nWords, nValidTargets, nMaxLacPerTarget;
+//     int i, k, w, b, gain, cost, nLocalFound;
+//     int fComplT, fComplS;
+//     int level_diff;
+    
+//     // 误差统计变量
+//     int maxHdDir, totalHdDir;
+//     int maxHdInv, totalHdInv;
+//     int bestType, bestErr;
+//     // 指针
+//     Sasimi_Odc_t * pOdc = NULL;
+//     unsigned * pSimT = NULL; 
+//     unsigned * pSimS = NULL;
+//     unsigned * pSrc = NULL;
+//     unsigned * pDst = NULL;
+//     unsigned * pMask = NULL;
+
+//     Vec_Ptr_t * vPseudoPos      = NULL;
+//     Vec_Ptr_t * vFanoutCounts   = NULL;
+//     Vec_Ptr_t * vSortedPosInput = NULL;
+//     Vec_Ptr_t * vSortedPosGold  = NULL;
+//     Vec_Ptr_t * vSimGold        = NULL;
+//     Vec_Ptr_t * vGoldPosVals    = NULL;
+//     Vec_Ptr_t * vSimInfo        = NULL;
+//     Vec_Ptr_t * vTopoNodes      = NULL;
+//     Vec_Ptr_t * vCands          = NULL;
+    
+//     Abc_Obj_t * pObj, * pPoTarg, * pPoSub, * pPoGold;
+//     Abc_Obj_t * pTargDriver, * pSubDriver, * pDr;
+    
+//     int * pCounts = NULL;
+//     void * pData = NULL;
+
+//     // 初始化
+//     Abc_NtkLevel( pNtk );
+//     nWords = Abc_BitWordNum( pParams->nPatterns );
+//     nMaxLacPerTarget = 1000;
+//     nValidTargets = 0;
+
+//     // ===========================================================================
+//     // 1. 收集 Pseudo-PO
+//     // ===========================================================================
+//     vPseudoPos = Vec_PtrAlloc( Abc_NtkPoNum(pNtk) );
+//     Abc_NtkForEachPo( pNtk, pObj, i ) {
+//         if ( Sasimi_IsPseudoPo(pObj) ) Vec_PtrPush( vPseudoPos, pObj );
+//     }
+//     if ( Vec_PtrSize(vPseudoPos) == 0 ) {
+//         printf("Warning: No Pseudo-POs found.\n");
+//         Vec_PtrFree( vPseudoPos ); return Vec_PtrAlloc(0);
+//     }
+
+//     // ===========================================================================
+//     // 2. 预算计算 (Budgeting)
+//     // ===========================================================================
+//     Vec_PtrForEachEntry( Abc_Obj_t *, vPseudoPos, pPoTarg, i ) {
+//         if( Abc_ObjFaninNum(pPoTarg) == 0 ) continue;
+//         if( strncmp(Abc_ObjName(pPoTarg), "rc", 2) != 0 ) continue;
+//         nValidTargets++;
+//     }
+//     if ( pParams->nTopK > 0 && nValidTargets > 0 ) {
+//         nMaxLacPerTarget = 10000 / nValidTargets;
+//         if ( nMaxLacPerTarget < 1 ) nMaxLacPerTarget = 1; 
+//     }
+
+//     // ===========================================================================
+//     // 3. MFFC 计数
+//     // ===========================================================================
+//     Sasimi_MarkValidLogic( pNtk );
+//     vFanoutCounts = Vec_PtrStart( Abc_NtkObjNumMax(pNtk) ); 
+//     pCounts = ABC_ALLOC( int, Abc_NtkObjNumMax(pNtk) );
+//     Abc_NtkForEachObj( pNtk, pObj, i ) {
+//         int nRealFanouts = 0;
+//         if ( Abc_ObjFanoutNum(pObj) > 0 ) {
+//             Abc_Obj_t * pFanout;
+//             Abc_ObjForEachFanout( pObj, pFanout, k ) {
+//                 if ( Sasimi_IsPseudoPo(pFanout) ) continue; 
+//                 if ( !pFanout->fMarkA ) continue; // 核心修改：忽略幽灵逻辑的引用
+//                 nRealFanouts++;
+//             }
+//         }
+//         pCounts[i] = nRealFanouts; 
+//         Vec_PtrWriteEntry( vFanoutCounts, i, &(pCounts[i]) );
+//     }
+
+//     // ===========================================================================
+//     // 4. PO 对齐检查
+//     // ===========================================================================
+//     vSortedPosInput = Abc_NtkCollectAndSortValidPos( pNtk );
+//     vSortedPosGold  = Abc_NtkCollectAndSortValidPos( pNtkGold );
+//     if ( Vec_PtrSize(vSortedPosInput) != Vec_PtrSize(vSortedPosGold) ) {
+//         printf("Error: Mismatch in valid PO count (Input: %d, Gold: %d).\n", 
+//                Vec_PtrSize(vSortedPosInput), Vec_PtrSize(vSortedPosGold));
+//         Vec_PtrFree(vSortedPosInput); Vec_PtrFree(vSortedPosGold);
+//         ABC_FREE(pCounts); Vec_PtrFree(vFanoutCounts); Vec_PtrFree(vPseudoPos);
+//         return Vec_PtrAlloc(0); 
+//     }
+//     // debug print vSortedPosInput and vSortedPosGold
+//     for ( i = 0; i < Vec_PtrSize(vSortedPosInput); i++ ) {
+//         Abc_Obj_t * pPoIn  = (Abc_Obj_t *)Vec_PtrEntry( vSortedPosInput, i );
+//         Abc_Obj_t * pPoGo  = (Abc_Obj_t *)Vec_PtrEntry( vSortedPosGold, i );
+//         if ( strcmp(Abc_ObjName(pPoIn), Abc_ObjName(pPoGo)) != 0 ) {
+//             Vec_PtrFree(vSortedPosInput); Vec_PtrFree(vSortedPosGold);
+//             ABC_FREE(pCounts); Vec_PtrFree(vFanoutCounts); Vec_PtrFree(vPseudoPos);
+//             assert(0); 
+//         }
+//     }
+
+//     // ===========================================================================
+//     // 5. 仿真数据准备
+//     // ===========================================================================
+//     // 5.1 Golden 仿真
+//     unsigned seed = (unsigned)time(NULL);
+//     vSimGold = Sasimi_RunRandomSim( pNtkGold, pParams, seed );
+//     vGoldPosVals = Vec_PtrAlloc( Vec_PtrSize(vSortedPosGold) );
+//     Vec_PtrForEachEntry( Abc_Obj_t *, vSortedPosGold, pPoGold, i ) {
+//         pSrc = (unsigned*)Vec_PtrEntry(vSimGold, Abc_ObjId(pPoGold));
+//         pDst = ABC_ALLOC( unsigned, nWords );
+//         memcpy( pDst, pSrc, sizeof(unsigned) * nWords );
+//         Vec_PtrPush( vGoldPosVals, pDst );
+//     }
+//     Vec_PtrForEachEntry( void *, vSimGold, pData, i ) ABC_FREE( pData );
+//     Vec_PtrFree( vSimGold );
+//     Vec_PtrFree( vSortedPosGold ); 
+//     // 5.2 Target 仿真 & 拓扑
+//     vSimInfo = Sasimi_RunRandomSim( pNtk, pParams , seed);
+//     vTopoNodes = Abc_NtkDfs( pNtk, 0 ); 
+//     // for calculate ODC
+//     Vec_PtrForEachEntry( Abc_Obj_t *, vTopoNodes, pObj, i ) pObj->iTemp = i;
+
+//     // 预计算每个 Pattern 的基准误差 (Max Error Mode)
+//     // pPatternBaseErrors[k] = 第 k 个 Pattern 下原始网表的错误 PO 数量
+//     int * pPatternBaseErrors = Sasimi_PrecomputePatternBaseErrors( 
+//         pNtk, vSortedPosInput, vSimInfo, vGoldPosVals, nWords, pParams->nPatterns 
+//     );
+
+//     // ===========================================================================
+//     // 6. 候选查找 (Double Loop)
+//     // ===========================================================================
+//     void * pProgress = NULL;
+//     pProgress = Extra_ProgressBarStart( stdout, Vec_PtrSize(vPseudoPos) );
+//     vCands = Vec_PtrAlloc( 1000 );
+//     Vec_PtrForEachEntry( Abc_Obj_t *, vPseudoPos, pPoTarg, i ) {
+//         Extra_ProgressBarUpdate( pProgress, i, NULL );
+//         // --- 6.1 Target 过滤 ---
+//         if(Abc_ObjFaninNum(pPoTarg) == 0) continue;
+//         if(strncmp(Abc_ObjName(pPoTarg), "rc", 2) != 0) continue;
+
+//         pTargDriver = Abc_ObjFanin0(pPoTarg);
+//         gain = Sasimi_CalculateGain( pNtk, pTargDriver, vFanoutCounts );
+//         if ( gain < pParams->nMinGain ) continue;
+
+//         // --- 6.2 ODC 计算 ---
+//         pOdc = Sasimi_ComputeGlobalErrorMasks_Full( 
+//               pNtk, pTargDriver, vSimInfo, nWords, vTopoNodes, vGoldPosVals, vSortedPosInput 
+//         );
+        
+//         // --- 6.3 遍历 Substitute ---
+//         nLocalFound = 0;
+//         Vec_PtrForEachEntry( Abc_Obj_t *, vPseudoPos, pPoSub, k ) {
+//             if ( nLocalFound >= nMaxLacPerTarget ) break; 
+//             if ( Abc_ObjFaninNum(pPoSub)==0 ) continue;
+//             pSubDriver = Abc_ObjFanin0(pPoSub);
+//             if ( pTargDriver == pSubDriver ) continue;
+            
+//             // Level 剪枝
+//             level_diff = Abc_ObjLevel(pTargDriver) - Abc_ObjLevel(pSubDriver);
+//             if (level_diff < 0) continue;
+
+//             // --- 6.4 误差计算 (Worst-Case Error Calculation) ---
+//             fComplT = Abc_ObjFaninC0(pPoTarg);
+//             fComplS = Abc_ObjFaninC0(pPoSub);
+//             pSimT = (unsigned*)Vec_PtrEntry( vSimInfo, Abc_ObjId(pTargDriver) );
+//             pSimS = (unsigned*)Vec_PtrEntry( vSimInfo, Abc_ObjId(pSubDriver) );
+            
+//             // 记录该候选在所有 Pattern 中出现过的“最大错误数” (用于打分)
+//             int worstErrorDir = 0;
+//             int worstErrorInv = 0;
+            
+//             // 剪枝标记：只要有一个 Pattern 超过 nMaxError，该方向就无效
+//             int pruneDir = 0;
+//             int pruneInv = 0;
+
+//             for ( w = 0; w < nWords; w++ ) {
+//                 unsigned valT = fComplT ? ~pSimT[w] : pSimT[w];
+//                 unsigned valS = fComplS ? ~pSimS[w] : pSimS[w];
+//                 unsigned diffDir = valT ^ valS; 
+//                 unsigned diffInv = valT ^ ~valS; 
+//                 for ( b = 0; b < 32; b++ ) {
+//                     int patIdx = w * 32 + b;
+//                     if ( patIdx >= pParams->nPatterns ) break;
+//                     int flipDir = (diffDir >> b) & 1;
+//                     int flipInv = (diffInv >> b) & 1;
+//                     // 计算 Delta (仅当发生翻转时)
+//                     int deltaDir = 0;
+//                     int deltaInv = 0;
+//                     // 遍历所有 Real PO 的 Mask
+//                     int m;
+//                     for ( m = 0; m < Vec_PtrSize(pOdc->vBaseMasks); m++ ) {
+//                         unsigned * pFlipMask = (unsigned *)Vec_PtrEntry(pOdc->vFlipMasks, m);
+//                         unsigned * pBaseMask = (unsigned *)Vec_PtrEntry(pOdc->vBaseMasks, m);
+//                         // 取出第 m 个 PO 在当前 Pattern 下的误差状态
+//                         int errFlip = (pFlipMask[w] >> b) & 1;
+//                         int errBase = (pBaseMask[w] >> b) & 1;
+//                         int change = errFlip - errBase; // +1, 0, -1
+//                         if ( flipDir ) deltaDir += change;
+//                         if ( flipInv ) deltaInv += change;
+//                     }
+//                     // 计算当前 Pattern 的最终错误数
+//                     // Current = Base + Delta
+//                     int curErrDir = pPatternBaseErrors[patIdx] + deltaDir;
+//                     int curErrInv = pPatternBaseErrors[patIdx] + deltaInv;
+
+//                     // 更新状态
+//                     if ( !pruneDir ) {
+//                         if ( curErrDir > pParams->nMaxError ) pruneDir = 1;
+//                         else if ( curErrDir > worstErrorDir ) worstErrorDir = curErrDir;
+//                     }
+//                     if ( !pruneInv ) {
+//                         if ( curErrInv > pParams->nMaxError ) pruneInv = 1;
+//                         else if ( curErrInv > worstErrorInv ) worstErrorInv = curErrInv;
+//                     }
+
+//                     if ( pruneDir && pruneInv ) goto NEXT_CAND;
+//                 }
+//             }
+//             NEXT_CAND: ;
+
+//             // --- 6.5 择优 (基于 Worst-Case Error 和 Gain) ---
+//             bestType = -1; 
+//             bestErr = 999999;
+//             if ( !pruneDir ) { 
+//                 bestType = 2; 
+//                 bestErr = worstErrorDir; 
+//             }
+//             if ( !pruneInv ) { 
+//                 if ( bestType == -1 || worstErrorInv < bestErr ) {
+//                     bestType = 3; 
+//                     bestErr = worstErrorInv; 
+//                 }
+//             }
+//             if ( bestType != -1 ) {
+//                 // pPoSub的名字以rc开头，cost为0
+//                 //         如果以fc开头，cost为从pPoSub的driven开始的fc锥大小    
+//                 cost = Sasimi_CalculateCost( pNtk, pSubDriver );
+//                 Sasimi_Cand_t * pCand = ABC_ALLOC( Sasimi_Cand_t, 1 );
+//                 pCand->pTarg = pPoTarg; 
+//                 pCand->pSub  = pPoSub;
+//                 pCand->Type  = bestType;
+//                 pCand->Gain  = gain - cost;
+//                 pCand->ErrorVal = bestErr; 
+//                 pCand->Score = (double)gain / (double)(bestErr + 1);
+//                 Vec_PtrPush( vCands, pCand );
+//                 nLocalFound++;
+//             }
+//         } // End Substitute Loop
+        
+//         Sasimi_OdcFree( pOdc ); 
+//     } // End Target Loop
+
+//     // [进度条] 停止
+//     Extra_ProgressBarStop( pProgress );
+//     // print found lac
+//     printf("Info: Found %d Raw SASIMI candidates.\n", Vec_PtrSize(vCands));
+
+//     // ===========================================================================
+//     // 7. 收尾
+//     // ===========================================================================
+//     if ( Vec_PtrSize(vCands) > 0 ) {
+//         qsort( Vec_PtrArray(vCands), Vec_PtrSize(vCands), sizeof(void*), Sasimi_CompareCand );
+//         if ( pParams->nTopK != -1 && Vec_PtrSize(vCands) > pParams->nTopK ) {
+//              for ( i = pParams->nTopK; i < Vec_PtrSize(vCands); i++ )
+//                 ABC_FREE( Vec_PtrArray(vCands)[i] );
+//             Vec_PtrShrink( vCands, pParams->nTopK );
+//         }
+//     }
+
+//     // 释放资源
+//     ABC_FREE( pPatternBaseErrors );
+//     ABC_FREE( pCounts );
+//     Vec_PtrFree( vFanoutCounts );
+//     Vec_PtrFree( vPseudoPos );
+//     Vec_PtrFree( vTopoNodes );
+    
+//     Vec_PtrForEachEntry( void *, vSimInfo, pData, i ) ABC_FREE( pData );
+//     Vec_PtrFree( vSimInfo );
+    
+//     Vec_PtrForEachEntry( void *, vGoldPosVals, pData, i ) ABC_FREE( pData );
+//     Vec_PtrFree( vGoldPosVals );
+    
+//     Vec_PtrFree( vSortedPosInput );
+    
+//     return vCands;
+// }
+
 static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pNtkGold, Sasimi_Params_t * pParams ) {
     // ===========================================================================
     // 变量声明
@@ -58641,18 +58905,16 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
     int i, k, w, b, gain, cost, nLocalFound;
     int fComplT, fComplS;
     int level_diff;
-    
-    // 误差统计变量
-    int maxHdDir, totalHdDir;
-    int maxHdInv, totalHdInv;
-    int bestType, bestErr;
+
+    int bestType;
+    ABC_INT64_T bestErr64;
+
     // 指针
     Sasimi_Odc_t * pOdc = NULL;
     unsigned * pSimT = NULL; 
     unsigned * pSimS = NULL;
     unsigned * pSrc = NULL;
     unsigned * pDst = NULL;
-    unsigned * pMask = NULL;
 
     Vec_Ptr_t * vPseudoPos      = NULL;
     Vec_Ptr_t * vFanoutCounts   = NULL;
@@ -58663,12 +58925,20 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
     Vec_Ptr_t * vSimInfo        = NULL;
     Vec_Ptr_t * vTopoNodes      = NULL;
     Vec_Ptr_t * vCands          = NULL;
-    
+
     Abc_Obj_t * pObj, * pPoTarg, * pPoSub, * pPoGold;
-    Abc_Obj_t * pTargDriver, * pSubDriver, * pDr;
-    
+    Abc_Obj_t * pTargDriver, * pSubDriver;
+
     int * pCounts = NULL;
     void * pData = NULL;
+
+    // 新增：ED模式参数
+    int fUseED = (pParams->fUseErrorDistance != 0);
+    ABC_INT64_T nErrLimit = fUseED
+        ? Sasimi_ParseMaxErrDist64( pParams->pMaxErrorDistStr )
+        : (ABC_INT64_T)pParams->nMaxError;
+    ABC_INT64_T * pMaskIdxWeights = NULL;
+    ABC_INT64_T * pPatternBaseErrors = NULL;
 
     // 初始化
     Abc_NtkLevel( pNtk );
@@ -58713,7 +58983,7 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
             Abc_Obj_t * pFanout;
             Abc_ObjForEachFanout( pObj, pFanout, k ) {
                 if ( Sasimi_IsPseudoPo(pFanout) ) continue; 
-                if ( !pFanout->fMarkA ) continue; // 核心修改：忽略幽灵逻辑的引用
+                if ( !pFanout->fMarkA ) continue;
                 nRealFanouts++;
             }
         }
@@ -58733,7 +59003,6 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
         ABC_FREE(pCounts); Vec_PtrFree(vFanoutCounts); Vec_PtrFree(vPseudoPos);
         return Vec_PtrAlloc(0); 
     }
-    // debug print vSortedPosInput and vSortedPosGold
     for ( i = 0; i < Vec_PtrSize(vSortedPosInput); i++ ) {
         Abc_Obj_t * pPoIn  = (Abc_Obj_t *)Vec_PtrEntry( vSortedPosInput, i );
         Abc_Obj_t * pPoGo  = (Abc_Obj_t *)Vec_PtrEntry( vSortedPosGold, i );
@@ -58744,10 +59013,16 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
         }
     }
 
+    // ED模式：为每个“mask下标”准备权重
+    pMaskIdxWeights = Sasimi_BuildMaskIdxWeights( vSortedPosInput, pParams->pPoConfigFile );
+    if ( !pMaskIdxWeights ) {
+        pMaskIdxWeights = ABC_ALLOC( ABC_INT64_T, Vec_PtrSize(vSortedPosInput) );
+        for ( i = 0; i < Vec_PtrSize(vSortedPosInput); i++ ) pMaskIdxWeights[i] = (fUseED ? 0 : 1);
+    }
+
     // ===========================================================================
     // 5. 仿真数据准备
     // ===========================================================================
-    // 5.1 Golden 仿真
     unsigned seed = (unsigned)time(NULL);
     vSimGold = Sasimi_RunRandomSim( pNtkGold, pParams, seed );
     vGoldPosVals = Vec_PtrAlloc( Vec_PtrSize(vSortedPosGold) );
@@ -58760,16 +59035,15 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
     Vec_PtrForEachEntry( void *, vSimGold, pData, i ) ABC_FREE( pData );
     Vec_PtrFree( vSimGold );
     Vec_PtrFree( vSortedPosGold ); 
-    // 5.2 Target 仿真 & 拓扑
+
     vSimInfo = Sasimi_RunRandomSim( pNtk, pParams , seed);
     vTopoNodes = Abc_NtkDfs( pNtk, 0 ); 
-    // for calculate ODC
     Vec_PtrForEachEntry( Abc_Obj_t *, vTopoNodes, pObj, i ) pObj->iTemp = i;
 
-    // 预计算每个 Pattern 的基准误差 (Max Error Mode)
-    // pPatternBaseErrors[k] = 第 k 个 Pattern 下原始网表的错误 PO 数量
-    int * pPatternBaseErrors = Sasimi_PrecomputePatternBaseErrors( 
-        pNtk, vSortedPosInput, vSimInfo, vGoldPosVals, nWords, pParams->nPatterns 
+    // Base error: HD/ED 二选一
+    pPatternBaseErrors = Sasimi_PrecomputePatternBaseErrorsAny(
+        pNtk, vSortedPosInput, vSimInfo, vGoldPosVals, nWords, pParams->nPatterns,
+        fUseED, pMaskIdxWeights
     );
 
     // ===========================================================================
@@ -58778,9 +59052,9 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
     void * pProgress = NULL;
     pProgress = Extra_ProgressBarStart( stdout, Vec_PtrSize(vPseudoPos) );
     vCands = Vec_PtrAlloc( 1000 );
+
     Vec_PtrForEachEntry( Abc_Obj_t *, vPseudoPos, pPoTarg, i ) {
         Extra_ProgressBarUpdate( pProgress, i, NULL );
-        // --- 6.1 Target 过滤 ---
         if(Abc_ObjFaninNum(pPoTarg) == 0) continue;
         if(strncmp(Abc_ObjName(pPoTarg), "rc", 2) != 0) continue;
 
@@ -58788,34 +59062,27 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
         gain = Sasimi_CalculateGain( pNtk, pTargDriver, vFanoutCounts );
         if ( gain < pParams->nMinGain ) continue;
 
-        // --- 6.2 ODC 计算 ---
         pOdc = Sasimi_ComputeGlobalErrorMasks_Full( 
               pNtk, pTargDriver, vSimInfo, nWords, vTopoNodes, vGoldPosVals, vSortedPosInput 
         );
-        
-        // --- 6.3 遍历 Substitute ---
+
         nLocalFound = 0;
         Vec_PtrForEachEntry( Abc_Obj_t *, vPseudoPos, pPoSub, k ) {
             if ( nLocalFound >= nMaxLacPerTarget ) break; 
             if ( Abc_ObjFaninNum(pPoSub)==0 ) continue;
             pSubDriver = Abc_ObjFanin0(pPoSub);
             if ( pTargDriver == pSubDriver ) continue;
-            
-            // Level 剪枝
+
             level_diff = Abc_ObjLevel(pTargDriver) - Abc_ObjLevel(pSubDriver);
             if (level_diff < 0) continue;
 
-            // --- 6.4 误差计算 (Worst-Case Error Calculation) ---
             fComplT = Abc_ObjFaninC0(pPoTarg);
             fComplS = Abc_ObjFaninC0(pPoSub);
             pSimT = (unsigned*)Vec_PtrEntry( vSimInfo, Abc_ObjId(pTargDriver) );
             pSimS = (unsigned*)Vec_PtrEntry( vSimInfo, Abc_ObjId(pSubDriver) );
-            
-            // 记录该候选在所有 Pattern 中出现过的“最大错误数” (用于打分)
-            int worstErrorDir = 0;
-            int worstErrorInv = 0;
-            
-            // 剪枝标记：只要有一个 Pattern 超过 nMaxError，该方向就无效
+
+            ABC_INT64_T worstErrorDir = 0;
+            ABC_INT64_T worstErrorInv = 0;
             int pruneDir = 0;
             int pruneInv = 0;
 
@@ -58824,81 +59091,91 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
                 unsigned valS = fComplS ? ~pSimS[w] : pSimS[w];
                 unsigned diffDir = valT ^ valS; 
                 unsigned diffInv = valT ^ ~valS; 
+
                 for ( b = 0; b < 32; b++ ) {
                     int patIdx = w * 32 + b;
                     if ( patIdx >= pParams->nPatterns ) break;
+
                     int flipDir = (diffDir >> b) & 1;
                     int flipInv = (diffInv >> b) & 1;
-                    // 计算 Delta (仅当发生翻转时)
-                    int deltaDir = 0;
-                    int deltaInv = 0;
-                    // 遍历所有 Real PO 的 Mask
-                    int m;
-                    for ( m = 0; m < Vec_PtrSize(pOdc->vBaseMasks); m++ ) {
-                        unsigned * pFlipMask = (unsigned *)Vec_PtrEntry(pOdc->vFlipMasks, m);
-                        unsigned * pBaseMask = (unsigned *)Vec_PtrEntry(pOdc->vBaseMasks, m);
-                        // 取出第 m 个 PO 在当前 Pattern 下的误差状态
-                        int errFlip = (pFlipMask[w] >> b) & 1;
-                        int errBase = (pBaseMask[w] >> b) & 1;
-                        int change = errFlip - errBase; // +1, 0, -1
-                        if ( flipDir ) deltaDir += change;
-                        if ( flipInv ) deltaInv += change;
-                    }
-                    // 计算当前 Pattern 的最终错误数
-                    // Current = Base + Delta
-                    int curErrDir = pPatternBaseErrors[patIdx] + deltaDir;
-                    int curErrInv = pPatternBaseErrors[patIdx] + deltaInv;
 
-                    // 更新状态
-                    if ( !pruneDir ) {
-                        if ( curErrDir > pParams->nMaxError ) pruneDir = 1;
-                        else if ( curErrDir > worstErrorDir ) worstErrorDir = curErrDir;
-                    }
-                    if ( !pruneInv ) {
-                        if ( curErrInv > pParams->nMaxError ) pruneInv = 1;
-                        else if ( curErrInv > worstErrorInv ) worstErrorInv = curErrInv;
+                    ABC_INT64_T deltaDir = 0;
+                    ABC_INT64_T deltaInv = 0;
+
+                    if ( flipDir || flipInv ) {
+                        int m;
+                        for ( m = 0; m < Vec_PtrSize(pOdc->vBaseMasks); m++ ) {
+                            unsigned * pFlipMask = (unsigned *)Vec_PtrEntry(pOdc->vFlipMasks, m);
+                            unsigned * pBaseMask = (unsigned *)Vec_PtrEntry(pOdc->vBaseMasks, m);
+                            int errFlip = (pFlipMask[w] >> b) & 1;
+                            int errBase = (pBaseMask[w] >> b) & 1;
+                            int change = errFlip - errBase; // +1/0/-1
+
+                            if ( change == 0 ) continue;
+                            if ( fUseED ) {
+                                ABC_INT64_T ww = pMaskIdxWeights[m];
+                                if ( flipDir ) deltaDir += (change > 0 ? ww : -ww);
+                                if ( flipInv ) deltaInv += (change > 0 ? ww : -ww);
+                            } else {
+                                if ( flipDir ) deltaDir += change;
+                                if ( flipInv ) deltaInv += change;
+                            }
+                        }
                     }
 
-                    if ( pruneDir && pruneInv ) goto NEXT_CAND;
+                    {
+                        ABC_INT64_T curErrDir = pPatternBaseErrors[patIdx] + deltaDir;
+                        ABC_INT64_T curErrInv = pPatternBaseErrors[patIdx] + deltaInv;
+
+                        if ( !pruneDir ) {
+                            if ( curErrDir > nErrLimit ) pruneDir = 1;
+                            else if ( curErrDir > worstErrorDir ) worstErrorDir = curErrDir;
+                        }
+                        if ( !pruneInv ) {
+                            if ( curErrInv > nErrLimit ) pruneInv = 1;
+                            else if ( curErrInv > worstErrorInv ) worstErrorInv = curErrInv;
+                        }
+                    }
+
+                    if ( pruneDir && pruneInv ) goto NEXT_CAND_FIND;
                 }
             }
-            NEXT_CAND: ;
 
-            // --- 6.5 择优 (基于 Worst-Case Error 和 Gain) ---
+            NEXT_CAND_FIND: ;
             bestType = -1; 
-            bestErr = 999999;
-            if ( !pruneDir ) { 
-                bestType = 2; 
-                bestErr = worstErrorDir; 
-            }
-            if ( !pruneInv ) { 
-                if ( bestType == -1 || worstErrorInv < bestErr ) {
-                    bestType = 3; 
-                    bestErr = worstErrorInv; 
+            bestErr64 = (ABC_INT64_T)0x7fffffffffffffffLL;
+
+            if ( !pruneDir ) { bestType = 2; bestErr64 = worstErrorDir; }
+            if ( !pruneInv ) {
+                if ( bestType == -1 || worstErrorInv < bestErr64 ) {
+                    bestType = 3;
+                    bestErr64 = worstErrorInv;
                 }
             }
+
             if ( bestType != -1 ) {
-                // pPoSub的名字以rc开头，cost为0
-                //         如果以fc开头，cost为从pPoSub的driven开始的fc锥大小    
+                int bestErrInt;
+                if ( bestErr64 > 0x7fffffffLL ) bestErrInt = 0x7fffffff;
+                else if ( bestErr64 < 0 ) bestErrInt = 0;
+                else bestErrInt = (int)bestErr64;
+
                 cost = Sasimi_CalculateCost( pNtk, pSubDriver );
                 Sasimi_Cand_t * pCand = ABC_ALLOC( Sasimi_Cand_t, 1 );
                 pCand->pTarg = pPoTarg; 
                 pCand->pSub  = pPoSub;
                 pCand->Type  = bestType;
                 pCand->Gain  = gain - cost;
-                pCand->ErrorVal = bestErr; 
-                pCand->Score = (double)gain / (double)(bestErr + 1);
+                pCand->ErrorVal = bestErrInt;
+                pCand->Score = (double)gain / (double)(bestErrInt + 1);
                 Vec_PtrPush( vCands, pCand );
                 nLocalFound++;
             }
-        } // End Substitute Loop
-        
-        Sasimi_OdcFree( pOdc ); 
-    } // End Target Loop
+        }
 
-    // [进度条] 停止
+        Sasimi_OdcFree( pOdc ); 
+    }
+
     Extra_ProgressBarStop( pProgress );
-    // print found lac
     printf("Info: Found %d Raw SASIMI candidates.\n", Vec_PtrSize(vCands));
 
     // ===========================================================================
@@ -58913,45 +59190,319 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
         }
     }
 
-    // 释放资源
     ABC_FREE( pPatternBaseErrors );
+    ABC_FREE( pMaskIdxWeights );
     ABC_FREE( pCounts );
     Vec_PtrFree( vFanoutCounts );
     Vec_PtrFree( vPseudoPos );
     Vec_PtrFree( vTopoNodes );
-    
+
     Vec_PtrForEachEntry( void *, vSimInfo, pData, i ) ABC_FREE( pData );
     Vec_PtrFree( vSimInfo );
-    
+
     Vec_PtrForEachEntry( void *, vGoldPosVals, pData, i ) ABC_FREE( pData );
     Vec_PtrFree( vGoldPosVals );
-    
+
     Vec_PtrFree( vSortedPosInput );
-    
+
     return vCands;
 }
-
-// 定义一个简单的结构体来暂存 substitute 信息
-typedef struct Sasimi_RawCand_t_ {
-    Abc_Obj_t * pObj;
-    int Gain;
-} Sasimi_RawCand_t;
 
 /**
  * @brief 从外部文件加载候选，按 Target 分组以复用 ODC 计算结果
  */
+// static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pNtkGold, Sasimi_Params_t * pParams, char * pFileNameCands ) {
+//     FILE * pFile;
+//     char Buffer[1000];
+//     char NameA[500], NameB[500];
+//     int EstGain;
+    
+//     // 变量声明
+//     int nWords, i, k, w, b;
+//     int fComplT, fComplS;
+//     int maxHdDir, totalHdDir, maxHdInv, totalHdInv;
+//     int bestType, bestErr;
+    
+//     Sasimi_Odc_t * pOdc = NULL;
+//     unsigned * pSimT = NULL; 
+//     unsigned * pSimS = NULL;
+//     unsigned * pSrc = NULL;
+//     unsigned * pDst = NULL;
+
+//     Vec_Ptr_t * vSortedPosInput = NULL;
+//     Vec_Ptr_t * vSortedPosGold  = NULL;
+//     Vec_Ptr_t * vSimGold        = NULL;
+//     Vec_Ptr_t * vGoldPosVals    = NULL;
+//     Vec_Ptr_t * vSimInfo        = NULL;
+//     Vec_Ptr_t * vTopoNodes      = NULL;
+//     Vec_Ptr_t * vCands          = Vec_PtrAlloc( 1000 );
+    
+//     Abc_Obj_t * pObj, * pPoTarg, * pPoSub, * pPoGold;
+//     Abc_Obj_t * pTargDriver, * pSubDriver;
+//     void * pData = NULL;
+
+//     // =======================================================================
+//     // 0. 建立 Name -> PO Object 的哈希映射
+//     // =======================================================================
+//     st__table * tName2Po = st__init_table(strcmp, st__strhash);
+//     Abc_NtkForEachPo( pNtk, pObj, i ) {
+//         st__insert( tName2Po, Abc_ObjName(pObj), (char *)pObj );
+//     }
+
+//     // 1. 初始化仿真环境 (保持不变)
+//     Abc_NtkLevel( pNtk );
+//     nWords = Abc_BitWordNum( pParams->nPatterns );
+
+//     // 1.1 PO 对齐检查
+//     vSortedPosInput = Abc_NtkCollectAndSortValidPos( pNtk );
+//     vSortedPosGold  = Abc_NtkCollectAndSortValidPos( pNtkGold );
+//     if ( Vec_PtrSize(vSortedPosInput) != Vec_PtrSize(vSortedPosGold) ) {
+//         printf("Error: Mismatch in valid PO count.\n");
+//         st__free_table( tName2Po );
+//         return Vec_PtrAlloc(0);
+//     }
+    
+//     // 1.2 Golden 仿真
+//     unsigned seed = (unsigned)time(NULL);
+//     vSimGold = Sasimi_RunRandomSim( pNtkGold, pParams, seed );
+//     vGoldPosVals = Vec_PtrAlloc( Vec_PtrSize(vSortedPosGold) );
+//     Vec_PtrForEachEntry( Abc_Obj_t *, vSortedPosGold, pPoGold, i ) {
+//         pSrc = (unsigned*)Vec_PtrEntry(vSimGold, Abc_ObjId(pPoGold));
+//         pDst = ABC_ALLOC( unsigned, nWords );
+//         memcpy( pDst, pSrc, sizeof(unsigned) * nWords );
+//         Vec_PtrPush( vGoldPosVals, pDst );
+//     }
+//     Vec_PtrForEachEntry( void *, vSimGold, pData, i ) ABC_FREE( pData );
+//     Vec_PtrFree( vSimGold );
+//     Vec_PtrFree( vSortedPosGold ); 
+
+//     // 1.3 Target 仿真 & 拓扑
+//     vSimInfo = Sasimi_RunRandomSim( pNtk, pParams, seed );
+//     vTopoNodes = Abc_NtkDfs( pNtk, 0 ); 
+//     Vec_PtrForEachEntry( Abc_Obj_t *, vTopoNodes, pObj, i ) pObj->iTemp = i;
+
+//     // =======================================================================
+//     // 2. 读取文件并按 Target 分组 (Grouping)
+//     // =======================================================================
+//     pFile = fopen( pFileNameCands, "r" );
+//     if ( pFile == NULL ) {
+//         printf("Error: Cannot open candidate file %s\n", pFileNameCands);
+//         st__free_table( tName2Po );
+//         return vCands;
+//     }
+
+//     // 创建桶数组：索引为 ObjID，内容为 Vec_Ptr_t (存放 Sasimi_RawCand_t)
+//     int nObjMax = Abc_NtkObjNumMax(pNtk);
+//     Vec_Ptr_t ** pBuckets = ABC_CALLOC( Vec_Ptr_t *, nObjMax );
+
+//     printf("Loading and grouping candidates from %s...\n", pFileNameCands);
+//     while ( fgets( Buffer, 1000, pFile ) ) {
+//         if ( sscanf( Buffer, "%s %s %d", NameA, NameB, &EstGain ) != 3 ) continue;
+//         Abc_Obj_t * pObjA = NULL;
+//         Abc_Obj_t * pObjB = NULL;
+//         if ( !st__lookup( tName2Po, NameA, (char **)&pObjA ) ) pObjA = NULL;
+//         if ( !st__lookup( tName2Po, NameB, (char **)&pObjB ) ) pObjB = NULL;
+//         if ( !pObjA || !pObjB ) continue;
+//         // 原逻辑是双向尝试，这里我们把两个方向都加入各自的桶中
+//         // 1. 如果 Target=A, Sub=B
+//         if ( !pBuckets[Abc_ObjId(pObjA)] ) pBuckets[Abc_ObjId(pObjA)] = Vec_PtrAlloc(4);
+//         Sasimi_RawCand_t * pRaw1 = ABC_ALLOC( Sasimi_RawCand_t, 1 );
+//         pRaw1->pObj = pObjB; pRaw1->Gain = EstGain;
+//         Vec_PtrPush( pBuckets[Abc_ObjId(pObjA)], pRaw1 );
+
+//         // 2. 如果 Target=B, Sub=A
+//         if ( !pBuckets[Abc_ObjId(pObjB)] ) pBuckets[Abc_ObjId(pObjB)] = Vec_PtrAlloc(4);
+//         Sasimi_RawCand_t * pRaw2 = ABC_ALLOC( Sasimi_RawCand_t, 1 );
+//         pRaw2->pObj = pObjA; pRaw2->Gain = EstGain;
+//         Vec_PtrPush( pBuckets[Abc_ObjId(pObjB)], pRaw2 );
+//     }
+//     fclose( pFile );
+
+
+//     // =======================================================================
+//     // 3. 遍历桶，批量处理 (External Candidates Mode - Max Error Version)
+//     // =======================================================================
+//     int nGroupsProcessed = 0;
+    
+//     // [新增 1] 预计算每个 Pattern 的基准误差 (Max Error Mode)
+//     // pPatternBaseErrors[k] = 第 k 个 Pattern 下原始网表的错误 PO 数量
+//     int * pPatternBaseErrors = Sasimi_PrecomputePatternBaseErrors( 
+//         pNtk, vSortedPosInput, vSimInfo, vGoldPosVals, nWords, pParams->nPatterns 
+//     );
+    
+//     // 遍历所有可能的 Target 对象 ID
+//     for ( i = 0; i < nObjMax; i++ ) {
+//         if ( pBuckets[i] == NULL ) continue; 
+//         if ( Vec_PtrSize(pBuckets[i]) == 0 ) continue;
+        
+//         pPoTarg = Abc_NtkObj( pNtk, i ); 
+//         pTargDriver = Abc_ObjFanin0(pPoTarg);
+//         nGroupsProcessed++;
+
+//         // [新增 2] 使用全量记录版 ODC 计算函数 (Full ODC)
+//         pOdc = Sasimi_ComputeGlobalErrorMasks_Full( 
+//             pNtk, pTargDriver, vSimInfo, nWords, vTopoNodes, vGoldPosVals, vSortedPosInput 
+//         );
+        
+//         pSimT = (unsigned*)Vec_PtrEntry( vSimInfo, Abc_ObjId(pTargDriver) );
+//         fComplT = Abc_ObjFaninC0(pPoTarg);
+
+//         // --- 遍历该 Target 下所有的 Substitutes ---
+//         Sasimi_RawCand_t * pRawCand;
+//         int k;
+//         Vec_PtrForEachEntry( Sasimi_RawCand_t *, pBuckets[i], pRawCand, k ) {
+//             pPoSub = pRawCand->pObj;
+//             pSubDriver = Abc_ObjFanin0(pPoSub);
+//             EstGain = pRawCand->Gain;
+
+//             // 过滤 1: 自环检查
+//             if ( pTargDriver == pSubDriver ) continue;
+//             // 过滤 2: Level 检查
+//             if ( Abc_ObjLevel(pSubDriver) >= Abc_ObjLevel(pTargDriver) ) continue;
+
+//             // 准备 Sub 的仿真信息
+//             fComplS = Abc_ObjFaninC0(pPoSub);
+//             pSimS = (unsigned*)Vec_PtrEntry( vSimInfo, Abc_ObjId(pSubDriver) );
+
+//             // [新增 3] Worst-Case Error Calculation (Max Error Logic)
+//             int worstErrorDir = 0;
+//             int worstErrorInv = 0;
+            
+//             int pruneDir = 0;
+//             int pruneInv = 0;
+
+//             for ( w = 0; w < nWords; w++ ) {
+//                 unsigned valT = fComplT ? ~pSimT[w] : pSimT[w];
+//                 unsigned valS = fComplS ? ~pSimS[w] : pSimS[w];
+                
+//                 unsigned diffDir = valT ^ valS; 
+//                 unsigned diffInv = valT ^ ~valS; 
+
+//                 for ( b = 0; b < 32; b++ ) {
+//                     int patIdx = w * 32 + b;
+//                     if ( patIdx >= pParams->nPatterns ) break;
+//                     int flipDir = (diffDir >> b) & 1;
+//                     int flipInv = (diffInv >> b) & 1;
+//                     // 计算 Delta (仅当发生翻转时)
+//                     int deltaDir = 0;
+//                     int deltaInv = 0;
+                    
+//                     int m;
+//                     for ( m = 0; m < Vec_PtrSize(pOdc->vBaseMasks); m++ ) {
+//                         unsigned * pFlipMask = (unsigned *)Vec_PtrEntry(pOdc->vFlipMasks, m);
+//                         unsigned * pBaseMask = (unsigned *)Vec_PtrEntry(pOdc->vBaseMasks, m);
+                        
+//                         int errFlip = (pFlipMask[w] >> b) & 1;
+//                         int errBase = (pBaseMask[w] >> b) & 1;
+//                         int change = errFlip - errBase;
+                        
+//                         if ( flipDir ) deltaDir += change;
+//                         if ( flipInv ) deltaInv += change;
+//                     }
+
+//                     // [核心] 计算当前 Pattern 的最终错误数
+//                     int curErrDir = pPatternBaseErrors[patIdx] + deltaDir;
+//                     int curErrInv = pPatternBaseErrors[patIdx] + deltaInv;
+
+//                     // Check & Update Direct
+//                     if ( !pruneDir ) {
+//                         if ( curErrDir > pParams->nMaxError ) pruneDir = 1;
+//                         else if ( curErrDir > worstErrorDir ) worstErrorDir = curErrDir;
+//                     }
+//                     // Check & Update Inverted
+//                     if ( !pruneInv ) {
+//                         if ( curErrInv > pParams->nMaxError ) pruneInv = 1;
+//                         else if ( curErrInv > worstErrorInv ) worstErrorInv = curErrInv;
+//                     }
+
+//                     if ( pruneDir && pruneInv ) goto NEXT_CAND;
+//                 }
+//             }
+            
+//             NEXT_CAND: ;
+            
+//             // [新增 4] 择优逻辑 (Max Error Mode)
+//             bestType = -1; 
+//             bestErr = 999999;
+
+//             // 优先选择 Gain 高且满足约束的。
+//             // 如果都满足，WorstError 越小越好。
+            
+//             if ( !pruneDir ) { 
+//                 bestType = 2; 
+//                 bestErr = worstErrorDir; 
+//             }
+//             if ( !pruneInv ) { 
+//                 if ( bestType == -1 || worstErrorInv < bestErr ) {
+//                     bestType = 3; 
+//                     bestErr = worstErrorInv; 
+//                 }
+//             }
+
+//             if ( bestType != -1 ) {
+//                 Sasimi_Cand_t * pCand = ABC_ALLOC( Sasimi_Cand_t, 1 );
+//                 pCand->pTarg = pPoTarg; 
+//                 pCand->pSub  = pPoSub;
+//                 pCand->Type  = bestType;
+//                 pCand->Gain  = EstGain; 
+//                 pCand->ErrorVal = bestErr; // 记录 Worst Case Error
+                
+//                 // Score: Max Error 模式下，Gain 是绝对主导因素
+//                 pCand->Score = (double)pCand->Gain / (double)(bestErr + 1);
+//                 Vec_PtrPush( vCands, pCand );
+//             }
+//         } // End Substitute Loop
+
+//         if ( pOdc ) { Sasimi_OdcFree( pOdc ); pOdc = NULL; }
+
+//     } // End Target Loop
+
+//     // =======================================================================
+//     // 4. 清理 Grouping 结构 & 排序
+//     // =======================================================================
+//     for ( i = 0; i < nObjMax; i++ ) {
+//         if ( pBuckets[i] ) {
+//             Sasimi_RawCand_t * pRaw;
+//             int k;
+//             Vec_PtrForEachEntry( Sasimi_RawCand_t *, pBuckets[i], pRaw, k ) ABC_FREE( pRaw );
+//             Vec_PtrFree( pBuckets[i] );
+//         }
+//     }
+//     ABC_FREE( pBuckets );
+
+//     printf("Info: Processed %d target groups. Found %d candidates.\n", nGroupsProcessed, Vec_PtrSize(vCands));
+
+//     if ( Vec_PtrSize(vCands) > 0 ) {
+//         qsort( Vec_PtrArray(vCands), Vec_PtrSize(vCands), sizeof(void*), Sasimi_CompareCand );
+//         if ( pParams->nTopK != -1 && Vec_PtrSize(vCands) > pParams->nTopK ) {
+//              for ( i = pParams->nTopK; i < Vec_PtrSize(vCands); i++ )
+//                 ABC_FREE( Vec_PtrArray(vCands)[i] );
+//             Vec_PtrShrink( vCands, pParams->nTopK );
+//         }
+//     }
+
+//     ABC_FREE( pPatternBaseErrors );
+//     st__free_table( tName2Po );
+//     Vec_PtrFree( vSortedPosInput );
+//     Vec_PtrForEachEntry( void *, vSimInfo, pData, i ) ABC_FREE( pData );
+//     Vec_PtrFree( vSimInfo );
+//     Vec_PtrForEachEntry( void *, vGoldPosVals, pData, i ) ABC_FREE( pData );
+//     Vec_PtrFree( vGoldPosVals );
+//     Vec_PtrFree( vTopoNodes );
+
+//     return vCands;
+// }
 static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pNtkGold, Sasimi_Params_t * pParams, char * pFileNameCands ) {
     FILE * pFile;
     char Buffer[1000];
     char NameA[500], NameB[500];
     int EstGain;
-    
-    // 变量声明
+
     int nWords, i, k, w, b;
     int fComplT, fComplS;
-    int maxHdDir, totalHdDir, maxHdInv, totalHdInv;
-    int bestType, bestErr;
-    
+    int bestType;
+    ABC_INT64_T bestErr64;
+
     Sasimi_Odc_t * pOdc = NULL;
     unsigned * pSimT = NULL; 
     unsigned * pSimS = NULL;
@@ -58965,24 +59516,26 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
     Vec_Ptr_t * vSimInfo        = NULL;
     Vec_Ptr_t * vTopoNodes      = NULL;
     Vec_Ptr_t * vCands          = Vec_PtrAlloc( 1000 );
-    
+
     Abc_Obj_t * pObj, * pPoTarg, * pPoSub, * pPoGold;
     Abc_Obj_t * pTargDriver, * pSubDriver;
     void * pData = NULL;
 
-    // =======================================================================
-    // 0. 建立 Name -> PO Object 的哈希映射
-    // =======================================================================
+    int fUseED = (pParams->fUseErrorDistance != 0);
+    ABC_INT64_T nErrLimit = fUseED
+        ? Sasimi_ParseMaxErrDist64( pParams->pMaxErrorDistStr )
+        : (ABC_INT64_T)pParams->nMaxError;
+    ABC_INT64_T * pMaskIdxWeights = NULL;
+    ABC_INT64_T * pPatternBaseErrors = NULL;
+
     st__table * tName2Po = st__init_table(strcmp, st__strhash);
     Abc_NtkForEachPo( pNtk, pObj, i ) {
         st__insert( tName2Po, Abc_ObjName(pObj), (char *)pObj );
     }
 
-    // 1. 初始化仿真环境 (保持不变)
     Abc_NtkLevel( pNtk );
     nWords = Abc_BitWordNum( pParams->nPatterns );
 
-    // 1.1 PO 对齐检查
     vSortedPosInput = Abc_NtkCollectAndSortValidPos( pNtk );
     vSortedPosGold  = Abc_NtkCollectAndSortValidPos( pNtkGold );
     if ( Vec_PtrSize(vSortedPosInput) != Vec_PtrSize(vSortedPosGold) ) {
@@ -58990,8 +59543,13 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
         st__free_table( tName2Po );
         return Vec_PtrAlloc(0);
     }
-    
-    // 1.2 Golden 仿真
+
+    pMaskIdxWeights = Sasimi_BuildMaskIdxWeights( vSortedPosInput, pParams->pPoConfigFile );
+    if ( !pMaskIdxWeights ) {
+        pMaskIdxWeights = ABC_ALLOC( ABC_INT64_T, Vec_PtrSize(vSortedPosInput) );
+        for ( i = 0; i < Vec_PtrSize(vSortedPosInput); i++ ) pMaskIdxWeights[i] = (fUseED ? 0 : 1);
+    }
+
     unsigned seed = (unsigned)time(NULL);
     vSimGold = Sasimi_RunRandomSim( pNtkGold, pParams, seed );
     vGoldPosVals = Vec_PtrAlloc( Vec_PtrSize(vSortedPosGold) );
@@ -59005,14 +59563,10 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
     Vec_PtrFree( vSimGold );
     Vec_PtrFree( vSortedPosGold ); 
 
-    // 1.3 Target 仿真 & 拓扑
     vSimInfo = Sasimi_RunRandomSim( pNtk, pParams, seed );
     vTopoNodes = Abc_NtkDfs( pNtk, 0 ); 
     Vec_PtrForEachEntry( Abc_Obj_t *, vTopoNodes, pObj, i ) pObj->iTemp = i;
 
-    // =======================================================================
-    // 2. 读取文件并按 Target 分组 (Grouping)
-    // =======================================================================
     pFile = fopen( pFileNameCands, "r" );
     if ( pFile == NULL ) {
         printf("Error: Cannot open candidate file %s\n", pFileNameCands);
@@ -59020,109 +59574,80 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
         return vCands;
     }
 
-    // 创建桶数组：索引为 ObjID，内容为 Vec_Ptr_t (存放 Sasimi_RawCand_t)
     int nObjMax = Abc_NtkObjNumMax(pNtk);
     Vec_Ptr_t ** pBuckets = ABC_CALLOC( Vec_Ptr_t *, nObjMax );
 
     printf("Loading and grouping candidates from %s...\n", pFileNameCands);
     while ( fgets( Buffer, 1000, pFile ) ) {
-        if ( sscanf( Buffer, "%s %s %d", NameA, NameB, &EstGain ) != 3 ) continue;
         Abc_Obj_t * pObjA = NULL;
         Abc_Obj_t * pObjB = NULL;
+        if ( sscanf( Buffer, "%s %s %d", NameA, NameB, &EstGain ) != 3 ) continue;
         if ( !st__lookup( tName2Po, NameA, (char **)&pObjA ) ) pObjA = NULL;
         if ( !st__lookup( tName2Po, NameB, (char **)&pObjB ) ) pObjB = NULL;
         if ( !pObjA || !pObjB ) continue;
-        // 原逻辑是双向尝试，这里我们把两个方向都加入各自的桶中
-        // 1. 如果 Target=A, Sub=B
-        if ( !pBuckets[Abc_ObjId(pObjA)] ) pBuckets[Abc_ObjId(pObjA)] = Vec_PtrAlloc(4);
-        Sasimi_RawCand_t * pRaw1 = ABC_ALLOC( Sasimi_RawCand_t, 1 );
-        pRaw1->pObj = pObjB; pRaw1->Gain = EstGain;
-        Vec_PtrPush( pBuckets[Abc_ObjId(pObjA)], pRaw1 );
 
-        // 2. 如果 Target=B, Sub=A
+        if ( !pBuckets[Abc_ObjId(pObjA)] ) pBuckets[Abc_ObjId(pObjA)] = Vec_PtrAlloc(4);
+        {
+            Sasimi_RawCand_t * pRaw1 = ABC_ALLOC( Sasimi_RawCand_t, 1 );
+            pRaw1->pObj = pObjB; pRaw1->Gain = EstGain;
+            Vec_PtrPush( pBuckets[Abc_ObjId(pObjA)], pRaw1 );
+        }
+
         if ( !pBuckets[Abc_ObjId(pObjB)] ) pBuckets[Abc_ObjId(pObjB)] = Vec_PtrAlloc(4);
-        Sasimi_RawCand_t * pRaw2 = ABC_ALLOC( Sasimi_RawCand_t, 1 );
-        pRaw2->pObj = pObjA; pRaw2->Gain = EstGain;
-        Vec_PtrPush( pBuckets[Abc_ObjId(pObjB)], pRaw2 );
+        {
+            Sasimi_RawCand_t * pRaw2 = ABC_ALLOC( Sasimi_RawCand_t, 1 );
+            pRaw2->pObj = pObjA; pRaw2->Gain = EstGain;
+            Vec_PtrPush( pBuckets[Abc_ObjId(pObjB)], pRaw2 );
+        }
     }
     fclose( pFile );
 
-
-    // =======================================================================
-    // 3. 遍历桶，批量处理 (External Candidates Mode - Max Error Version)
-    // =======================================================================
     int nGroupsProcessed = 0;
-    
-    // [新增 1] 预计算每个 Pattern 的基准误差 (Max Error Mode)
-    // pPatternBaseErrors[k] = 第 k 个 Pattern 下原始网表的错误 PO 数量
-    int * pPatternBaseErrors = Sasimi_PrecomputePatternBaseErrors( 
-        pNtk, vSortedPosInput, vSimInfo, vGoldPosVals, nWords, pParams->nPatterns 
+    pPatternBaseErrors = Sasimi_PrecomputePatternBaseErrorsAny(
+        pNtk, vSortedPosInput, vSimInfo, vGoldPosVals, nWords, pParams->nPatterns,
+        fUseED, pMaskIdxWeights
     );
-    
-    // 遍历所有可能的 Target 对象 ID
+
     for ( i = 0; i < nObjMax; i++ ) {
         if ( pBuckets[i] == NULL ) continue; 
         if ( Vec_PtrSize(pBuckets[i]) == 0 ) continue;
-        
+
         pPoTarg = Abc_NtkObj( pNtk, i ); 
         pTargDriver = Abc_ObjFanin0(pPoTarg);
         nGroupsProcessed++;
 
-        // [新增 2] 使用全量记录版 ODC 计算函数 (Full ODC)
         pOdc = Sasimi_ComputeGlobalErrorMasks_Full( 
             pNtk, pTargDriver, vSimInfo, nWords, vTopoNodes, vGoldPosVals, vSortedPosInput 
         );
-        
+
         pSimT = (unsigned*)Vec_PtrEntry( vSimInfo, Abc_ObjId(pTargDriver) );
         fComplT = Abc_ObjFaninC0(pPoTarg);
 
-        // --- 遍历该 Target 下所有的 Substitutes ---
         Sasimi_RawCand_t * pRawCand;
-        int k;
         Vec_PtrForEachEntry( Sasimi_RawCand_t *, pBuckets[i], pRawCand, k ) {
             pPoSub = pRawCand->pObj;
             pSubDriver = Abc_ObjFanin0(pPoSub);
             EstGain = pRawCand->Gain;
 
-            // 过滤 1: 自环检查
             if ( pTargDriver == pSubDriver ) continue;
-            // 过滤 2: Level 检查
             if ( Abc_ObjLevel(pSubDriver) >= Abc_ObjLevel(pTargDriver) ) continue;
 
-            // 准备 Sub 的仿真信息
             fComplS = Abc_ObjFaninC0(pPoSub);
             pSimS = (unsigned*)Vec_PtrEntry( vSimInfo, Abc_ObjId(pSubDriver) );
 
-            // [新增 3] Worst-Case Error Calculation (Max Error Logic)
-            int worstErrorDir = 0;
-            int worstErrorInv = 0;
-            
+            ABC_INT64_T worstErrorDir = 0;
+            ABC_INT64_T worstErrorInv = 0;
             int pruneDir = 0;
             int pruneInv = 0;
 
             for ( w = 0; w < nWords; w++ ) {
                 unsigned valT = fComplT ? ~pSimT[w] : pSimT[w];
                 unsigned valS = fComplS ? ~pSimS[w] : pSimS[w];
-                
+
                 unsigned diffDir = valT ^ valS; 
                 unsigned diffInv = valT ^ ~valS; 
-                
-                // 优化：如果都不翻转，误差 = Base Error
-                // 虽然不需要算 Delta，但仍需检查 Base Error 是否超标 (通常不需要，除非 Base 本身非法)
-                // 为了代码简洁，如果 Base 本身合法，这里可以直接 continue
-                if ( diffDir == 0 && diffInv == 0 ) {
-                    // Optional: Check Base Error validity if input netlist is dirty
-                    /*
-                    for ( b = 0; b < 32; b++ ) {
-                        int patIdx = w * 32 + b;
-                        if ( patIdx >= pParams->nPatterns ) break;
-                        if ( pPatternBaseErrors[patIdx] > pParams->nMaxError ) { 
-                            pruneDir = 1; pruneInv = 1; goto NEXT_CAND; 
-                        }
-                    }
-                    */
-                    continue; 
-                }
+
+                if ( diffDir == 0 && diffInv == 0 ) continue;
 
                 for ( b = 0; b < 32; b++ ) {
                     int patIdx = w * 32 + b;
@@ -59130,103 +59655,95 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
 
                     int flipDir = (diffDir >> b) & 1;
                     int flipInv = (diffInv >> b) & 1;
-                    
-                    // 如果都不翻转，直接继承 Base Error，并检查是否超标
+
                     if ( !flipDir && !flipInv ) {
-                        int baseErr = pPatternBaseErrors[patIdx];
-                        // Update Prune Status
-                        if ( !pruneDir && baseErr > pParams->nMaxError ) pruneDir = 1;
-                        if ( !pruneInv && baseErr > pParams->nMaxError ) pruneInv = 1;
-                        
-                        // Update Worst Error
+                        ABC_INT64_T baseErr = pPatternBaseErrors[patIdx];
+                        if ( !pruneDir && baseErr > nErrLimit ) pruneDir = 1;
+                        if ( !pruneInv && baseErr > nErrLimit ) pruneInv = 1;
                         if ( !pruneDir && baseErr > worstErrorDir ) worstErrorDir = baseErr;
                         if ( !pruneInv && baseErr > worstErrorInv ) worstErrorInv = baseErr;
-                        
-                        if ( pruneDir && pruneInv ) goto NEXT_CAND;
+                        if ( pruneDir && pruneInv ) goto NEXT_CAND_EXT;
                         continue;
                     }
 
-                    // 计算 Delta (仅当发生翻转时)
-                    int deltaDir = 0;
-                    int deltaInv = 0;
-                    
-                    int m;
-                    for ( m = 0; m < Vec_PtrSize(pOdc->vBaseMasks); m++ ) {
-                        unsigned * pFlipMask = (unsigned *)Vec_PtrEntry(pOdc->vFlipMasks, m);
-                        unsigned * pBaseMask = (unsigned *)Vec_PtrEntry(pOdc->vBaseMasks, m);
-                        
-                        int errFlip = (pFlipMask[w] >> b) & 1;
-                        int errBase = (pBaseMask[w] >> b) & 1;
-                        int change = errFlip - errBase;
-                        
-                        if ( flipDir ) deltaDir += change;
-                        if ( flipInv ) deltaInv += change;
+                    ABC_INT64_T deltaDir = 0;
+                    ABC_INT64_T deltaInv = 0;
+
+                    {
+                        int m;
+                        for ( m = 0; m < Vec_PtrSize(pOdc->vBaseMasks); m++ ) {
+                            unsigned * pFlipMask = (unsigned *)Vec_PtrEntry(pOdc->vFlipMasks, m);
+                            unsigned * pBaseMask = (unsigned *)Vec_PtrEntry(pOdc->vBaseMasks, m);
+
+                            int errFlip = (pFlipMask[w] >> b) & 1;
+                            int errBase = (pBaseMask[w] >> b) & 1;
+                            int change = errFlip - errBase;
+                            if ( change == 0 ) continue;
+
+                            if ( fUseED ) {
+                                ABC_INT64_T ww = pMaskIdxWeights[m];
+                                if ( flipDir ) deltaDir += (change > 0 ? ww : -ww);
+                                if ( flipInv ) deltaInv += (change > 0 ? ww : -ww);
+                            } else {
+                                if ( flipDir ) deltaDir += change;
+                                if ( flipInv ) deltaInv += change;
+                            }
+                        }
                     }
 
-                    // [核心] 计算当前 Pattern 的最终错误数
-                    int curErrDir = pPatternBaseErrors[patIdx] + deltaDir;
-                    int curErrInv = pPatternBaseErrors[patIdx] + deltaInv;
+                    {
+                        ABC_INT64_T curErrDir = pPatternBaseErrors[patIdx] + deltaDir;
+                        ABC_INT64_T curErrInv = pPatternBaseErrors[patIdx] + deltaInv;
 
-                    // Check & Update Direct
-                    if ( !pruneDir ) {
-                        if ( curErrDir > pParams->nMaxError ) pruneDir = 1;
-                        else if ( curErrDir > worstErrorDir ) worstErrorDir = curErrDir;
-                    }
-                    // Check & Update Inverted
-                    if ( !pruneInv ) {
-                        if ( curErrInv > pParams->nMaxError ) pruneInv = 1;
-                        else if ( curErrInv > worstErrorInv ) worstErrorInv = curErrInv;
+                        if ( !pruneDir ) {
+                            if ( curErrDir > nErrLimit ) pruneDir = 1;
+                            else if ( curErrDir > worstErrorDir ) worstErrorDir = curErrDir;
+                        }
+                        if ( !pruneInv ) {
+                            if ( curErrInv > nErrLimit ) pruneInv = 1;
+                            else if ( curErrInv > worstErrorInv ) worstErrorInv = curErrInv;
+                        }
                     }
 
-                    if ( pruneDir && pruneInv ) goto NEXT_CAND;
+                    if ( pruneDir && pruneInv ) goto NEXT_CAND_EXT;
                 }
             }
-            
-            NEXT_CAND: ;
-            
-            // [新增 4] 择优逻辑 (Max Error Mode)
-            bestType = -1; 
-            bestErr = 999999;
 
-            // 优先选择 Gain 高且满足约束的。
-            // 如果都满足，WorstError 越小越好。
-            
-            if ( !pruneDir ) { 
-                bestType = 2; 
-                bestErr = worstErrorDir; 
-            }
-            if ( !pruneInv ) { 
-                if ( bestType == -1 || worstErrorInv < bestErr ) {
-                    bestType = 3; 
-                    bestErr = worstErrorInv; 
+            NEXT_CAND_EXT: ;
+            bestType = -1; 
+            bestErr64 = (ABC_INT64_T)0x7fffffffffffffffLL;
+
+            if ( !pruneDir ) { bestType = 2; bestErr64 = worstErrorDir; }
+            if ( !pruneInv ) {
+                if ( bestType == -1 || worstErrorInv < bestErr64 ) {
+                    bestType = 3; bestErr64 = worstErrorInv;
                 }
             }
 
             if ( bestType != -1 ) {
+                int bestErrInt;
+                if ( bestErr64 > 0x7fffffffLL ) bestErrInt = 0x7fffffff;
+                else if ( bestErr64 < 0 ) bestErrInt = 0;
+                else bestErrInt = (int)bestErr64;
+
                 Sasimi_Cand_t * pCand = ABC_ALLOC( Sasimi_Cand_t, 1 );
                 pCand->pTarg = pPoTarg; 
                 pCand->pSub  = pPoSub;
                 pCand->Type  = bestType;
                 pCand->Gain  = EstGain; 
-                pCand->ErrorVal = bestErr; // 记录 Worst Case Error
-                
-                // Score: Max Error 模式下，Gain 是绝对主导因素
-                pCand->Score = (double)pCand->Gain / (double)(bestErr + 1);
+                pCand->ErrorVal = bestErrInt;
+                pCand->Score = (double)pCand->Gain / (double)(bestErrInt + 1);
                 Vec_PtrPush( vCands, pCand );
             }
-        } // End Substitute Loop
+        }
 
         if ( pOdc ) { Sasimi_OdcFree( pOdc ); pOdc = NULL; }
 
-    } // End Target Loop
+    }
 
-    // =======================================================================
-    // 4. 清理 Grouping 结构 & 排序
-    // =======================================================================
     for ( i = 0; i < nObjMax; i++ ) {
         if ( pBuckets[i] ) {
             Sasimi_RawCand_t * pRaw;
-            int k;
             Vec_PtrForEachEntry( Sasimi_RawCand_t *, pBuckets[i], pRaw, k ) ABC_FREE( pRaw );
             Vec_PtrFree( pBuckets[i] );
         }
@@ -59245,6 +59762,7 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
     }
 
     ABC_FREE( pPatternBaseErrors );
+    ABC_FREE( pMaskIdxWeights );
     st__free_table( tName2Po );
     Vec_PtrFree( vSortedPosInput );
     Vec_PtrForEachEntry( void *, vSimInfo, pData, i ) ABC_FREE( pData );
@@ -59255,7 +59773,6 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
 
     return vCands;
 }
-
 
 // 辅助：计算用于替换的节点指针 (包含极性处理)
 static Abc_Obj_t * Sasimi_GetReplacement( Abc_Obj_t * pPoTarg, Abc_Obj_t * pPoSub, int type ) {
@@ -59270,208 +59787,6 @@ static Abc_Obj_t * Sasimi_GetReplacement( Abc_Obj_t * pPoTarg, Abc_Obj_t * pPoSu
     return Abc_ObjNotCond( pNewReg, finalCompl );
 }
 
-// /**
-//  * @brief 执行 SASIMI 候选的增量 SAT 验证与结果导出
-//  * * 核心流程：
-//  * 1. 将输入网表转为 AIG (支持极性替换)。
-//  * 2. 逐个应用候选替换 (Commit)。
-//  * 3. 构建 Miter 并运行 SAT 验证。
-//  * 4. 如果验证通过 -> 保留替换并写入候选文件。
-//  * 5. 如果验证失败 -> 回滚替换，并收集反例 Pattern。
-//  * 6. 最后导出近似网表和去重后的 Patterns。
-//  * * @param pNtkInput      原始输入网表 (Logic Network)
-//  * @param pNtkGold       黄金参考网表 (用于 Miter)
-//  * @param vCands         候选列表
-//  * @param pParams        参数 (MaxError 等)
-//  * @param pFileNameOut   输出候选列表文件名
-//  * @param pFileNameFinal 输出最终网表文件名 (.eqn)
-//  * @param pFileNamePat   输出反例 Pattern 文件名
-//  * @param fVerbose       详细输出开关
-//  * @return int           验证通过并应用的候选数量
-//  */
-// static int Sasimi_VerifyAndExport( Abc_Ntk_t * pNtkInput, Abc_Ntk_t * pNtkGold, Vec_Ptr_t * vCands, 
-//                                    Sasimi_Params_t * pParams, char * pFileNameOut, 
-//                                    char * pFileNameFinal, char * pFileNamePat, int fVerbose ) 
-// {
-//     FILE * pFile = fopen( pFileNameOut, "w" );
-//     if ( pFile == NULL ) {
-//         Abc_Print( -1, "Error: Cannot open output file %s.\n", pFileNameOut );
-//         return 0;
-//     }
-
-//     int nValidSatCands = 0;
-//     // 用于收集和去重反例模式的哈希表 (Key: Pattern String, Value: NULL)
-//     st__table * tUniquePatterns = NULL;
-//     if ( pFileNamePat ) tUniquePatterns = st__init_table( strcmp, st__strhash );
-
-//     // [Step 0] 初始化：转换为 AIG 模式
-//     // 关键：必须在 AIG 上操作才能支持 Edge Complement (INV 替换)
-//     if ( fVerbose ) printf("Initializing Incremental LAC Verification (AIG Mode)...\n");
-    
-//     // 1. 将当前网表 Strash 为 AIG，建立 pCopy 映射
-//     Abc_Ntk_t * pNtkLAC = Abc_NtkStrash( pNtkInput, 1, 0, 0 );
-    
-//     // 辅助向量
-//     Vec_Ptr_t * vModifiedFanouts = Vec_PtrAlloc( 100 );
-//     Vec_Int_t * vModifiedFaninId = Vec_IntAlloc( 100 );
-//     // 初始化替换标记表：用于记录哪些节点已经被成功替换过，防止重复操作
-//     Vec_Bit_t * vReplaced = Vec_BitStart( Abc_NtkObjNumMax(pNtkInput) + 1 ); // Use Input IDs
-
-//     Sasimi_Cand_t * pCand;
-//     int i;
-//     // [Step 1] 遍历候选并验证
-//     Vec_PtrForEachEntry( Sasimi_Cand_t *, vCands, pCand, i ) {
-//         // ===================================================================
-//         // 1: 准备替换逻辑
-//         // ===================================================================
-//         // Map Logic Node -> AIG Node
-//         Abc_Obj_t * pPoTargLAC =  (Abc_Obj_t *)pCand->pTarg->pCopy;
-//         Abc_Obj_t * pPoSubLAC  =  (Abc_Obj_t *)pCand->pSub->pCopy;
-//         if ( !pPoTargLAC || !pPoSubLAC ) continue;
-//         // 获取驱动节点 (AIG 节点，带极性)
-//         Abc_Obj_t * pDriverOld = Abc_ObjChild0(pPoTargLAC); 
-//         Abc_Obj_t * pDriverOldReg       = Abc_ObjRegular(pDriverOld);
-//         Abc_Obj_t * pDriverNew = Sasimi_GetReplacement( pPoTargLAC, pPoSubLAC, pCand->Type );
-//         Abc_Obj_t * pDriverNewReg      = Abc_ObjRegular(pDriverNew);
-        
-//         // 检查是否已被替换
-//         if ( Vec_BitEntry(vReplaced, Abc_ObjId(pCand->pTarg))  ||  Vec_BitEntry(vReplaced, Abc_ObjId(pCand->pSub))  ) continue;
-        
-//         // ===============================================================
-//         // 2. 收集受影响的 Fanout (Index-Based Collection)
-//         // ===============================================================
-//         Vec_PtrClear( vModifiedFanouts );
-//         Vec_IntClear( vModifiedFaninId );
-//         Abc_Obj_t * pFanout;
-//         int k;
-//         Abc_ObjForEachFanout( pDriverOldReg, pFanout, k ) {
-//             // get fanin idx
-//             int nFanins = Abc_ObjFaninNum(pFanout);
-//             for ( int idx = 0; idx < nFanins; idx++ ) {
-//                 if ( Abc_ObjRegular(Abc_ObjFanin(pFanout, idx)) == pDriverOldReg ) {
-//                     Vec_PtrPush( vModifiedFanouts, pFanout );
-//                     Vec_IntPush( vModifiedFaninId, idx );
-//                 }
-//             }
-//         }
-//         if ( Vec_PtrSize(vModifiedFanouts) == 0 ) continue;
-
-//         // ===============================================================
-//         // 3. 执行修改 (Commit using PatchFaninId + XOR)
-//         // ===============================================================
-//         Vec_PtrForEachEntry( Abc_Obj_t *, vModifiedFanouts, pFanout, k ) {
-//             Abc_ObjPatchFaninId( pFanout, Vec_IntEntry( vModifiedFaninId, k ), pDriverNew );
-//         }
-
-//         // 防环检查
-//         if ( !Abc_NtkIsAcyclic(pNtkLAC) ) {
-//             if ( fVerbose ) printf("  [Skip] Candidate %d created a cycle (Rolling back).\n", i);
-//             // 立即回滚
-//             Vec_PtrForEachEntry( Abc_Obj_t *, vModifiedFanouts, pFanout, k ) {
-//                 Abc_ObjPatchFaninId( pFanout,  
-//                                     Vec_IntEntry( vModifiedFaninId, k ), 
-//                                     Abc_ObjNotCond( pDriverOldReg,  Abc_ObjIsComplement(pDriverNew) ) 
-//                                 );
-//             }
-//             continue; 
-//         }
-
-//         // ===============================================================
-//         // 4. SAT 验证
-//         // ===============================================================
-//         Abc_Ntk_t * pMiter = Abc_NtkBuildHammingDistanceMiterFull( pNtkGold, pNtkLAC, pParams->nMaxError );
-//         // int satResult = Abc_NtkMiterSat( pMiter, 0, 0, 0, NULL, NULL );
-//         int satResult = Abc_NtkMiterSat( pMiter, (ABC_INT64_T)500000, (ABC_INT64_T)50000000, 0, NULL, NULL );
-        
-//         // ===============================================================
-//         // 5. 决策 (Commit or Rollback)
-//         // ===============================================================
-//         if ( satResult == 1 ) { // UNSAT -> Accepted
-//             char * pOldName = Abc_ObjName(pPoTargLAC);
-//             char * pNewName = Abc_ObjName(pPoSubLAC);
-//             if ( fVerbose ) printf("  [Accept] Candidate %d (%d<%s> <- %d<%s>, %s, Gain: %d, Error: %d) applied.\n", i, 
-//                                     Abc_ObjId(pCand->pTarg), 
-//                                     pOldName, 
-//                                     Abc_ObjId(pCand->pSub), 
-//                                     pNewName, 
-//                                     pCand->Type==2?"BUF":"INV", 
-//                                     pCand->Gain,
-//                                     pCand->ErrorVal);
-//             nValidSatCands++;
-//             Vec_BitWriteEntry( vReplaced, Abc_ObjId(pCand->pTarg), 1 );
-//             Vec_BitWriteEntry( vReplaced, Abc_ObjId(pCand->pSub), 1 );
-//             fprintf( pFile, "%s %s%s\n", 
-//                 Abc_ObjName(pCand->pTarg), 
-//                 (pCand->Type == 3 ? "!" : ""), 
-//                 Abc_ObjName(pCand->pSub) 
-//             );
-//         } else { // Reject
-//             if ( satResult == 0 && tUniquePatterns ) {
-//                 int nPis = Abc_NtkPiNum(pMiter);
-//                 char * pPatternStr = ABC_ALLOC( char, nPis + 1 );
-//                 Vec_Ptr_t * vPisSorted = Vec_PtrAlloc( nPis );
-//                 Abc_Obj_t * pPi; int x;
-//                 Abc_NtkForEachPi( pMiter, pPi, x ) { pPi->iTemp = x; Vec_PtrPush( vPisSorted, pPi ); }
-//                 qsort( Vec_PtrArray(vPisSorted), Vec_PtrSize(vPisSorted), sizeof(void*), Abc_ObjNameCompare );
-//                 Vec_PtrForEachEntry( Abc_Obj_t *, vPisSorted, pPi, x ) 
-//                     pPatternStr[x] = (pMiter->pModel[pPi->iTemp] == 0) ? '0' : '1';
-//                 pPatternStr[nPis] = '\0';
-//                 Vec_PtrFree( vPisSorted );
-//                 if ( !st__is_member( tUniquePatterns, pPatternStr ) ) st__insert( tUniquePatterns, pPatternStr, NULL );
-//                 else ABC_FREE( pPatternStr );
-//             }
-
-//             // [回滚] XOR 对称回滚
-//             Vec_PtrForEachEntry( Abc_Obj_t *, vModifiedFanouts, pFanout, k ) {
-//                 Abc_ObjPatchFaninId( pFanout,  
-//                                     Vec_IntEntry( vModifiedFaninId, k ), 
-//                                     Abc_ObjNotCond( pDriverOldReg,  Abc_ObjIsComplement(pDriverNew) ) );
-//             }
-//         }
-//         Abc_NtkDelete( pMiter );
-//     }
-
-//     // ===================================================================
-//     // 6. 导出结果
-//     // ===================================================================
-//     // 6.1 导出最终 LAC 网表
-//     if ( pFileNameFinal ) {
-//         if ( fVerbose ) printf("Dumping final LAC netlist to %s...\n", pFileNameFinal);
-//         // 清理伪 PO (可选)
-//         Abc_NtkRemoveTempPos(pNtkLAC); 
-//         // 转为 SOP 网表以支持 EQN 导出
-//         Abc_Ntk_t * pNtktemp = Abc_NtkStrash( pNtkLAC, 1, 0, 0 );
-//         Io_Write( pNtktemp, pFileNameFinal, IO_FILE_EQN ); 
-//         Abc_NtkDelete( pNtktemp );
-//     }
-    
-//     // 6.2 导出反例 Patterns
-//     if ( tUniquePatterns ) {
-//         if ( st__count( tUniquePatterns ) > 0 ) {
-//             if ( fVerbose ) printf("Dumping %d unique counter-example patterns to %s...\n", st__count(tUniquePatterns), pFileNamePat);
-//             FILE * pFilePat = fopen( pFileNamePat, "a" ); // 追加模式
-//             if ( pFilePat ) {
-//                 st__generator * gen; char * pPat;
-//                 st__foreach_item( tUniquePatterns, gen, (const char **)&pPat, NULL ) {
-//                     fprintf( pFilePat, "%s\n", pPat );
-//                     ABC_FREE( pPat );
-//                 }
-//                 fclose( pFilePat );
-//             } else {
-//                 Abc_Print( -1, "Error: Cannot open pattern file for writing.\n");
-//             }
-//         }
-//         st__free_table( tUniquePatterns );
-//     }
-//     // 清理资源
-//     Vec_BitFree( vReplaced ); 
-//     Vec_PtrFree( vModifiedFanouts );
-//     Vec_IntFree( vModifiedFaninId );
-//     Abc_NtkDelete( pNtkLAC ); 
-//     fclose( pFile );
-//     if ( fVerbose ) printf("Final Valid Candidates (SAT Verified): %d / %d\n", nValidSatCands, Vec_PtrSize(vCands));
-//     return nValidSatCands;
-// }
 static int Sasimi_VerifyAndExport( Abc_Ntk_t * pNtkInput, Abc_Ntk_t * pNtkGold, Vec_Ptr_t * vCands, 
                                    Sasimi_Params_t * pParams, char * pFileNameOut, 
                                    char * pFileNameFinal, char * pFileNamePat, int fVerbose ) 
@@ -59646,162 +59961,6 @@ static int Sasimi_VerifyAndExport( Abc_Ntk_t * pNtkInput, Abc_Ntk_t * pNtkGold, 
     return nValidSatCands;
 }
 
-
-// ===========================================================================
-// 主命令: 生成 SASIMI 等价类候选并导出（验证版本，对TOK-K就地执行SAT检测，剔除掉失败的）
-// ===========================================================================
-// int Abc_CommandDumpSASIMILACClassesWithSATcheck(Abc_Frame_t * pAbc, int argc, char ** argv) 
-// {
-//     Sasimi_Params_t Params;
-//     memset( &Params, 0, sizeof(Sasimi_Params_t) );
-//     Params.nPatterns   = 2048; 
-//     Params.nMinGain    = 0;  
-//     Params.nMinLevelDiff  = 0;    
-//     Params.nMaxError   = 0;    
-//     Params.nTopK       = 50; 
-//     Params.pExtPatterns = NULL;
-//     Params.nExtPatNum  = 0;
-
-//     int c, i;
-//     Sasimi_Cand_t * pCand; 
-//     char * pFileNameIn;
-//     char * pFileNameOut;
-//     char * pFileNamePat = NULL;
-//     char * pFileNameGold = NULL;
-//     char * pFileNameFinal = NULL; 
-//     char * pFileNameCands = NULL;
-//     int fVerbose = 0;
-
-//     Abc_Ntk_t * pNtkInput = NULL;
-//     Abc_Ntk_t * pNtkGold = NULL;
-
-//     Extra_UtilGetoptReset();
-//     while ( ( c = Extra_UtilGetopt( argc, argv, "Rtmkpgvhoc" ) ) != EOF ) {
-//         switch ( c ) {
-//         case 'R': if ( globalUtilOptind >= argc ) goto usage; Params.nPatterns = atoi(argv[globalUtilOptind++]); break;
-//         case 't': if ( globalUtilOptind >= argc ) goto usage; Params.nMinGain = atoi(argv[globalUtilOptind++]); break;
-//         case 'd': if ( globalUtilOptind >= argc ) goto usage; Params.nMinLevelDiff = atoi(argv[globalUtilOptind++]); break;
-//         case 'm': if ( globalUtilOptind >= argc ) goto usage; Params.nMaxError = atoi(argv[globalUtilOptind++]); break;
-//         case 'k': if ( globalUtilOptind >= argc ) goto usage; Params.nTopK = atoi(argv[globalUtilOptind++]); break;
-//         case 'p': if ( globalUtilOptind >= argc ) goto usage; pFileNamePat = argv[globalUtilOptind++]; break;
-//         case 'g': if ( globalUtilOptind >= argc ) goto usage; pFileNameGold = argv[globalUtilOptind++]; break;
-//         case 'o': if ( globalUtilOptind >= argc ) goto usage; pFileNameFinal = argv[globalUtilOptind++]; break;
-//         case 'c': if ( globalUtilOptind >= argc ) goto usage; pFileNameCands = argv[globalUtilOptind++]; break;
-//         case 'v': fVerbose ^= 1; break;
-//         case 'h': goto usage;
-//         default: goto usage;
-//         }
-//     }
-
-//     if ( argc - globalUtilOptind != 2 ) {
-//         Abc_Print( -1, "Error: Missing input or output filename.\n" );
-//         goto usage;
-//     }
-//     pFileNameIn  = argv[globalUtilOptind];
-//     pFileNameOut = argv[globalUtilOptind + 1];
-
-//     // 1. 读取网表 (Input & Golden)
-//     pNtkInput = Io_Read( pFileNameIn, IO_FILE_EQN, 1, 0 );
-//     if ( pNtkInput == NULL ) return 1;
-//     if ( !Abc_NtkIsStrash(pNtkInput) ) {
-//         Abc_NtkSweep(pNtkInput, 1);
-//         Abc_Ntk_t * pTemp = Abc_NtkStrash( pNtkInput, 1, 0, 0 );
-//         Abc_NtkDelete( pNtkInput );
-//         pNtkInput = pTemp;
-//     }
-
-//     if ( pFileNameGold ) {
-//         pNtkGold = Io_Read( pFileNameGold, IO_FILE_EQN, 1, 0 );
-//         if ( pNtkGold == NULL ) { Abc_NtkDelete( pNtkInput ); return 1; }
-//         if ( !Abc_NtkIsStrash(pNtkGold) ) {
-//             Abc_NtkSweep(pNtkGold, 1);
-//             Abc_Ntk_t * pTemp = Abc_NtkStrash( pNtkGold, 1, 0, 0 );
-//             Abc_NtkDelete( pNtkGold );
-//             pNtkGold = pTemp;
-//         }
-//     } else {
-//         printf("Warning: No Golden Model provided. Assuming Input netlist has all PIs.\n");
-//         pNtkGold = Abc_NtkDup( pNtkInput );
-//     }
-
-//     // 2. PI/PO 严格对齐 (关键修复)
-//     // 即使 Input 缺 PI，以 Golden 为准补全
-//     int nTotalPis = Abc_NtkPiNum(pNtkGold);
-    
-//     if ( Abc_NtkPiNum(pNtkInput) > nTotalPis ) nTotalPis = Abc_NtkPiNum(pNtkInput);
-//     Params.nTotalPis = nTotalPis;
-//     Abc_NtkInsertPseudoPis( pNtkInput, nTotalPis );
-//     Abc_NtkInsertPseudoPis( pNtkGold,  nTotalPis );
-//     Abc_NtkSortPisByName( pNtkInput );
-//     Abc_NtkSortPisByName( pNtkGold );
-
-//     if ( fVerbose ) {
-//         Abc_NtkCheckPiOrder(pNtkInput, "Input-PI");
-//         Abc_NtkCheckPiOrder(pNtkGold, "Gold-PI");
-//     }
-
-//     // 3. 加载外部 Patterns
-//     if ( pFileNamePat ) {
-//         int nLoaded = 0;
-//         int * pFilePats = LoadPatternsFromFile( pFileNamePat, nTotalPis, &nLoaded );
-//         if ( pFilePats ) {
-//             Params.pExtPatterns = pFilePats;
-//             Params.nExtPatNum   = nLoaded;
-//             if ( Params.nExtPatNum > Params.nPatterns ) {
-//                 Params.nPatterns = Params.nExtPatNum;
-//                 if ( Params.nPatterns % 32 != 0 ) Params.nPatterns = ((Params.nPatterns / 32) + 1) * 32;
-//             }
-//         }
-//     }
-
-//     // 4. 执行核心算法
-//     Vec_Ptr_t * vCands;
-//     abctime clk = Abc_Clock(); // 计时器开始 (start1)
-//     if ( pFileNameCands ) {
-//         // [新增分支] 如果提供了候选文件，使用快速验证模式
-//         if ( fVerbose ) printf("Running SASIMI in Verification Mode (Cands=%s)...\n", pFileNameCands);
-//         vCands = Abc_NtkSasimiGetExtCandidates( pNtkInput, pNtkGold, &Params, pFileNameCands );
-//     } else {
-//         // [原有分支] 否则执行全量搜索
-//         if ( fVerbose ) printf("Running SASIMI (Pats=%d, Ext=%d, Gain=%d, Err=%d)...\n", Params.nPatterns, Params.nExtPatNum, Params.nMinGain, Params.nMaxError);
-//         vCands = Abc_NtkSasimiFindCandidates( pNtkInput, pNtkGold, &Params );
-//     }
-//     if ( fVerbose ) {
-//         printf("Found %d SASIMI LAC candidates.  ", Vec_PtrSize(vCands));
-//         ABC_PRT( "Candidate search time", Abc_Clock() - clk ); // 计时结束并打印 (end1)
-//     }
-
-//     // 5. SAT 验证与导出
-//     clk = Abc_Clock(); // 计时器重置 (start2)
-//     Sasimi_VerifyAndExport( pNtkInput, pNtkGold, vCands, &Params,  pFileNameOut, pFileNameFinal, pFileNamePat, fVerbose );
-//     if ( fVerbose ) {
-//         ABC_PRT( "SAT verification and export time", Abc_Clock() - clk ); // 计时结束并打印 (end2)
-//     }
-
-//     // 清理
-//     Vec_PtrForEachEntry( Sasimi_Cand_t *, vCands, pCand, i ) ABC_FREE( pCand );
-//     Vec_PtrFree( vCands );
-//     if ( Params.pExtPatterns ) ABC_FREE( Params.pExtPatterns );
-//     if ( pNtkInput ) Abc_NtkDelete( pNtkInput );
-//     if ( pNtkGold )  Abc_NtkDelete( pNtkGold );
-
-//     return 0;
-
-// usage:
-//     Abc_Print( -2, "usage: get_sasimi_classes -g <gold> -p <pat> ... <in> <out>\n" );
-//     Abc_Print( -2, "\t         generates SASIMI LAC candidates with Golden Model verification\n" );
-//     Abc_Print( -2, "\t-R <num> : total simulation patterns [default = %d]\n", Params.nPatterns );
-//     Abc_Print( -2, "\t-p <file>: external pattern file (.pat)\n" );
-//     Abc_Print( -2, "\t-g <file>: golden model file (.eqn) [REQUIRED]\n" );
-//     Abc_Print( -2, "\t-t <num> : minimum gain threshold [default = %d]\n", Params.nMinGain );
-//     Abc_Print( -2, "\t-d <num> : minimum level difference [default = %d]\n", Params.nMinLevelDiff );
-//     Abc_Print( -2, "\t-m <num> : maximum error count [default = %d]\n", Params.nMaxError );
-//     Abc_Print( -2, "\t-k <num> : max candidates to output [default = %d]\n", Params.nTopK );
-//     Abc_Print( -2, "\t-o <file>: output final LAC netlist (.eqn)\n" );
-//     Abc_Print( -2, "\t-c <file>: external candidate file (union_lac_cands.txt) [OPTIONAL]\n" );
-//     Abc_Print( -2, "\t-v       : verbose output\n" );
-//     return 1;
-// }
 int Abc_CommandDumpSASIMILACClassesWithSATcheck(Abc_Frame_t * pAbc, int argc, char ** argv) 
 {
     Sasimi_Params_t Params;
@@ -59979,7 +60138,6 @@ usage:
     Abc_Print( -2, "\t-v       : verbose output\n" );
     return 1;
 }
-
 
 /**
  * @brief 为 Baseline 准备网表：遍历所有内部节点，强制创建 rc_ 开头的 PO
@@ -60847,7 +61005,6 @@ static int CharToVal( char c ) {
     return 0;
 }
 
-
 // 核心算法：十进制字符串除以 2
 // pDecStr: 输入的十进制字符串 (会被原地修改！)
 // 返回值: 余数 (0 或 1，即当前的 LSB)
@@ -60956,68 +61113,6 @@ static Abc_Obj_t * BuildGreaterThanConstBig( Abc_Ntk_t * pNtk, Vec_Ptr_t * sumVe
     return isGT; 
 }
 
-// ===========================================================================
-// 辅助结构与函数：PO Config 解析
-// ===========================================================================
-typedef struct PoWeightInfo_t_ {
-    char * pName;
-    int    weightIdx; // 对应 2^k 中的 k
-} PoWeightInfo_t;
-
-// 读取 poconfig 文件
-static Vec_Ptr_t * ReadPoConfig( char * pFileName )
-{
-    FILE * pFile = fopen( pFileName, "r" );
-    if ( !pFile ) { printf("Error: Cannot open config file %s\n", pFileName); return NULL; }
-
-    Vec_Ptr_t * vConfig = Vec_PtrAlloc( 100 );
-    char Buffer[1024];
-    char Name[512], PowerStr[512];
-    
-    while ( fgets( Buffer, 1024, pFile ) )
-    {
-        // 跳过注释和空行
-        if ( Buffer[0] == '#' || Buffer[0] == '\n' || Buffer[0] == '\0' ) continue;
-        // 跳过 TYPE 定义等非映射行
-        if ( strncmp(Buffer, "TYPE", 4) == 0 ) continue;
-
-        if ( sscanf( Buffer, "%s %s", Name, PowerStr ) == 2 )
-        {
-            // 解析 2^k
-            char * pUnsigned = strchr( PowerStr, '^' );
-            if ( pUnsigned )
-            {
-                PoWeightInfo_t * pEntry = ABC_ALLOC( PoWeightInfo_t, 1 );
-                pEntry->pName = Extra_UtilStrsav( Name );
-                pEntry->weightIdx = atoi( pUnsigned + 1 ); 
-                Vec_PtrPush( vConfig, pEntry );
-            }
-        }
-    }
-    fclose( pFile );
-    return vConfig;
-}
-
-static int GetWeightIndex( Vec_Ptr_t * vConfig, char * pName )
-{
-    PoWeightInfo_t * pEntry;
-    int i;
-    Vec_PtrForEachEntry( PoWeightInfo_t *, vConfig, pEntry, i )
-        if ( !strcmp(pEntry->pName, pName) ) return pEntry->weightIdx;
-    return -1;
-}
-
-static void FreePoConfig( Vec_Ptr_t * vConfig )
-{
-    PoWeightInfo_t * pEntry;
-    int i;
-    Vec_PtrForEachEntry( PoWeightInfo_t *, vConfig, pEntry, i )
-    {
-        ABC_FREE( pEntry->pName );
-        ABC_FREE( pEntry );
-    }
-    Vec_PtrFree( vConfig );
-}
 
 // ===========================================================================
 // 辅助函数：绝对值差分构造 |A - B|

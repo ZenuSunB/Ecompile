@@ -16,8 +16,8 @@ fi
 work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works_temp"
 DATAFOLD="converted_circuit_strash"
 cache_mode="2" # 0: 不使用 1：使用 2：原始eqn
-target_dir="EPFL" # benchmark选择 
-target_eqn="adder.eqn"
+target_dir="ISCAS85" # benchmark选择 
+target_eqn="c7552.eqn"
 target="${target_dir}/${target_eqn}"
 work_dir="${work_dir}/${target_dir}/${target_eqn%.eqn}"
 
