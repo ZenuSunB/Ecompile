@@ -131,12 +131,90 @@ static inline void Scl_ConFree( Scl_Con_t * p )
   SeeAlso     []
 
 ***********************************************************************/
+// static inline int Scl_ConParse( Scl_Con_t * p, Abc_Nam_t * pNamI, Abc_Nam_t * pNamO )
+// {
+//     char Buffer[1000];
+//     char * pToken, * pToken2, * pToken3, * pName; 
+//     int i, Num = -1, nLines = 0; int Value;
+//     FILE * pFile = fopen( p->pFileName, "rb" );
+//     while ( fgets( Buffer, 1000, pFile ) )
+//     {
+//         nLines++;
+//         pToken = strtok( Buffer, " \t\r\n" );
+//         if ( pToken == NULL )
+//             continue;
+//         pToken2 = strtok( NULL, " \t\r\n" );
+//         if ( pToken2 == NULL )
+//         {
+//             printf( "Line %d: Skipping directive \"%s\" without argument.\n", nLines, pToken );
+//             continue;
+//         }
+//         pToken3 = strtok( NULL, " \t\r\n" );
+//         if ( !strcmp(pToken, ".model") )                                p->pModelName  = Abc_UtilStrsav(pToken2);
+//         else if ( !strcmp(pToken, SCL_DEF_DIRECTIVE(SCL_INPUT_CELL)) )  p->pInCellDef  = Abc_UtilStrsav(pToken2);
+//         else if ( !strcmp(pToken, SCL_DEF_DIRECTIVE(SCL_INPUT_ARR))  )  p->tInArrDef   = Scl_Flt2Int(atof(pToken2));
+//         else if ( !strcmp(pToken, SCL_DEF_DIRECTIVE(SCL_INPUT_SLEW)) )  p->tInSlewDef  = Scl_Flt2Int(atof(pToken2));
+//         else if ( !strcmp(pToken, SCL_DEF_DIRECTIVE(SCL_INPUT_LOAD)) )  p->tInLoadDef  = Scl_Flt2Int(atof(pToken2));
+//         else if ( !strcmp(pToken, SCL_DEF_DIRECTIVE(SCL_OUTPUT_REQ)) )  p->tOutReqDef  = Scl_Flt2Int(atof(pToken2));
+//         else if ( !strcmp(pToken, SCL_DEF_DIRECTIVE(SCL_OUTPUT_LOAD)))  p->tOutLoadDef = Scl_Flt2Int(atof(pToken2));
+//         else if ( pToken3 == NULL ) { printf( "Directive %s should be followed by two arguments.\n", pToken ); continue; }
+//         else if ( !strcmp(pToken, SCL_DIRECTIVE(SCL_INPUT_CELL))  )     if ( (Num = Abc_NamStrFind(pNamI, pToken2)) > 0 )  Vec_PtrWriteEntry( &p->vInCells,  Num-1, Abc_UtilStrsav(pToken3) );    else printf( "Line %d: Cannot find input \"%s\".\n", nLines, pToken2 );
+//         else if ( !strcmp(pToken, SCL_DIRECTIVE(SCL_INPUT_ARR))   )     if ( (Num = Abc_NamStrFind(pNamI, pToken2)) > 0 )  Vec_IntWriteEntry( &p->vInArrs,   Num-1, Scl_Flt2Int(atof(pToken3)) ); else printf( "Line %d: Cannot find input \"%s\".\n", nLines, pToken2 );
+//         else if ( !strcmp(pToken, SCL_DIRECTIVE(SCL_INPUT_SLEW))  )     if ( (Num = Abc_NamStrFind(pNamI, pToken2)) > 0 )  Vec_IntWriteEntry( &p->vInSlews,  Num-1, Scl_Flt2Int(atof(pToken3)) ); else printf( "Line %d: Cannot find input \"%s\".\n", nLines, pToken2 );
+//         else if ( !strcmp(pToken, SCL_DIRECTIVE(SCL_INPUT_LOAD))  )     if ( (Num = Abc_NamStrFind(pNamI, pToken2)) > 0 )  Vec_IntWriteEntry( &p->vInLoads,  Num-1, Scl_Flt2Int(atof(pToken3)) ); else printf( "Line %d: Cannot find input \"%s\".\n", nLines, pToken2 );
+//         else if ( !strcmp(pToken, SCL_DIRECTIVE(SCL_OUTPUT_REQ))  )     if ( (Num = Abc_NamStrFind(pNamO, pToken2)) > 0 )  Vec_IntWriteEntry( &p->vOutReqs,  Num-1, Scl_Flt2Int(atof(pToken3)) ); else printf( "Line %d: Cannot find output \"%s\".\n", nLines, pToken2 );
+//         else if ( !strcmp(pToken, SCL_DIRECTIVE(SCL_OUTPUT_LOAD)) )     if ( (Num = Abc_NamStrFind(pNamO, pToken2)) > 0 )  Vec_IntWriteEntry( &p->vOutLoads, Num-1, Scl_Flt2Int(atof(pToken3)) ); else printf( "Line %d: Cannot find output \"%s\".\n", nLines, pToken2 );
+//         else {
+//             // [添加这行调试代码]
+//             printf("DEBUG: Token is [%s], Expected OutputLoad is [%s]\n", pToken, SCL_DIRECTIVE(SCL_OUTPUT_LOAD));
+            
+//             printf( "Line %d: Skipping unrecognized directive \"%s\".\n", nLines, pToken );
+//         }
+//     }
+//     // set missing defaults
+//     if ( p->pInCellDef  == NULL )          p->pInCellDef  = NULL; // consider using buffer from the current library
+//     if ( p->tInArrDef   == SCL_INFINITY )  p->tInArrDef   = 0;
+//     if ( p->tInSlewDef  == SCL_INFINITY )  p->tInSlewDef  = 0;
+//     if ( p->tInLoadDef  == SCL_INFINITY )  p->tInLoadDef  = 0;
+//     if ( p->tOutReqDef  == SCL_INFINITY )  p->tOutReqDef  = 0;
+//     if ( p->tOutLoadDef == SCL_INFINITY )  p->tOutLoadDef = 0;
+//     // set individual defaults
+//     if ( p->pInCellDef )
+//     Vec_PtrForEachEntry(char *, &p->vInCells, pName, i) if ( pName == NULL )          Vec_PtrWriteEntry( &p->vInCells,  i, Abc_UtilStrsav(p->pInCellDef) );
+//     Vec_IntForEachEntry( &p->vInArrs, Value, i )        if ( Value == SCL_INFINITY )  Vec_IntWriteEntry( &p->vInArrs,   i, p->tInArrDef );
+//     Vec_IntForEachEntry( &p->vInSlews, Value, i )       if ( Value == SCL_INFINITY )  Vec_IntWriteEntry( &p->vInSlews,  i, p->tInSlewDef );
+//     Vec_IntForEachEntry( &p->vInLoads, Value, i )       if ( Value == SCL_INFINITY )  Vec_IntWriteEntry( &p->vInLoads,  i, p->tInLoadDef );
+//     Vec_IntForEachEntry( &p->vOutReqs, Value, i )       if ( Value == SCL_INFINITY )  Vec_IntWriteEntry( &p->vOutReqs,  i, p->tOutReqDef );
+//     Vec_IntForEachEntry( &p->vOutLoads, Value, i )      if ( Value == SCL_INFINITY )  Vec_IntWriteEntry( &p->vOutLoads, i, p->tOutLoadDef );
+
+//     fclose( pFile );
+//     return 1;
+// }
+/**Function*************************************************************
+
+  Synopsis    [Manager serialization.]
+
+  Description [Parses the .cons file using hardcoded string literals 
+               to avoid C preprocessor stringification issues.]
+               
+  SideEffects []
+
+  SeeAlso     []
+
+***********************************************************************/
+
 static inline int Scl_ConParse( Scl_Con_t * p, Abc_Nam_t * pNamI, Abc_Nam_t * pNamO )
 {
     char Buffer[1000];
     char * pToken, * pToken2, * pToken3, * pName; 
     int i, Num = -1, nLines = 0; int Value;
     FILE * pFile = fopen( p->pFileName, "rb" );
+    if ( pFile == NULL )
+    {
+        printf( "Error: Cannot open constraint file \"%s\".\n", p->pFileName );
+        return 0;
+    }
+
     while ( fgets( Buffer, 1000, pFile ) )
     {
         nLines++;
@@ -150,41 +228,115 @@ static inline int Scl_ConParse( Scl_Con_t * p, Abc_Nam_t * pNamI, Abc_Nam_t * pN
             continue;
         }
         pToken3 = strtok( NULL, " \t\r\n" );
+
+        // =========================================================================
+        // FIXED: Using direct string literals to match the writer output exactly.
+        // =========================================================================
+
+        // 1. Model Name
         if ( !strcmp(pToken, ".model") )                                p->pModelName  = Abc_UtilStrsav(pToken2);
-        else if ( !strcmp(pToken, SCL_DEF_DIRECTIVE(SCL_INPUT_CELL)) )  p->pInCellDef  = Abc_UtilStrsav(pToken2);
-        else if ( !strcmp(pToken, SCL_DEF_DIRECTIVE(SCL_INPUT_ARR))  )  p->tInArrDef   = Scl_Flt2Int(atof(pToken2));
-        else if ( !strcmp(pToken, SCL_DEF_DIRECTIVE(SCL_INPUT_SLEW)) )  p->tInSlewDef  = Scl_Flt2Int(atof(pToken2));
-        else if ( !strcmp(pToken, SCL_DEF_DIRECTIVE(SCL_INPUT_LOAD)) )  p->tInLoadDef  = Scl_Flt2Int(atof(pToken2));
-        else if ( !strcmp(pToken, SCL_DEF_DIRECTIVE(SCL_OUTPUT_REQ)) )  p->tOutReqDef  = Scl_Flt2Int(atof(pToken2));
-        else if ( !strcmp(pToken, SCL_DEF_DIRECTIVE(SCL_OUTPUT_LOAD)))  p->tOutLoadDef = Scl_Flt2Int(atof(pToken2));
-        else if ( pToken3 == NULL ) { printf( "Directive %s should be followed by two arguments.\n", pToken ); continue; }
-        else if ( !strcmp(pToken, SCL_DIRECTIVE(SCL_INPUT_CELL))  )     if ( (Num = Abc_NamStrFind(pNamI, pToken2)) > 0 )  Vec_PtrWriteEntry( &p->vInCells,  Num-1, Abc_UtilStrsav(pToken3) );    else printf( "Line %d: Cannot find input \"%s\".\n", nLines, pToken2 );
-        else if ( !strcmp(pToken, SCL_DIRECTIVE(SCL_INPUT_ARR))   )     if ( (Num = Abc_NamStrFind(pNamI, pToken2)) > 0 )  Vec_IntWriteEntry( &p->vInArrs,   Num-1, Scl_Flt2Int(atof(pToken3)) ); else printf( "Line %d: Cannot find input \"%s\".\n", nLines, pToken2 );
-        else if ( !strcmp(pToken, SCL_DIRECTIVE(SCL_INPUT_SLEW))  )     if ( (Num = Abc_NamStrFind(pNamI, pToken2)) > 0 )  Vec_IntWriteEntry( &p->vInSlews,  Num-1, Scl_Flt2Int(atof(pToken3)) ); else printf( "Line %d: Cannot find input \"%s\".\n", nLines, pToken2 );
-        else if ( !strcmp(pToken, SCL_DIRECTIVE(SCL_INPUT_LOAD))  )     if ( (Num = Abc_NamStrFind(pNamI, pToken2)) > 0 )  Vec_IntWriteEntry( &p->vInLoads,  Num-1, Scl_Flt2Int(atof(pToken3)) ); else printf( "Line %d: Cannot find input \"%s\".\n", nLines, pToken2 );
-        else if ( !strcmp(pToken, SCL_DIRECTIVE(SCL_OUTPUT_REQ))  )     if ( (Num = Abc_NamStrFind(pNamO, pToken2)) > 0 )  Vec_IntWriteEntry( &p->vOutReqs,  Num-1, Scl_Flt2Int(atof(pToken3)) ); else printf( "Line %d: Cannot find output \"%s\".\n", nLines, pToken2 );
-        else if ( !strcmp(pToken, SCL_DIRECTIVE(SCL_OUTPUT_LOAD)) )     if ( (Num = Abc_NamStrFind(pNamO, pToken2)) > 0 )  Vec_IntWriteEntry( &p->vOutLoads, Num-1, Scl_Flt2Int(atof(pToken3)) ); else printf( "Line %d: Cannot find output \"%s\".\n", nLines, pToken2 );
-        else printf( "Line %d: Skipping unrecognized directive \"%s\".\n", nLines, pToken );
+        
+        // 2. Default Constraints (Global)
+        else if ( !strcmp(pToken, ".default_input_cell") )      p->pInCellDef  = Abc_UtilStrsav(pToken2);
+        else if ( !strcmp(pToken, ".default_input_arrival") )   p->tInArrDef   = Scl_Flt2Int(atof(pToken2));
+        else if ( !strcmp(pToken, ".default_input_slew") )      p->tInSlewDef  = Scl_Flt2Int(atof(pToken2));
+        else if ( !strcmp(pToken, ".default_input_load") )      p->tInLoadDef  = Scl_Flt2Int(atof(pToken2));
+        else if ( !strcmp(pToken, ".default_output_required") ) p->tOutReqDef  = Scl_Flt2Int(atof(pToken2));
+        else if ( !strcmp(pToken, ".default_output_load") )     p->tOutLoadDef = Scl_Flt2Int(atof(pToken2));
+        
+        // Check for missing 2nd argument for Per-Pin constraints
+        else if ( pToken3 == NULL ) { 
+            printf( "Line %d: Directive %s should be followed by two arguments.\n", nLines, pToken ); 
+            continue; 
+        }
+        
+        // 3. Per-Pin Input Constraints
+        else if ( !strcmp(pToken, ".input_cell") )     
+        { 
+            if ( (Num = Abc_NamStrFind(pNamI, pToken2)) > 0 )  
+                Vec_PtrWriteEntry( &p->vInCells,  Num-1, Abc_UtilStrsav(pToken3) );    
+            else 
+                printf( "Line %d: Cannot find input \"%s\".\n", nLines, pToken2 ); 
+        }
+        else if ( !strcmp(pToken, ".input_arrival") )     
+        { 
+            if ( (Num = Abc_NamStrFind(pNamI, pToken2)) > 0 )  
+                Vec_IntWriteEntry( &p->vInArrs,   Num-1, Scl_Flt2Int(atof(pToken3)) ); 
+            else 
+                printf( "Line %d: Cannot find input \"%s\".\n", nLines, pToken2 ); 
+        }
+        else if ( !strcmp(pToken, ".input_slew") )     
+        { 
+            if ( (Num = Abc_NamStrFind(pNamI, pToken2)) > 0 )  
+                Vec_IntWriteEntry( &p->vInSlews,  Num-1, Scl_Flt2Int(atof(pToken3)) ); 
+            else 
+                printf( "Line %d: Cannot find input \"%s\".\n", nLines, pToken2 ); 
+        }
+        else if ( !strcmp(pToken, ".input_load") )     
+        { 
+            if ( (Num = Abc_NamStrFind(pNamI, pToken2)) > 0 )  
+                Vec_IntWriteEntry( &p->vInLoads,  Num-1, Scl_Flt2Int(atof(pToken3)) ); 
+            else 
+                printf( "Line %d: Cannot find input \"%s\".\n", nLines, pToken2 ); 
+        }
+
+        // 4. Per-Pin Output Constraints
+        else if ( !strcmp(pToken, ".output_required") )     
+        { 
+            if ( (Num = Abc_NamStrFind(pNamO, pToken2)) > 0 )  
+                Vec_IntWriteEntry( &p->vOutReqs,  Num-1, Scl_Flt2Int(atof(pToken3)) ); 
+            else 
+                printf( "Line %d: Cannot find output \"%s\".\n", nLines, pToken2 ); 
+        }
+        else if ( !strcmp(pToken, ".output_load") )     
+        { 
+            if ( (Num = Abc_NamStrFind(pNamO, pToken2)) > 0 )  
+                Vec_IntWriteEntry( &p->vOutLoads, Num-1, Scl_Flt2Int(atof(pToken3)) ); 
+            else 
+                printf( "Line %d: Cannot find output \"%s\".\n", nLines, pToken2 ); 
+        }
+        
+        else 
+        {
+            printf( "Line %d: Skipping unrecognized directive \"%s\".\n", nLines, pToken );
+        }
     }
-    // set missing defaults
+
+    // =========================================================================
+    // Post-processing: Apply defaults to missing values
+    // =========================================================================
     if ( p->pInCellDef  == NULL )          p->pInCellDef  = NULL; // consider using buffer from the current library
     if ( p->tInArrDef   == SCL_INFINITY )  p->tInArrDef   = 0;
     if ( p->tInSlewDef  == SCL_INFINITY )  p->tInSlewDef  = 0;
     if ( p->tInLoadDef  == SCL_INFINITY )  p->tInLoadDef  = 0;
     if ( p->tOutReqDef  == SCL_INFINITY )  p->tOutReqDef  = 0;
     if ( p->tOutLoadDef == SCL_INFINITY )  p->tOutLoadDef = 0;
-    // set individual defaults
+
+    // Set individual defaults where specific constraints were missing
     if ( p->pInCellDef )
-    Vec_PtrForEachEntry(char *, &p->vInCells, pName, i) if ( pName == NULL )          Vec_PtrWriteEntry( &p->vInCells,  i, Abc_UtilStrsav(p->pInCellDef) );
-    Vec_IntForEachEntry( &p->vInArrs, Value, i )        if ( Value == SCL_INFINITY )  Vec_IntWriteEntry( &p->vInArrs,   i, p->tInArrDef );
-    Vec_IntForEachEntry( &p->vInSlews, Value, i )       if ( Value == SCL_INFINITY )  Vec_IntWriteEntry( &p->vInSlews,  i, p->tInSlewDef );
-    Vec_IntForEachEntry( &p->vInLoads, Value, i )       if ( Value == SCL_INFINITY )  Vec_IntWriteEntry( &p->vInLoads,  i, p->tInLoadDef );
-    Vec_IntForEachEntry( &p->vOutReqs, Value, i )       if ( Value == SCL_INFINITY )  Vec_IntWriteEntry( &p->vOutReqs,  i, p->tOutReqDef );
-    Vec_IntForEachEntry( &p->vOutLoads, Value, i )      if ( Value == SCL_INFINITY )  Vec_IntWriteEntry( &p->vOutLoads, i, p->tOutLoadDef );
+        Vec_PtrForEachEntry(char *, &p->vInCells, pName, i) 
+            if ( pName == NULL ) Vec_PtrWriteEntry( &p->vInCells, i, Abc_UtilStrsav(p->pInCellDef) );
+            
+    Vec_IntForEachEntry( &p->vInArrs, Value, i )        
+        if ( Value == SCL_INFINITY )  Vec_IntWriteEntry( &p->vInArrs,   i, p->tInArrDef );
+        
+    Vec_IntForEachEntry( &p->vInSlews, Value, i )       
+        if ( Value == SCL_INFINITY )  Vec_IntWriteEntry( &p->vInSlews,  i, p->tInSlewDef );
+        
+    Vec_IntForEachEntry( &p->vInLoads, Value, i )       
+        if ( Value == SCL_INFINITY )  Vec_IntWriteEntry( &p->vInLoads,  i, p->tInLoadDef );
+        
+    Vec_IntForEachEntry( &p->vOutReqs, Value, i )       
+        if ( Value == SCL_INFINITY )  Vec_IntWriteEntry( &p->vOutReqs,  i, p->tOutReqDef );
+        
+    Vec_IntForEachEntry( &p->vOutLoads, Value, i )      
+        if ( Value == SCL_INFINITY )  Vec_IntWriteEntry( &p->vOutLoads, i, p->tOutLoadDef );
 
     fclose( pFile );
     return 1;
 }
+
+
 static inline Scl_Con_t * Scl_ConRead( char * pFileName, Abc_Nam_t * pNamI, Abc_Nam_t * pNamO )
 {
     Scl_Con_t * p = Scl_ConAlloc( pFileName, pNamI, pNamO );

@@ -214,6 +214,17 @@ Fraig_Node_t * Fraig_NodeAnd( Fraig_Man_t * p, Fraig_Node_t * p1, Fraig_Node_t *
     return Fraig_NodeAndCanon( p, p1, p2 );
 }
 
+// Fraig_Node_t * Fraig_NodeAndWithApproximate( Fraig_Man_t * p, Fraig_Node_t * p1, Fraig_Node_t * p2, int fUseApproximate )
+// {
+//     return Fraig_NodeAndCanonWithApproximate( p, p1, p2, fUseApproximate);
+// }
+
+Fraig_Node_t * Fraig_NodeAndWithApproximate( Fraig_Man_t * p, Fraig_Node_t * p1, Fraig_Node_t * p2, int fUseApproximate, unsigned * pObs )
+{
+    // 将 pObs 透传给 Canon 函数
+    return Fraig_NodeAndCanonWithApproximate( p, p1, p2, fUseApproximate, pObs );
+}
+
 /**Function*************************************************************
 
   Synopsis    [Perfoms the OR operation with functional hashing.]

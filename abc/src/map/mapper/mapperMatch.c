@@ -556,6 +556,13 @@ void Map_NodeTransferArrivalTimes( Map_Man_t * p, Map_Node_t * pNode )
         assert( 0 );
     }
 
+    // debug, print arrival times
+    // printf( "@@@@@@@@@@@@@@@@@@ Node %d: Arrival Rise0 = %.2f, Fall0 = %.2f, Worst0 = %.2f\n", 
+    //     pNode->Num, pNode->tArrival[0].Rise, pNode->tArrival[0].Fall, pNode->tArrival[0].Worst );
+    // printf( "@@@@@@@@@@@@@@@@@@ Node %d: Arrival Rise1 = %.2f, Fall1 = %.2f, Worst1 = %.2f\n", 
+    //     pNode->Num, pNode->tArrival[1].Rise, pNode->tArrival[1].Fall, pNode->tArrival[1].Worst );
+
+
 //    assert( pNode->tArrival[0].Rise < pNode->tRequired[0].Rise + p->fEpsilon );
 //    assert( pNode->tArrival[0].Fall < pNode->tRequired[0].Fall + p->fEpsilon );
 
@@ -589,6 +596,16 @@ int Map_MappingMatches( Map_Man_t * p )
     // use the externally given PI arrival times
     if ( p->fMappingMode == 0 )
         Map_MappingSetPiArrivalTimes( p );
+
+    // debug
+    // 打印每个pi的arrival time
+//    for ( i = 0; i < p->nInputs; i++ )
+//    {
+//        pNode = p->pInputs[i];
+//        printf( "@@@@@@@@@@@@@@@@@@ PI %d: Arrival Rise = %.2f, Fall = %.2f, Worst = %.2f\n", 
+//            pNode->Num, pNode->tArrival[1].Rise, pNode->tArrival[1].Fall, pNode->tArrival[1].Worst );
+//    }
+
 
     // estimate the fanouts
     if ( p->fMappingMode == 0 )

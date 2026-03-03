@@ -146,6 +146,10 @@ struct Fraig_ManStruct_t_
     unsigned *            pSimsDiff;     // used for simulation patterns
     unsigned *            pSimsTemp;     // used for simulation patterns
 
+    // for external patterns
+    int *         pExtPatterns;   // 外部 patterns 数组  
+    int           nExtPatterns;   // 外部 patterns 数量  
+    int           nExtPis;        // 外部 patterns 中的 PI 数量
     // the support information
     int                   nSuppWords;
     unsigned **           pSuppS;
@@ -201,6 +205,15 @@ struct Fraig_ManStruct_t_
     abctime               time2;         // time to perform another task
     abctime               time3;         // time to perform another task
     abctime               time4;         // time to perform another task
+
+    // [New] 近似计算相关成员
+    int              fUseApproximate; // 开关：是否启用近似功能
+    int              nApproxMaxDiff;  // 配置：允许的最大汉明距离阈值 (N)
+    Fraig_Node_t ** pTableWeight;    // [核心] 权重桶数组：pTableWeight[k] 存储 nOnes=k 的节点链表头
+    int              nWordsExt;       // 外部 Pattern 占用的 Word 数 (必须精确匹配)
+    int   fUseObs;           // [开关] 是否启用全局可观测性加权 (Observability-Awareness)
+                             // 如果为 1: 误差计算公式为 PopCount((Diff) & ObsMask)
+                             // 如果为 0: 误差计算公式为 PopCount(Diff)
 };
 
 // the mapping node
@@ -240,6 +253,13 @@ struct Fraig_NodeStruct_t_
     Fraig_Node_t *        pNextD;        // the next node in the list of nodes based on dynamic simulation
     Fraig_Node_t *        pNextE;        // the next structural choice (functionally-equivalent node)
     Fraig_Node_t *        pRepr;         // the canonical functional representative of the node
+
+    // [New] 添加链表指针，用于连接在同一个权重桶（nOnes 相同）中的节点
+    Fraig_Node_t * pNextW;
+    // [New] 添加标记位，用于判断 nOnes 是否已经计算过（避免重复 popcount）
+    unsigned              fOnesSet;
+    // [New] 增加这个标记位，防止重复插入导致死循环
+    unsigned              fInWeightTable;
 
     // simulation data
     unsigned              uHashR;        // the hash value for random information
@@ -399,6 +419,10 @@ extern void                Fraig_TablePrintStatsS( Fraig_Man_t * pMan );
 extern void                Fraig_TablePrintStatsF( Fraig_Man_t * pMan );
 extern void                Fraig_TablePrintStatsF0( Fraig_Man_t * pMan );
 extern int                 Fraig_TableRehashF0( Fraig_Man_t * pMan, int fLinkEquiv );
+
+// [New] 添加以下两行声明
+extern void             Fraig_WeightTableInsert( Fraig_Man_t * pMan, Fraig_Node_t * pNode );
+extern Fraig_Node_t * Fraig_HashTableLookupF_Approx( Fraig_Man_t * pMan, Fraig_Node_t * pNode, unsigned * pObs, int * is_approx );
 /*=== fraigUtil.c ===============================================================*/
 extern int                 Fraig_NodeCountPis( Msat_IntVec_t * vVars, int nVarsPi );
 extern int                 Fraig_NodeCountSuppVars( Fraig_Man_t * p, Fraig_Node_t * pNode, int fSuppStr );

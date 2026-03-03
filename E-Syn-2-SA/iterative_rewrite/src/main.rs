@@ -12,6 +12,9 @@ mod iterative_rewrite_baseline;
 mod profile;
 
 use iterative_rewrite::run_iterative_rewrite;
+use iterative_rewrite::run_iterative_rewrite_new;
+use iterative_rewrite::run_iterative_rewrite_modestr;
+use iterative_rewrite::run_iterative_rewrite_modestrV2;
 use iterative_rewrite_baseline::run_iterative_rewrite_baseline;
 use utils::cost_model::CostAgent;
 use utils::utils::*;
@@ -46,7 +49,7 @@ struct Args {
     saturate_times: usize,
 
     /// 节点数量限制  
-    #[arg(long, default_value = "200000000")]
+    #[arg(long, default_value = "5000000")]
     node_limit: usize,
 
     /// 节点数量限制  
@@ -89,8 +92,8 @@ struct Args {
     #[arg(long, default_value = "2")]
     num_subgraphs: usize,
 
-    /// 子图合并优化努力    0:  仅进行合并
-    ///                    1: 进行buffer/upsize/dnsize优化
+    /// 子图合并优化努力  0:  仅进行合并
+    ///                  1: 进行buffer/upsize/dnsize优化
     #[arg(long, default_value = "1")]
     merge_opt_efforts: usize,
 
@@ -110,9 +113,29 @@ struct Args {
     #[arg(long, default_value = "3")]
     subgraph_f: usize,
 
+    /// 子图切分参数is_use_departure
+    #[arg(long, action = clap::ArgAction::Set)]
+    subgraph_is_use_departure: bool,
+
+    /// 子图模式，0：global_critical_path, 1：local_slow_window
+    /// 默认使用 global_critical_path
+    #[arg(long, default_value = "0")]
+    subgraph_mode: usize,
+    
+    #[arg(long, default_value = "0.5")]
+    subgraph_mode_shift_ratio: f64,
+
     /// 最后一次是否启用全局优化
     #[arg(long, action = clap::ArgAction::Set)]
     last_global_opt: bool,
+
+    /// 模式字符串
+    #[arg(long, default_value = "1f;10sc;9sw")]
+    mode_str: String,
+
+    /// 是否开启语义等价检查
+    #[arg(long, action = clap::ArgAction::Set)]
+    is_semantic_eq_check: bool,
 
     /// 启用性能分析和指标收集  
     #[arg(long)]
@@ -131,6 +154,19 @@ struct Args {
     // 是否使用baseline iterative rewrite
     #[arg(long)]
     baseline: bool,
+
+    // 近似综合参数, poconfig文件路径
+    #[arg(long, default_value = "")]
+    poconfig: String,
+
+    // 近似综合参数, 最大汉明距离
+    #[arg(long, default_value = "40")]
+    max_ham_dist: usize,
+
+    // 近似综合参数, 最大误差距离
+    #[arg(long, default_value = "40")]
+    max_error_dist: String,
+
 }
 
 // 将原有逻辑提取到单独函数
@@ -169,6 +205,9 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         subgraph_w: args.subgraph_w,
         subgraph_d: args.subgraph_d,
         subgraph_m: args.subgraph_m,
+        subgraph_is_use_departure: args.subgraph_is_use_departure,
+        subgraph_mode: args.subgraph_mode,
+        subgraph_mode_shift_ratio : args.subgraph_mode_shift_ratio,
         subgraph_f: args.subgraph_f,
         profile: args.profile,
         topo_method: match args.topo_method.as_str() {
@@ -188,6 +227,12 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         last_global_opt: args.last_global_opt,
         temp_flag: args.temp_flag,
         cost_agent: CostAgent::default(),
+        mode_str: args.mode_str,
+        is_semantic_eq_check: args.is_semantic_eq_check,
+        current_mode: 0,
+        poconfig: args.poconfig,
+        max_ham_dist: args.max_ham_dist,
+        max_error_dist: args.max_error_dist,
     };
 
     // 运行迭代重写
@@ -212,7 +257,8 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
     } else if args.baseline {
         run_iterative_rewrite_baseline(config);
     } else {
-        run_iterative_rewrite(config);
+        // run_iterative_rewrite(config);
+        run_iterative_rewrite_modestrV2(config);
     }
 
     println!("========================================");

@@ -89,6 +89,352 @@ Abc_Ntk_t * Abc_NtkFraig( Abc_Ntk_t * pNtk, void * pParams, int fAllNodes, int f
     return pNtkNew;
 }
 
+#define FRAIG_NUM_WORDS(n)         (((n)>>5) + (((n)&31) > 0))
+
+// ===========================================================================
+// Function: Abc_NtkComputeObsMasks
+// Description: 
+//      预计算原始网表中所有节点的可观测性 (Observability)。
+//      返回一个一维数组，布局为：pObs[ObjId * nWords + WordIdx]
+// ===========================================================================
+unsigned * Abc_NtkComputeObsMasks( Abc_Ntk_t * pNtk, int * pPatterns, int nPatterns )
+{
+    // 1. 计算 Word 数量 (假设 32-bit unsigned)
+    int nWords = FRAIG_NUM_WORDS( nPatterns );
+    int nObjs = Abc_NtkObjNumMax(pNtk);
+    
+    // 2. 分配内存 (使用 calloc 初始化为 0)
+    // pVals: 存储每个节点的仿真值 (用于计算 Obs)
+    // pObs:  存储每个节点的 Obs 掩码 (最终结果)
+    unsigned * pVals = ABC_CALLOC( unsigned, nObjs * nWords );
+    unsigned * pObs  = ABC_CALLOC( unsigned, nObjs * nWords );
+    
+    Abc_Obj_t * pObj;
+    int i, w, b;
+
+    // ----------------------------------------------------------------
+    // 3. 正向仿真 (Forward Simulation) - 计算 Value
+    // ----------------------------------------------------------------
+    // 初始化 Const1 节点为全 1
+    // 注意：Abc_AigConst1(pNtk) 获取常量节点，必须确保它被设为 ~0u
+    pObj = Abc_AigConst1(pNtk);
+    unsigned * pSimConst1 = pVals + pObj->Id * nWords;
+    for ( w = 0; w < nWords; w++ )
+        pSimConst1[w] = ~0u;
+    // A. 设置 PI 的值 (Bit-Packing)
+    Abc_NtkForEachPi( pNtk, pObj, i ) // i 是 PI 的索引
+    {
+        unsigned * pSimPi = pVals + pObj->Id * nWords;
+        for ( w = 0; w < nWords; w++ )
+        {
+            unsigned wordVal = 0;
+            for ( b = 0; b < 32; b++ )
+            {
+                int patIdx = w * 32 + b;
+                if ( patIdx >= nPatterns ) break;
+                // pPatterns 是 Pattern-Major: [PatternID * nPis + PiID]
+                if ( pPatterns[patIdx * Abc_NtkPiNum(pNtk) + i] ) 
+                    wordVal |= (1u << b);
+            }
+            pSimPi[w] = wordVal;
+        }
+    }
+
+    // B. 内部节点求值 (按拓扑序)
+    Vec_Ptr_t * vNodes = Abc_NtkDfs( pNtk, 0 );
+    Vec_PtrForEachEntry( Abc_Obj_t *, vNodes, pObj, i )
+    {
+        unsigned * pSimRes = pVals + pObj->Id * nWords;
+        unsigned * pSim0   = pVals + Abc_ObjFanin0(pObj)->Id * nWords;
+        unsigned * pSim1   = pVals + Abc_ObjFanin1(pObj)->Id * nWords;
+        
+        int c0 = Abc_ObjFaninC0(pObj);
+        int c1 = Abc_ObjFaninC1(pObj);
+
+        for ( w = 0; w < nWords; w++ )
+        {
+            unsigned val0 = c0 ? ~pSim0[w] : pSim0[w];
+            unsigned val1 = c1 ? ~pSim1[w] : pSim1[w];
+            pSimRes[w] = val0 & val1; // AIG 只有 AND 逻辑
+        }
+    }
+
+    // ----------------------------------------------------------------
+    // 4. 反向传播 (Backward Propagation) - 计算 Obs
+    // ----------------------------------------------------------------
+    // A. 初始化 PO 的 Obs 为全 1 (0xFFFFFFFF)
+    Abc_NtkForEachPo( pNtk, pObj, i )
+    {
+        // PO 的 Fanin (Driver) 是我们要设置的起点
+        Abc_Obj_t * pDriver = Abc_ObjFanin0(pObj);
+        unsigned * pObsDriver = pObs + pDriver->Id * nWords;
+        for ( w = 0; w < nWords; w++ )
+            pObsDriver[w] = ~0u; 
+    }
+
+    // B. 反向遍历 (利用 vNodes 的逆序)
+    Vec_PtrForEachEntryReverse( Abc_Obj_t *, vNodes, pObj, i )
+    {
+        unsigned * pObsCurr = pObs + pObj->Id * nWords;
+        
+        // 优化：检查当前节点是否全为 0 (完全不可观测)
+        int isVisible = 0;
+        for ( w = 0; w < nWords; w++ ) {
+            if ( pObsCurr[w] ) { isVisible = 1; break; }
+        }
+        if ( !isVisible ) continue; 
+
+        // 准备 Fanins
+        unsigned * pObs0 = pObs + Abc_ObjFanin0(pObj)->Id * nWords;
+        unsigned * pObs1 = pObs + Abc_ObjFanin1(pObj)->Id * nWords;
+        
+        // 准备 Fanin Values (用于门控)
+        unsigned * pVal0 = pVals + Abc_ObjFanin0(pObj)->Id * nWords;
+        unsigned * pVal1 = pVals + Abc_ObjFanin1(pObj)->Id * nWords;
+
+        int c0 = Abc_ObjFaninC0(pObj);
+        int c1 = Abc_ObjFaninC1(pObj);
+
+        for ( w = 0; w < nWords; w++ )
+        {
+            unsigned curr = pObsCurr[w];
+            unsigned v0 = c0 ? ~pVal0[w] : pVal0[w];
+            unsigned v1 = c1 ? ~pVal1[w] : pVal1[w];
+
+            // AND 门规则：要观测 Fanin0，必须 Val(Fanin1) == 1
+            if ( curr ) {
+                pObs0[w] |= (curr & v1); 
+                pObs1[w] |= (curr & v0);
+            }
+        }
+    }
+
+    Vec_PtrFree(vNodes);
+    ABC_FREE(pVals); // Value 用完释放
+    return pObs;     // 返回 Obs 数组，外部负责释放
+}
+
+/**Function*************************************************************
+
+  Synopsis    [Converts the network to FRAIG with Observability-Aware Approximation.]
+
+  Description [这是一个独立的入口函数，专门用于带可观测性加权的近似逻辑综合。
+               它会预先计算 Obs Masks，并在构建 Fraig Node 时传入。
+               
+               关键特性：
+               1. 强制同步 Fraig 的内部仿真字宽与外部 Pattern 数量。
+               2. 预计算全网的可观测性掩码。
+               3. 在 Fraig 构建过程中，将 Obs 掩码传递给哈希查找函数。]
+               
+  SideEffects []
+
+  SeeAlso     []
+
+***********************************************************************/
+void * Abc_NtkToFraigWithObsApproximate( Abc_Ntk_t * pNtk, void * pParams, int fAllNodes, int fExdc, int fUseApproximate, int * pPatterns, int nPatterns, int nExtPis )
+{
+    Fraig_Params_t * pPars = (Fraig_Params_t *)pParams;
+    int fInternal = pPars->fInternal;
+    Fraig_Man_t * pMan;
+    ProgressBar * pProgress = NULL;
+    Vec_Ptr_t * vNodes;
+    Abc_Obj_t * pNode;
+    int i;
+    
+    // Obs & Patterns
+    unsigned * pObsTotal = NULL; 
+    int * pFullPatterns = NULL; // 混合后的真理向量
+
+    int nUserPatterns = 0;      // 用户必须匹配的 pattern 数
+    int nTotalPatterns = 0;     // 总 pattern 数 (User + Random)
+    int nWordsTotal = 0;        // 总字宽
+
+    assert( Abc_NtkIsStrash(pNtk) );
+    // ==========================================================================
+    // 1. 构建混合真理向量 (The Mixed Truth)
+    // ==========================================================================
+    // A. 确定总容量
+    nUserPatterns = (pPatterns != NULL) ? nPatterns : 0;
+    nTotalPatterns = pPars->nPatsRand;
+    assert(nUserPatterns<=nTotalPatterns);
+    // B. 分配混合数组
+    pFullPatterns = ABC_ALLOC( int, nExtPis * nTotalPatterns );
+    // C. 拷贝用户部分 (Strict Prefix)
+    if ( nUserPatterns > 0 ) 
+        memcpy( pFullPatterns, pPatterns, sizeof(int) * nExtPis * nUserPatterns );
+    // D. 填充随机部分 (Random Suffix)
+    if ( nTotalPatterns > nUserPatterns ) {
+        Abc_Random(1); // 这里的 Reset 保证 Obs 计算的一致性
+        int startIdx = nUserPatterns;
+        for ( i = startIdx; i < nTotalPatterns; i++ ) {
+            for ( int k = 0; k < nExtPis; ) {
+                unsigned randVal = Abc_Random(0);
+                for ( int b = 0; b < 32 && k < nExtPis; b++, k++ ) {
+                    pFullPatterns[i * nExtPis + k] = (randVal >> b) & 1;
+                }
+            }
+        }
+    }
+    // ==========================================================================
+    // 2. 预计算 Obs (基于 Full Patterns)
+    // ==========================================================================
+    // 同步参数：确保 Fraig 内部空间足够
+    nWordsTotal = FRAIG_NUM_WORDS( nTotalPatterns );
+    if ( !fInternal )
+        printf(">> [ObsApprox] Computing Obs for %d patterns (%d words). Strict: %d...\n", 
+               nTotalPatterns, nWordsTotal, nUserPatterns);
+    pObsTotal = Abc_NtkComputeObsMasks( pNtk, pFullPatterns, nTotalPatterns );
+    if ( !pObsTotal ) {
+        ABC_FREE( pFullPatterns );
+        return NULL;
+    }
+    // ==========================================================================
+    // 3. 初始化 Fraig 并 "骗" 入数据
+    // ==========================================================================
+    pMan = Fraig_ManCreate( pPars );
+    Fraig_ManSetExtPatterns( pMan, pFullPatterns, nTotalPatterns, nExtPis );
+    Abc_NtkCleanCopy( pNtk );
+    Abc_AigConst1(pNtk)->pCopy = (Abc_Obj_t *)Fraig_ManReadConst1(pMan);
+    Abc_NtkForEachCi( pNtk, pNode, i ){
+        pNode->pCopy = (Abc_Obj_t *)Fraig_ManReadIthVar(pMan, i);
+    }
+    // ==========================================================================
+    // 4. 切换模式：修改 nWordsExt
+    // ==========================================================================
+    // 现在数据已经进去了，我们将 nWordsExt 改回“用户定义的长度”。
+    // 这样底层的 Lookup 函数就会把这部分视为 Strict，剩下的视为 Approximate。
+    int nWordsStrict = 0;
+    if ( nUserPatterns > 0 )
+        nWordsStrict = FRAIG_NUM_WORDS( nUserPatterns );
+    // 调用你新写的 Helper 函数
+    Fraig_ManSetNumWordsExt( pMan, nWordsStrict );
+    // ==========================================================================
+    // 5. 构建与近似
+    // ==========================================================================
+    vNodes = Abc_AigDfs( pNtk, fAllNodes, 0 );
+    if ( !fInternal ) pProgress = Extra_ProgressBarStart( stdout, vNodes->nSize );
+    Vec_PtrForEachEntry( Abc_Obj_t *, vNodes, pNode, i )
+    {
+        if ( pProgress ) Extra_ProgressBarUpdate( pProgress, i, NULL );
+        if ( Abc_ObjFaninNum(pNode) == 0 ) continue;
+
+        unsigned * pNodeObs = pObsTotal + (pNode->Id * nWordsTotal);
+
+        pNode->pCopy = (Abc_Obj_t *)Fraig_NodeAndWithApproximate( pMan, 
+                Fraig_NotCond( Abc_ObjFanin0(pNode)->pCopy, (int)Abc_ObjFaninC0(pNode) ),
+                Fraig_NotCond( Abc_ObjFanin1(pNode)->pCopy, (int)Abc_ObjFaninC1(pNode) ),
+                fUseApproximate,
+                pNodeObs ); 
+    }
+    if ( pProgress ) Extra_ProgressBarStop( pProgress );
+    Vec_PtrFree( vNodes );
+    // ==========================================================================
+    // 6. 清理
+    // ==========================================================================
+    if ( fExdc ) Abc_NtkFraigRemapUsingExdc( pMan, pNtk );
+    Abc_NtkForEachCo( pNtk, pNode, i )
+        Fraig_ManSetPo( pMan, (Fraig_Node_t *)Abc_ObjNotCond( Abc_ObjFanin0(pNode)->pCopy, Abc_ObjFaninC0(pNode) ) );
+
+    if ( pObsTotal ) ABC_FREE( pObsTotal );
+    
+    // 注意：Fraig_ManSetExtPatterns 只是保存了指针。
+    // 为了防止 pMan 访问悬空指针，建议置空，或者确保 pMan 不再使用 ExtPatterns
+    Fraig_ManSetExtPatterns( pMan, NULL, 0, 0 ); 
+    ABC_FREE( pFullPatterns );
+
+    return pMan;
+}
+
+void * Abc_NtkToFraigWithApproximate( Abc_Ntk_t * pNtk, void * pParams, int fAllNodes, int fExdc, int fUseApproximate, int * pPatterns, int nPatterns, int nExtPis )
+{
+    int fInternal = ((Fraig_Params_t *)pParams)->fInternal;
+    Fraig_Man_t * pMan;
+    ProgressBar * pProgress = NULL;
+    Vec_Ptr_t * vNodes;
+    Abc_Obj_t * pNode;
+    int i;
+
+    assert( Abc_NtkIsStrash(pNtk) );
+
+    // create the FRAIG manager
+    pMan = Fraig_ManCreate( (Fraig_Params_t *)pParams );
+    // 读取外部 patterns  
+    Fraig_ManSetExtPatterns( pMan, pPatterns, nPatterns, nExtPis );
+
+    // map the constant node
+    Abc_NtkCleanCopy( pNtk );
+    Abc_AigConst1(pNtk)->pCopy = (Abc_Obj_t *)Fraig_ManReadConst1(pMan);
+    // create PIs and remember them in the old nodes
+    Abc_NtkForEachCi( pNtk, pNode, i ){
+        pNode->pCopy = (Abc_Obj_t *)Fraig_ManReadIthVar(pMan, i);
+    }
+ 
+    // perform strashing
+    vNodes = Abc_AigDfs( pNtk, fAllNodes, 0 );
+    if ( !fInternal )
+        pProgress = Extra_ProgressBarStart( stdout, vNodes->nSize );
+    Vec_PtrForEachEntry( Abc_Obj_t *, vNodes, pNode, i )
+    {
+        if ( Abc_ObjFaninNum(pNode) == 0 )
+            continue;
+        if ( pProgress ) 
+            Extra_ProgressBarUpdate( pProgress, i, NULL );
+        pNode->pCopy = (Abc_Obj_t *)Fraig_NodeAndWithApproximate( pMan, 
+                Fraig_NotCond( Abc_ObjFanin0(pNode)->pCopy, (int)Abc_ObjFaninC0(pNode) ),
+                Fraig_NotCond( Abc_ObjFanin1(pNode)->pCopy, (int)Abc_ObjFaninC1(pNode) ) , fUseApproximate, NULL);
+    }
+    if ( pProgress )
+        Extra_ProgressBarStop( pProgress );
+    Vec_PtrFree( vNodes );
+
+    // use EXDC to change the mapping of nodes into FRAIG nodes
+    if ( fExdc )
+        Abc_NtkFraigRemapUsingExdc( pMan, pNtk );
+
+    // set the primary outputs
+    Abc_NtkForEachCo( pNtk, pNode, i )
+        Fraig_ManSetPo( pMan, (Fraig_Node_t *)Abc_ObjNotCond( Abc_ObjFanin0(pNode)->pCopy, Abc_ObjFaninC0(pNode) ) );
+    return pMan;
+}
+
+Abc_Ntk_t * Abc_NtkFraigWithApproximate( Abc_Ntk_t * pNtk, void * pParams, int fAllNodes, int fExdc, int fApproximate, int * pPatterns, int nPatterns, int nExtPis )
+{
+    Fraig_Params_t * pPars = (Fraig_Params_t *)pParams;
+    Abc_Ntk_t * pNtkNew;
+    Fraig_Man_t * pMan; 
+    // check if EXDC is present
+    if ( fExdc && pNtk->pExdc == NULL )
+        fExdc = 0, printf( "Warning: Networks has no EXDC.\n" );
+    // perform fraiging
+
+    if (fApproximate && pPars->fFuncRed && pPars->fUseObs) {
+        pMan = (Fraig_Man_t *)Abc_NtkToFraigWithObsApproximate( pNtk, pParams, fAllNodes, fExdc, fApproximate, pPatterns, nPatterns, nExtPis); 
+    } else {
+        pMan = (Fraig_Man_t *)Abc_NtkToFraigWithApproximate( pNtk, pParams, fAllNodes, fExdc, fApproximate, pPatterns, nPatterns, nExtPis); 
+    }
+    // add algebraic choices
+//    if ( pPars->fChoicing )
+//        Fraig_ManAddChoices( pMan, 0, 6 );
+    // prove the miter if asked to
+    if ( pPars->fTryProve )
+        Fraig_ManProveMiter( pMan );
+    // reconstruct FRAIG in the new network
+    if ( fExdc ) 
+        pNtkNew = Abc_NtkFromFraig2( pMan, pNtk );
+    else
+        pNtkNew = Abc_NtkFromFraig( pMan, pNtk );
+    Fraig_ManFree( pMan );
+    if ( pNtk->pExdc )
+        pNtkNew->pExdc = Abc_NtkDup( pNtk->pExdc );
+    // make sure that everything is okay
+    if ( !Abc_NtkCheck( pNtkNew ) )
+    {
+        printf( "Abc_NtkFraig: The network check has failed.\n" );
+        Abc_NtkDelete( pNtkNew );
+        return NULL;
+    }
+    return pNtkNew;
+}
 /**Function*************************************************************
 
   Synopsis    [Transforms the strashed network into FRAIG.]
@@ -148,6 +494,7 @@ void * Abc_NtkToFraig( Abc_Ntk_t * pNtk, void * pParams, int fAllNodes, int fExd
         Fraig_ManSetPo( pMan, (Fraig_Node_t *)Abc_ObjNotCond( Abc_ObjFanin0(pNode)->pCopy, Abc_ObjFaninC0(pNode) ) );
     return pMan;
 }
+
 
 /**Function*************************************************************
 

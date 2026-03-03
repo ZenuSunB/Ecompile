@@ -109,8 +109,7 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
   
         let temp_mid = temp0 * 0.5;  
         let cooling_high = (temp_mid / temp0).powf(1.0 / high_temp_iters as f64);  
-        let cooling_low =  
-            (final_temp / temp_mid).powf(1.0 / (total_iters - high_temp_iters) as f64);  
+        let cooling_low =  (final_temp / temp_mid).powf(1.0 / (total_iters - high_temp_iters) as f64);  
   
         println!(  
             "Fast-SA (Iterative) start: base = {:.3}, T0 = {:.3}, cool_high = {:.4}, cool_low = {:.4}",  
@@ -191,12 +190,12 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
         );  
   
         // 保存最佳 EQN 文件  
-        let eqn_save_path = self.work_dir.join("rewrite_result.eqn");  
-        if let Err(e) = std::fs::write(&eqn_save_path, &best_eqn) {  
-            eprintln!("❌ Failed to save best EQN: {}", e);  
-        } else {  
-            println!("✓ Best EQN saved to: {}", eqn_save_path.display());  
-        }  
+        // let eqn_save_path = self.work_dir.join("rewrite_result.eqn");  
+        // if let Err(e) = std::fs::write(&eqn_save_path, &best_eqn) {  
+        //     eprintln!("❌ Failed to save best EQN: {}", e);  
+        // } else {  
+        //     println!("✓ Best EQN saved to: {}", eqn_save_path.display());  
+        // }  
   
         // 保存最佳 Verilog 网表  
         let v_save_path = self.work_dir.join("rewrite_result.v");  
@@ -209,6 +208,18 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
         } else {  
             eprintln!("⚠️ Warning: Could not read best Verilog file: {}", best_v);  
         }  
+
+        // debug 
+        // let v_save_path = self.work_dir.join("rewrite_result_.v");  
+        // if let Ok(v_content) = std::fs::read_to_string(&best_v) {  
+        //     if let Err(e) = std::fs::write(&v_save_path, v_content) {  
+        //         eprintln!("❌ Failed to save best Verilog: {}", e);  
+        //     } else {  
+        //         println!("✓ Best Verilog netlist saved to: {}", v_save_path.display());  
+        //     }  
+        // } else {  
+        //     eprintln!("⚠️ Warning: Could not read best Verilog file: {}", best_v);  
+        // }  
   
         clean_tmp_verilog(&best_v).expect("cleanup");  
         best_res.abc_cost = Some(best_cost);  

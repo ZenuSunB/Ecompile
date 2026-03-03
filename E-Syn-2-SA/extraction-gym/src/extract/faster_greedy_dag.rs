@@ -33,7 +33,8 @@ impl FasterGreedyDagExtractor {
     ) -> CostSet {
         let node = &egraph[&node_id];
         let cid = egraph.nid_to_cid(&node_id);
-        let is_delay_mode = cost_function == "node_depth_cost";
+        // let is_delay_mode = cost_function == "node_depth_cost";
+        let is_delay_mode = false;
 
         // 1. 叶子节点
         if node.children.is_empty() {

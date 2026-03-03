@@ -1541,8 +1541,8 @@ int Abc_NtkIsAcyclic_rec( Abc_Obj_t * pNode )
     // check if the node is part of the combinational loop
     if ( Abc_NodeIsTravIdCurrent(pNode) )
     {
-        fprintf( stdout, "Network \"%s\" contains combinational loop!\n", Abc_NtkName(pNtk) );
-        fprintf( stdout, "Node \"%s\" is encountered twice on the following path to the COs:\n", Abc_ObjName(pNode) );
+        // fprintf( stdout, "Network \"%s\" contains combinational loop!\n", Abc_NtkName(pNtk) );
+        // fprintf( stdout, "Node \"%s\" is encountered twice on the following path to the COs:\n", Abc_ObjName(pNode) );
         return 0;
     }
     // mark this node as a node on the current path
@@ -1560,7 +1560,7 @@ int Abc_NtkIsAcyclic_rec( Abc_Obj_t * pNode )
         if ( (fAcyclic = Abc_NtkIsAcyclic_rec(pFanin)) )
             continue;
         // return as soon as the loop is detected
-        fprintf( stdout, " %s ->", Abc_ObjName(pFanin) );
+        // fprintf( stdout, " %s ->", Abc_ObjName(pFanin) );
         return 0;
     }
     // visit choices
@@ -1575,8 +1575,8 @@ int Abc_NtkIsAcyclic_rec( Abc_Obj_t * pNode )
             if ( (fAcyclic = Abc_NtkIsAcyclic_rec(pFanin)) )
                 continue;
             // return as soon as the loop is detected
-            fprintf( stdout, " %s", Abc_ObjName(pFanin) );
-            fprintf( stdout, " (choice of %s) -> ", Abc_ObjName(pNode) );
+            // fprintf( stdout, " %s", Abc_ObjName(pFanin) );
+            // fprintf( stdout, " (choice of %s) -> ", Abc_ObjName(pNode) );
             return 0;
         }
     }
@@ -1625,7 +1625,7 @@ int Abc_NtkIsAcyclic( Abc_Ntk_t * pNtk )
         if ( (fAcyclic = Abc_NtkIsAcyclic_rec(pNode)) )
             continue;
         // stop as soon as the first loop is detected
-        fprintf( stdout, " CO \"%s\"\n", Abc_ObjName(Abc_ObjFanout0(pNode)) );
+        // fprintf( stdout, " CO \"%s\"\n", Abc_ObjName(Abc_ObjFanout0(pNode)) );
         break;
     }
     return fAcyclic;

@@ -84,12 +84,71 @@ Fraig_Node_t * Fraig_NodeCreateConst( Fraig_Man_t * p )
   SeeAlso     []
 
 ***********************************************************************/
+// Fraig_Node_t * Fraig_NodeCreatePi( Fraig_Man_t * p )
+// {
+//     Fraig_Node_t * pNode, * pNodeRes;
+//     int i;
+//     abctime clk;
+
+//     // create the node
+//     pNode = (Fraig_Node_t *)Fraig_MemFixedEntryFetch( p->mmNodes );
+//     memset( pNode, 0, sizeof(Fraig_Node_t) );
+//     pNode->puSimR = (unsigned *)Fraig_MemFixedEntryFetch( p->mmSims );
+//     pNode->puSimD = pNode->puSimR + p->nWordsRand;
+//     memset( pNode->puSimD, 0, sizeof(unsigned) * p->nWordsDyna );
+
+//     // assign the number and add to the array of nodes
+//     pNode->Num   = p->vNodes->nSize;
+//     Fraig_NodeVecPush( p->vNodes,  pNode );
+
+//     // assign the PI number and add to the array of primary inputs
+//     pNode->NumPi = p->vInputs->nSize;   
+//     Fraig_NodeVecPush( p->vInputs, pNode );
+
+//     pNode->Level =  0;  // PI has 0 level
+//     pNode->nRefs =  1;  // it is a persistent node, which comes referenced
+//     pNode->fInv  =  0;  // the simulation info of the PI is not complemented
+
+//     // derive the simulation info for the new node
+//     clk = Abc_Clock();
+//     // set the random simulation info for the primary input
+//     pNode->uHashR = 0;
+//     for ( i = 0; i < p->nWordsRand; i++ )
+//     {
+//         // generate the simulation info
+//         pNode->puSimR[i] = FRAIG_RANDOM_UNSIGNED;
+//         // for reasons that take very long to explain, it makes sense to have (0000000...) 
+//         // pattern in the set (this helps if we need to return the counter-examples)
+//         if ( i == 0 )
+//             pNode->puSimR[i] <<= 1;
+//         // compute the hash key
+//         pNode->uHashR ^= pNode->puSimR[i] * s_FraigPrimes[i];
+//     }
+//     // count the number of ones in the simulation vector
+//     pNode->nOnes = Fraig_BitStringCountOnes( pNode->puSimR, p->nWordsRand );
+
+//     // set the systematic simulation info for the primary input
+//     pNode->uHashD = 0;
+//     for ( i = 0; i < p->iWordStart; i++ )
+//     {
+//         // generate the simulation info
+//         pNode->puSimD[i] = FRAIG_RANDOM_UNSIGNED;
+//         // compute the hash key
+//         pNode->uHashD ^= pNode->puSimD[i] * s_FraigPrimes[i];
+//     }
+//     p->timeSims += Abc_Clock() - clk;
+
+//     // insert it into the hash table
+//     pNodeRes = Fraig_HashTableLookupF( p, pNode );
+//     assert( pNodeRes == NULL );
+//     // add to the runtime of simulation
+//     return pNode;
+// }
 Fraig_Node_t * Fraig_NodeCreatePi( Fraig_Man_t * p )
 {
     Fraig_Node_t * pNode, * pNodeRes;
     int i;
     abctime clk;
-
     // create the node
     pNode = (Fraig_Node_t *)Fraig_MemFixedEntryFetch( p->mmNodes );
     memset( pNode, 0, sizeof(Fraig_Node_t) );
@@ -110,20 +169,47 @@ Fraig_Node_t * Fraig_NodeCreatePi( Fraig_Man_t * p )
     pNode->fInv  =  0;  // the simulation info of the PI is not complemented
 
     // derive the simulation info for the new node
-clk = Abc_Clock();
+    clk = Abc_Clock();
     // set the random simulation info for the primary input
     pNode->uHashR = 0;
-    for ( i = 0; i < p->nWordsRand; i++ )
-    {
-        // generate the simulation info
-        pNode->puSimR[i] = FRAIG_RANDOM_UNSIGNED;
-        // for reasons that take very long to explain, it makes sense to have (0000000...) 
-        // pattern in the set (this helps if we need to return the counter-examples)
-        if ( i == 0 )
-            pNode->puSimR[i] <<= 1;
-        // compute the hash key
-        pNode->uHashR ^= pNode->puSimR[i] * s_FraigPrimes[i];
-    }
+    int nWordsExt = 0;  // 外部 patterns 占用的 word 数  
+
+    // 1. 先填充外部 patterns (如果有)  
+    if ( p->pExtPatterns && p->nExtPatterns > 0 )  
+    {  
+        int nPiIdx = pNode->NumPi;  // 当前 PI 的索引  
+        nWordsExt = FRAIG_NUM_WORDS( p->nExtPatterns );  // 外部 patterns 需要的 word 数  
+        if ( nWordsExt > p->nWordsRand )  
+            nWordsExt = p->nWordsRand;  
+        for ( i = 0; i < nWordsExt; i++ )  
+        {  
+            unsigned word = 0;  
+            // 将 32 个 patterns 打包成一个 word  
+            for ( int bit = 0; bit < 32; bit++ )  
+            {  
+                int patIdx = i * 32 + bit;  
+                if ( patIdx < p->nExtPatterns )  
+                {  
+                    // pExtPatterns[patIdx * nPis + nPiIdx] 是第 patIdx 个 pattern 的第 nPiIdx 个 PI 的值  
+                    int bitVal = p->pExtPatterns[patIdx * p->nExtPis + nPiIdx];  
+                    word |= (bitVal << bit);  
+                }  
+            }  
+            pNode->puSimR[i] = word;  
+            pNode->uHashR ^= pNode->puSimR[i] * s_FraigPrimes[i];  
+        }  
+    }  
+    // 2. 剩余部分用随机值填充  
+    for ( i = nWordsExt; i < p->nWordsRand; i++ )  
+    {  
+        pNode->puSimR[i] = FRAIG_RANDOM_UNSIGNED;  
+        // 如果外部 patterns 为空,第一个 word 左移 1 位  
+        if ( i == 0 )  
+            pNode->puSimR[i] <<= 1;  
+          
+        pNode->uHashR ^= pNode->puSimR[i] * s_FraigPrimes[i];  
+    }  
+
     // count the number of ones in the simulation vector
     pNode->nOnes = Fraig_BitStringCountOnes( pNode->puSimR, p->nWordsRand );
 
@@ -136,7 +222,7 @@ clk = Abc_Clock();
         // compute the hash key
         pNode->uHashD ^= pNode->puSimD[i] * s_FraigPrimes[i];
     }
-p->timeSims += Abc_Clock() - clk;
+    p->timeSims += Abc_Clock() - clk;
 
     // insert it into the hash table
     pNodeRes = Fraig_HashTableLookupF( p, pNode );
@@ -144,6 +230,7 @@ p->timeSims += Abc_Clock() - clk;
     // add to the runtime of simulation
     return pNode;
 }
+
 
 /**Function*************************************************************
 
@@ -183,7 +270,7 @@ Fraig_Node_t * Fraig_NodeCreate( Fraig_Man_t * p, Fraig_Node_t * p1, Fraig_Node_
     pNode->fFailTfo = Fraig_Regular(p1)->fFailTfo | Fraig_Regular(p2)->fFailTfo;
 
     // derive the simulation info 
-clk = Abc_Clock();
+    clk = Abc_Clock();
     // allocate memory for the simulation info
     pNode->puSimR = (unsigned *)Fraig_MemFixedEntryFetch( p->mmSims );
     pNode->puSimD = pNode->puSimR + p->nWordsRand;
@@ -198,7 +285,7 @@ clk = Abc_Clock();
     if ( pNode->fInv )
         pNode->nOnes = p->nWordsRand * 32 - pNode->nOnes;
     // add to the runtime of simulation
-p->timeSims += Abc_Clock() - clk;
+    p->timeSims += Abc_Clock() - clk;
 
 #ifdef FRAIG_ENABLE_FANOUTS
     // create the fanout info

@@ -239,6 +239,9 @@ int Scl_CommandReadLib( Abc_Frame_t * pAbc, int argc, char ** argv )
         Abc_SclLibFree(pLib);
         return 0;
     }
+
+
+
     Abc_SclLoad( pLib, (SC_Lib **)&pAbc->pLibScl );
     // convert the library if needed
     if ( fShortNames )
@@ -258,6 +261,7 @@ int Scl_CommandReadLib( Abc_Frame_t * pAbc, int argc, char ** argv )
         Abc_SclInstallGenlib( pAbc->pLibScl, Slew, Gain, nGatesMin );
         Mio_LibraryTransferCellIds();
     }
+
     return 0;
 
 usage:
@@ -768,9 +772,11 @@ int Scl_CommandStime( Abc_Frame_t * pAbc, int argc, char **argv )
     int fPrintPath    = 0;
     int fDumpStats    = 0;
     int nTreeCRatio   = 0;
+    int is_depature   = 0;
+    char * pCsvFile   = NULL;  // 新增CSV文件路径变量  
 
     Extra_UtilGetoptReset();
-    while ( ( c = Extra_UtilGetopt( argc, argv, "Xcapdh" ) ) != EOF )
+    while ( ( c = Extra_UtilGetopt( argc, argv, "Xcapdshr" ) ) != EOF )
     {
         switch ( c )
         {
@@ -797,6 +803,18 @@ int Scl_CommandStime( Abc_Frame_t * pAbc, int argc, char **argv )
             case 'd':
                 fDumpStats ^= 1;
                 break;
+            case 'r':
+                is_depature ^= 1;
+                break;
+            case 's':  // 新增处理  
+                if ( globalUtilOptind >= argc )  
+                {  
+                    Abc_Print( -1, "Command line switch \"-s\" should be followed by a CSV file path.\n" );  
+                    goto usage;  
+                }  
+                pCsvFile = argv[globalUtilOptind];  
+                globalUtilOptind++;  
+                break;  
             case 'h':
                 goto usage;
             default:
@@ -825,7 +843,7 @@ int Scl_CommandStime( Abc_Frame_t * pAbc, int argc, char **argv )
         return 1;
     }
 
-    Abc_SclTimePerform( (SC_Lib *)pAbc->pLibScl, Abc_FrameReadNtk(pAbc), nTreeCRatio, fUseWireLoads, fShowAll, fPrintPath, fDumpStats );
+    Abc_SclTimePerform( (SC_Lib *)pAbc->pLibScl, Abc_FrameReadNtk(pAbc), nTreeCRatio, fUseWireLoads, fShowAll, fPrintPath, fDumpStats, pCsvFile, is_depature); // 传递CSV文件路径参数
     return 0;
 
 usage:
@@ -836,6 +854,8 @@ usage:
     fprintf( pAbc->Err, "\t-a     : display timing information for all nodes [default = %s]\n", fShowAll? "yes": "no" );
     fprintf( pAbc->Err, "\t-p     : display timing information for critical path [default = %s]\n", fPrintPath? "yes": "no" );
     fprintf( pAbc->Err, "\t-d     : toggle dumping statistics into a file [default = %s]\n", fDumpStats? "yes": "no" );
+    fprintf( pAbc->Err, "\t-r     : toggle reporting depature from required times [default = %s]\n", is_depature? "yes": "no" );
+    fprintf( pAbc->Err, "\t-s     : CSV file path for boundary constraints [default = none]\n" );  
     fprintf( pAbc->Err, "\t-h     : print the help massage\n" );
     return 1;
 }
@@ -1399,8 +1419,9 @@ int Scl_CommandUpsize( Abc_Frame_t * pAbc, int argc, char **argv )
     pPars->fDumpStats    =    0;
     pPars->fVerbose      =    0;
     pPars->fVeryVerbose  =    0;
+    pPars->pCsvFile      =    NULL;
     Extra_UtilGetoptReset();
-    while ( ( c = Extra_UtilGetopt( argc, argv, "IJWRNDGTXBcsdvwh" ) ) != EOF )
+    while ( ( c = Extra_UtilGetopt( argc, argv, "IJWRNDGTXBcsdvwph" ) ) != EOF )
     {
         switch ( c )
         {
@@ -1518,6 +1539,15 @@ int Scl_CommandUpsize( Abc_Frame_t * pAbc, int argc, char **argv )
         case 's':
             pPars->fUseDept ^= 1;
             break;
+        case 'p':
+            if ( globalUtilOptind >= argc )
+            {
+                Abc_Print( -1, "Command line switch \"-p\" should be followed by a file name.\n" );
+                goto usage;
+            }
+            pPars->pCsvFile = argv[globalUtilOptind];
+            globalUtilOptind++;
+            break;
         case 'd':
             pPars->fDumpStats ^= 1;
             break;
@@ -1574,6 +1604,7 @@ usage:
     fprintf( pAbc->Err, "\t-c       : toggle using wire-loads if specified [default = %s]\n", pPars->fUseWireLoads? "yes": "no" );
     fprintf( pAbc->Err, "\t-s       : toggle using slack based on departure times [default = %s]\n", pPars->fUseDept? "yes": "no" );
     fprintf( pAbc->Err, "\t-d       : toggle dumping statistics into a file [default = %s]\n", pPars->fDumpStats? "yes": "no" );
+    fprintf( pAbc->Err, "\t-p <file>: CSV file path for boundary constraints [default = none]\n" );  
     fprintf( pAbc->Err, "\t-v       : toggle printing verbose information [default = %s]\n", pPars->fVerbose? "yes": "no" );
     fprintf( pAbc->Err, "\t-w       : toggle printing more verbose information [default = %s]\n", pPars->fVeryVerbose? "yes": "no" );
     fprintf( pAbc->Err, "\t-h       : print the command usage\n");
@@ -1609,8 +1640,9 @@ int Scl_CommandDnsize( Abc_Frame_t * pAbc, int argc, char **argv )
     pPars->fDumpStats    =    0;
     pPars->fVerbose      =    0;
     pPars->fVeryVerbose  =    0;
+    pPars->pCsvFile      =    NULL;
     Extra_UtilGetoptReset();
-    while ( ( c = Extra_UtilGetopt( argc, argv, "IJNDGTXcsdvwh" ) ) != EOF )
+    while ( ( c = Extra_UtilGetopt( argc, argv, "IJNDGTXcsdvwph" ) ) != EOF )
     {
         switch ( c )
         {
@@ -1704,6 +1736,15 @@ int Scl_CommandDnsize( Abc_Frame_t * pAbc, int argc, char **argv )
         case 'w':
             pPars->fVeryVerbose ^= 1;
             break;
+        case 'p':
+            if ( globalUtilOptind >= argc )
+            {
+                Abc_Print( -1, "Command line switch \"-p\" should be followed by a file name.\n" );
+                goto usage;
+            }
+            pPars->pCsvFile = argv[globalUtilOptind];
+            globalUtilOptind++;
+            break;
         case 'h':
             goto usage;
         default:
@@ -1750,6 +1791,7 @@ usage:
     fprintf( pAbc->Err, "\t-d       : toggle dumping statistics into a file [default = %s]\n", pPars->fDumpStats? "yes": "no" );
     fprintf( pAbc->Err, "\t-v       : toggle printing verbose information [default = %s]\n", pPars->fVerbose? "yes": "no" );
     fprintf( pAbc->Err, "\t-w       : toggle printing more verbose information [default = %s]\n", pPars->fVeryVerbose? "yes": "no" );
+    fprintf( pAbc->Err, "\t-p <file>: CSV file path for boundary constraints [default = none]\n" );
     fprintf( pAbc->Err, "\t-h       : print the command usage\n");
     return 1;
 }
@@ -1843,7 +1885,7 @@ int Scl_CommandReadConstr( Abc_Frame_t * pAbc, int argc, char ** argv )
         switch ( c )
         {
         case 'n':
-            fVerbose ^= 1;
+            fUseNewFormat ^= 1;
             break;
         case 'v':
             fVerbose ^= 1;

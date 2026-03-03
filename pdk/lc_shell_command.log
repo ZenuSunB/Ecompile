@@ -1,6 +1,6 @@
 #@ # 
 #@ # Running lc_shell Version M-2016.12 for linux64 -- Nov 15, 2016
-#@ # Date:   Wed Nov 12 21:14:32 2025
+#@ # Date:   Thu Jan  8 14:24:34 2026
 #@ # Run by: root@lizhen
 #@ 
 
@@ -1535,8 +1535,8 @@ source /usr/synopsys/lc-M-2016.12/admin/setup//.synopsys_lc.setup
 #@ set_check_library_options
 #@ # -- End source /usr/synopsys/lc-M-2016.12/admin/setup//.synopsys_lc.setup
 
-source -echo -verbose /tmp/240_1762953271558654/nglc_shell_command.tcl
-#@ # -- Starting source /tmp/240_1762953271558654/nglc_shell_command.tcl
+source -echo -verbose /tmp/71_1767853473781231/nglc_shell_command.tcl
+#@ # -- Starting source /tmp/71_1767853473781231/nglc_shell_command.tcl
 
 #@ catch { set ::spg_enable_via_resistance_support [list [binary format H* 66616c7365]] }
 #@ catch { set ::upf_suppress_message_in_etm [list [binary format H* 74727565]] }
@@ -1977,7 +1977,7 @@ source -echo -verbose /tmp/240_1762953271558654/nglc_shell_command.tcl
 #@ catch { set ::vhdlout_unknown_name [list [binary format H* 275827]] }
 #@ catch { set ::ccl_enable_always [list [binary format H* 66616c7365]] }
 #@ catch { set ::view_disable_output [list [binary format H* 66616c7365]] }
-#@ catch { set ::sh_enable_page_mode [list [binary format H* 66616c7365]] }
+#@ catch { set ::sh_enable_page_mode [list [binary format H* 74727565]] }
 #@ catch { set ::compile_final_drc_fix [list [binary format H* 6e6f6e65]] }
 #@ catch { set ::compile_instance_name_prefix [list [binary format H* 55]] }
 #@ catch { set ::compile_update_annotated_delays_during_inplace_opt [list [binary format H* 74727565]] }
@@ -2175,7 +2175,7 @@ source -echo -verbose /tmp/240_1762953271558654/nglc_shell_command.tcl
 #@ catch { set ::power_lib2saif_rise_fall_pd [list [binary format H* 66616c7365]] }
 #@ catch { set ::bin_path [list [binary format H* 2f7573722f73796e6f707379732f64632d4c2d323031362e30332d5350312f6c696e757836342f73796e2f62696e]] }
 #@ catch { set ::acs_use_autopartition [list [binary format H* 66616c7365]] }
-#@ catch { set ::nglc_log_path [list [binary format H* 3234305f31373632393533323731353538363534]] }
+#@ catch { set ::nglc_log_path [list [binary format H* 37315f31373637383533343733373831323331]] }
 #@ catch { set ::duplicate_ports [list [binary format H* 66616c7365]] }
 #@ catch { set ::compile_seqmap_propagate_high_effort [list [binary format H* 74727565]] }
 #@ catch { set ::test_stil_multiclock_capture_procedures [list [binary format H* 66616c7365]] }
@@ -2196,7 +2196,7 @@ source -echo -verbose /tmp/240_1762953271558654/nglc_shell_command.tcl
 #@ catch { set ::view_tools_menu_items "" }
 #@ catch { set ::case_analysis_log_file "" }
 #@ catch { set ::ldd_return_val [list [binary format H* 30]] }
-#@ catch { set ::nglc_intermediate_db_files "" }
+#@ catch { set ::nglc_intermediate_db_files [list [binary format H* 202f746d702f37315f313736373835333436303831353637342f61736170377363377035745f414f5f534c56545f54545f6e6c646d5f3231313132302e6462]] }
 #@ catch { set ::mw_read_ignore_filler_cell [list [binary format H* 74727565]] }
 #@ catch { set ::test_disable_enhanced_dft_drc_reporting [list [binary format H* 74727565]] }
 #@ catch { set ::hdlin_generate_separator_style [list [binary format H* 5f]] }
@@ -2320,7 +2320,7 @@ source -echo -verbose /tmp/240_1762953271558654/nglc_shell_command.tcl
 #@ catch { set ::hdlin_report_sequential_pruning [list [binary format H* 46414c5345]] }
 #@ catch { set ::mw_hvo_dump_master_names "" }
 #@ catch { set ::test_bsdl_default_suffix_name [list [binary format H* 6273646c]] }
-#@ catch { set ::enable_page_mode [list [binary format H* 66616c7365]] }
+#@ catch { set ::enable_page_mode [list [binary format H* 74727565]] }
 #@ catch { set ::synthetic_library "" }
 #@ catch { set ::designer "" }
 #@ catch { set ::power_model_preference [list [binary format H* 6e6c706d]] }
@@ -2406,7 +2406,7 @@ source -echo -verbose /tmp/240_1762953271558654/nglc_shell_command.tcl
 #@ catch { set ::cache_write [list [binary format H* 7e]] }
 #@ catch { set ::link_force_case [list [binary format H* 636865636b5f7265666572656e6365]] }
 #@ ##@@@## gen_common_shell_read_lib
-#@ eval {read_lib asap7_clean.lib}
+#@ eval {read_lib /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/pdk/asap7_merged_TT.lib}
 #@ ##@@@##
 #@ set lc_write_view_db_file false
 #@ set librs [get_libs]

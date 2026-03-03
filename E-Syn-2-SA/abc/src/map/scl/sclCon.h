@@ -137,6 +137,28 @@ static inline int Scl_ConParse( Scl_Con_t * p, Abc_Nam_t * pNamI, Abc_Nam_t * pN
     char * pToken, * pToken2, * pToken3, * pName; 
     int i, Num = -1, nLines = 0; int Value;
     FILE * pFile = fopen( p->pFileName, "rb" );
+
+    // [调试代码 START] ==========================================================
+    // 在开始解析文件前，强制打印出 Name Manager 里前 20 个已知的输入名字
+    // 这能立刻告诉你 ABC 里的 PI 到底叫 "pi160" 还是 "n1" 还是 "\pi160"
+    if ( pNamI ) {
+        printf("\n=== DEBUG: DUMPING ABC INTERNAL PI NAMES ===\n");
+        int max_check = Abc_NamObjNumMax(pNamI);
+        if (max_check > 50) max_check = 50; // 只打印前50个，防止刷屏
+        
+        for ( int k = 1; k < max_check; k++ ) {
+            char* pStoredName = Abc_NamIntToStr(pNamI, k);
+            if ( pStoredName ) {
+                printf("  ID=%d: Name=['%s'] (Hex:", k, pStoredName);
+                // 打印 Hex 码以检查是否有不可见字符或转义符
+                for(int c=0; pStoredName[c]; c++) printf(" %02X", (unsigned char)pStoredName[c]);
+                printf(")\n");
+            }
+        }
+        printf("============================================\n\n");
+    }
+    // [调试代码 END] ============================================================
+    
     while ( fgets( Buffer, 1000, pFile ) )
     {
         nLines++;
@@ -185,6 +207,7 @@ static inline int Scl_ConParse( Scl_Con_t * p, Abc_Nam_t * pNamI, Abc_Nam_t * pN
     fclose( pFile );
     return 1;
 }
+
 static inline Scl_Con_t * Scl_ConRead( char * pFileName, Abc_Nam_t * pNamI, Abc_Nam_t * pNamO )
 {
     Scl_Con_t * p = Scl_ConAlloc( pFileName, pNamI, pNamO );

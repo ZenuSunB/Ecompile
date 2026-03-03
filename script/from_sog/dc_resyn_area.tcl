@@ -1,23 +1,29 @@
 global auto_path
 
 # /* -------------------------------------------------------------------------- */
-# /*                                    加载工艺库                               */
+# /* 加载工艺库                                 */
 # /* -------------------------------------------------------------------------- */
-set_app_var search_path [list \
-    . \
-    /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/pdk \
-    /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/pdk/asap7sc7p5t \
-]
+set PDK_PATH "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/pdk/asap7sc7p5t_full"
+set_app_var search_path [list . ${PDK_PATH}]
+set my_db_files [glob ${PDK_PATH}/*_RVT_*.db]
+if {[llength $my_db_files] == 0} {
+    echo "Error: No RVT db files found in $PDK_PATH"
+} else {
+    echo "Loading RVT libraries: $my_db_files"
+}
 
-set_app_var target_library [list \
-    asap7_clean.db
-]
-set_app_var link_library [list \
-    asap7_clean.db
-]
-set_dont_use asap7sc7p5t_22b_AO_RVT_SS_170906/FAx1_ASAP7_75t_R
-set_dont_use asap7sc7p5t_22b_AO_RVT_SS_170906/HAxp5_ASAP7_75t_R
+set_app_var target_library $my_db_files
+set_app_var link_library [concat "*" $my_db_files]
 
+# /* -------------------------------------------------------------------------- */
+# /* 设置 Dont Use                                */
+# /* -------------------------------------------------------------------------- */
+# set_dont_use asap7sc7p5t_SIMPLE_LVT_TT_nldm/FAx1_ASAP7_75t_L
+# set_dont_use asap7sc7p5t_SIMPLE_LVT_TT_nldm/HAxp5_ASAP7_75t_L
+set_dont_use asap7sc7p5t_SIMPLE_RVT_TT_nldm/FAx1_ASAP7_75t_R
+set_dont_use asap7sc7p5t_SIMPLE_RVT_TT_nldm/HAxp5_ASAP7_75t_R
+# set_dont_use asap7sc7p5t_SIMPLE_SLVT_TT_nldm/FAx1_ASAP7_75t_SL
+# set_dont_use asap7sc7p5t_SIMPLE_SLVT_TT_nldm/HAxp5_ASAP7_75t_SL
 
 # /* -------------------------------------------------------------------------- */
 # /*                                   读取sog网表                               */

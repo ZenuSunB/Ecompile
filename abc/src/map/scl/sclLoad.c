@@ -105,17 +105,26 @@ void Abc_SclAddWireLoad( SC_Man * p, Abc_Obj_t * pObj, int fSubtr )
     Abc_SclObjLoad(p, pObj)->rise += fSubtr ? -Load : Load;
     Abc_SclObjLoad(p, pObj)->fall += fSubtr ? -Load : Load;
 }
-void Abc_SclComputeLoad( SC_Man * p )
-{
+
+void Abc_SclComputeLoadWithReset( SC_Man * p, int fReset ) {
     Abc_Obj_t * pObj, * pFanin;
     int i, k;
     // clear load storage
+    if (fReset) {
+        Abc_NtkForEachObj( p->pNtk, pObj, i )
+        {
+            SC_Pair * pLoad = Abc_SclObjLoad( p, pObj );
+            if ( !Abc_ObjIsPo(pObj) )
+                pLoad->rise = pLoad->fall = 0.0;
+        }
+    }
     Abc_NtkForEachObj( p->pNtk, pObj, i )
     {
         SC_Pair * pLoad = Abc_SclObjLoad( p, pObj );
-        if ( !Abc_ObjIsPo(pObj) )
+        if ( !Abc_ObjIsPo(pObj) && !Abc_ObjIsPi(pObj) ) 
             pLoad->rise = pLoad->fall = 0.0;
     }
+
     // add cell load
     Abc_NtkForEachNode1( p->pNtk, pObj, i )
     {
@@ -185,6 +194,10 @@ void Abc_SclComputeLoad( SC_Man * p )
         p->EstLoadAve = (float)(TotalLoad / nObjs);
 //        printf( "Average load = %.2f\n", p->EstLoadAve );
     }
+}
+void Abc_SclComputeLoad( SC_Man * p )
+{
+    Abc_SclComputeLoadWithReset( p , 1 );
 }
 
 /**Function*************************************************************

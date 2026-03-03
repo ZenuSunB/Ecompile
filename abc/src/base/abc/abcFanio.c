@@ -211,6 +211,49 @@ void Abc_ObjPatchFanin( Abc_Obj_t * pObj, Abc_Obj_t * pFaninOld, Abc_Obj_t * pFa
 
 /**Function*************************************************************
 
+  Synopsis    [Replaces a fanin of the node by index.]
+
+  Description [Directly replaces the iFanin-th input of pObj with pFaninNew.
+               Updates logic connections, edge polarity, and fanout lists.
+               Strictly avoids 'Vec_IntFind' to handle multi-fanout cases correctly.]
+               
+***********************************************************************/
+void Abc_ObjPatchFaninId( Abc_Obj_t * pObj, int iFanin, Abc_Obj_t * pFaninNew )
+{
+    Abc_Obj_t * pFaninNewR = Abc_ObjRegular(pFaninNew);
+    Abc_Obj_t * pFaninOld;
+    
+    // 0. 安全检查
+    assert( !Abc_ObjIsComplement(pObj) );
+    assert( iFanin >= 0 && iFanin < Abc_ObjFaninNum(pObj) );
+    assert( pObj->pNtk == pFaninNewR->pNtk );
+
+    // 获取旧的 Fanin 对象 (Regular Pointer)，用于后续更新 Fanout 列表
+    pFaninOld = Abc_ObjRegular(Abc_ObjFanin( pObj, iFanin ));
+
+    // 1. [核心修改] 直接按索引写入新的 Fanin ID
+    // 替代了原来的 Vec_IntFind + Vec_IntWriteEntry
+    Vec_IntWriteEntry( &pObj->vFanins, iFanin, pFaninNewR->Id );
+
+    // 2. 更新边极性 (Edge Polarity / Attribute)
+    // 逻辑：如果传入的新指针带 C，则翻转原有的 C 属性 (XOR 操作)
+    if ( Abc_ObjIsComplement(pFaninNew) )
+        Abc_ObjXorFaninC( pObj, iFanin );
+
+    // 3. 维护 Fanout 链表 (Connectivity)
+    // 3.1 从旧节点的 Fanout 列表中移除当前节点
+    if ( !Vec_IntRemove( &pFaninOld->vFanouts, pObj->Id ) )
+    {
+        printf( "Error: Node %s is not among the fanouts of its old fanin %s (Index %d)...\n", 
+            Abc_ObjName(pObj), Abc_ObjName(pFaninOld), iFanin );
+    }
+    
+    // 3.2 将当前节点加入新节点的 Fanout 列表
+    Vec_IntPushMem( pObj->pNtk->pMmStep, &pFaninNewR->vFanouts, pObj->Id );
+}
+
+/**Function*************************************************************
+
   Synopsis    [Replaces pObj by iObjNew in the fanin arrays of the fanouts.]
 
   Description []

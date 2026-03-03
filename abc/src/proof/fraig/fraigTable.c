@@ -655,10 +655,202 @@ int Fraig_TableRehashF0( Fraig_Man_t * pMan, int fLinkEquiv )
     return ReturnValue;
 }
 
+
 ////////////////////////////////////////////////////////////////////////
 ///                       END OF FILE                                ///
 ////////////////////////////////////////////////////////////////////////
 
+// ===========================================================================
+//  Approximate Matching Implementation (Add to end of fraigTable.c)
+// ===========================================================================
 
+// =========================================================================
+// 核心比较函数 1：检查是否近似于常数
+// =========================================================================
+static inline int Fraig_CheckApproxToConst( Fraig_Node_t * pNode, int fCheckOne, int nWordsFixed, int nLimit, unsigned * pObs, int nWordsRand )
+{
+    int i, nDiff = 0;
+    
+    // Part 1: Strict Prefix Check (外部 Pattern 必须严格匹配)
+    for ( i = 0; i < nWordsFixed; i++ ) {
+        unsigned val = pNode->puSimR[i];
+        if ( fCheckOne ) { if ( val != ~0u ) return 0; } 
+        else             { if ( val != 0 )   return 0; }
+    }
+
+    // Part 2: Approximate Suffix Check (随机 Pattern 允许误差)
+    for ( ; i < nWordsRand; i++ ) {
+        unsigned val = pNode->puSimR[i];
+        unsigned diff = fCheckOne ? ~val : val; // 目标是全1则取反找0，目标是全0则直接找1
+
+        if ( pObs ) diff &= pObs[i]; // [Obs Mask]
+
+        if ( diff ) {
+            nDiff += __builtin_popcount( diff );
+            if ( nDiff > nLimit ) return 0;
+        }
+    }
+    return 1;
+}
+
+// =========================================================================
+// 核心比较函数 2：两节点混合比较
+// =========================================================================
+static inline int Fraig_CompareSimInfoSplitWithObs( 
+    Fraig_Node_t * p1, 
+    Fraig_Node_t * p2, 
+    int nWords, 
+    int nWordsFixed, 
+    int nLimit, 
+    unsigned * pObs ) 
+{
+    int i, nDiff = 0;
+    unsigned uXor;
+
+    // Part 1: Strict Prefix
+    for ( i = 0; i < nWordsFixed; i++ ) {
+        uXor = p1->puSimR[i] ^ p2->puSimR[i];
+        if ( uXor ) return 0;
+    }
+
+    // Part 2: Approximate Suffix
+    for ( ; i < nWords; i++ ) {
+        uXor = p1->puSimR[i] ^ p2->puSimR[i];
+        if ( pObs ) uXor &= pObs[i]; // [Obs Mask]
+        
+        if ( uXor ) {
+            nDiff += __builtin_popcount( uXor );
+            if ( nDiff > nLimit ) return 0; 
+        }
+    }
+    return 1; 
+}
+
+/**Function*************************************************************
+
+  Synopsis    [Counts the number of 1s in the simulation info.]
+
+  Description [Uses GCC builtin for efficiency. Caches the result.]
+               
+***********************************************************************/
+static inline int Fraig_CountOnes( Fraig_Node_t * pNode, int nWords ) 
+{
+    int i, count = 0;
+    if ( pNode->fOnesSet ) return pNode->nOnes;
+    
+    for ( i = 0; i < nWords; i++ ) {
+        count += __builtin_popcount( pNode->puSimR[i] ); 
+    }
+    
+    pNode->nOnes = count;
+    pNode->fOnesSet = 1;
+    return count;
+}
+
+/**Function*************************************************************
+
+  Synopsis    [Inserts a node into the Weight Table (Bucket Sort).]
+
+  Description []
+               
+***********************************************************************/
+void Fraig_WeightTableInsert( Fraig_Man_t * pMan, Fraig_Node_t * pNode )
+{
+    int nOnes;
+    if ( pNode->fInWeightTable ) return;
+    nOnes = Fraig_CountOnes( pNode, pMan->nWordsRand );
+    // 头插法
+    pNode->pNextW = pMan->pTableWeight[nOnes];
+    pMan->pTableWeight[nOnes] = pNode;
+    pNode->fInWeightTable = 1;
+}
+
+
+/**Function*************************************************************
+  Synopsis    [Looks up the functional table with approximate matching AND Observability.]
+  Description [增加了 pObs 参数。
+               如果 pObs 不为 NULL，计算距离时会执行 (Diff & Obs)。
+               如果 pObs 为 NULL，退化为普通的近似计算。]
+***********************************************************************/
+Fraig_Node_t * Fraig_HashTableLookupF_Approx( Fraig_Man_t * pMan, Fraig_Node_t * pNode, unsigned * pObs, int * is_approx ) 
+{
+    Fraig_Node_t * pEnt, * pCand, * pTemp;
+    int nOnesRef, nMaxDiff, nTotalBits, minBin, maxBin, w;
+    
+    // ---------------------------------------------------------------------
+    // 1. 精确匹配检查 (Exact Matching)
+    // ---------------------------------------------------------------------
+    pEnt = Fraig_HashTableLookupF( pMan, pNode );
+    if ( pEnt != NULL) {
+        *is_approx = 0;
+        return pEnt;
+    }
+    *is_approx = 1;
+
+    // ---------------------------------------------------------------------
+    // 2. 准备参数
+    // ---------------------------------------------------------------------
+    int nLimit = pMan->nApproxMaxDiff;
+    int nWordsFixed = pMan->nWordsExt; 
+
+    // ---------------------------------------------------------------------
+    // 3. 特殊优化：检查常数等价性
+    // ---------------------------------------------------------------------
+    // 检查 Const0
+    if ( Fraig_CheckApproxToConst( pNode, 0, nWordsFixed, nLimit, pObs, pMan->nWordsRand ) ) {
+        return Fraig_Not( pMan->pConst1 ); 
+    }
+    // 检查 Const1
+    if ( Fraig_CheckApproxToConst( pNode, 1, nWordsFixed, nLimit, pObs, pMan->nWordsRand ) ) {
+        return pMan->pConst1; 
+    }
+
+    // ---------------------------------------------------------------------
+    // 4. 确定搜索范围 (Binning)
+    // ---------------------------------------------------------------------
+    nTotalBits = pMan->nWordsRand * 32;
+    nOnesRef   = pNode->nOnes; 
+    nMaxDiff   = pMan->nApproxMaxDiff; 
+    
+    minBin = nOnesRef - nMaxDiff; 
+    if ( minBin < 0 ) minBin = 0;
+    maxBin = nOnesRef + nMaxDiff; 
+    if ( maxBin > nTotalBits ) maxBin = nTotalBits;
+
+    // ---------------------------------------------------------------------
+    // 5. 遍历并比较
+    // ---------------------------------------------------------------------
+    for ( w = minBin; w <= maxBin; w++ ) {
+        pCand = pMan->pTableWeight[w];
+        while ( pCand ) {
+            // 跳过已合并节点
+            if ( pCand->pRepr != NULL ) {
+                pCand = pCand->pNextW; 
+                continue; 
+            }
+
+            if ( pCand != pNode ) {
+                // =============================================================
+                // 调用混合比较函数
+                // =============================================================
+                if ( Fraig_CompareSimInfoSplitWithObs( 
+                        pNode, 
+                        pCand, 
+                        pMan->nWordsRand, 
+                        nWordsFixed, 
+                        nMaxDiff, 
+                        pObs ) ) 
+                {
+                    pTemp = pCand;
+                    while ( pTemp->pRepr ) 
+                        pTemp = pTemp->pRepr;
+                    return Fraig_NotCond( pCand, Fraig_NodeComparePhase(pTemp, pCand) );
+                }
+            }
+            pCand = pCand->pNextW;
+        }
+    }
+    return NULL;
+}
 ABC_NAMESPACE_IMPL_END
 

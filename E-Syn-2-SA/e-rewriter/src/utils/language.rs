@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 define_language! {
     #[derive(Serialize, Deserialize)]
     pub enum Prop {
-
         Bool(bool),
         "*" = And([Id; 2]),
         "!" = Not(Id),
@@ -14,6 +13,8 @@ define_language! {
         "&" = Concat([Id; 2]),
         "root"= Rooting([Id; 2]),
         Symbol(Symbol),
+        // 【新增】APX 节点
+        "apx" = Apx(Id),
     }
 }
 
@@ -140,7 +141,7 @@ pub fn make_rules() -> Vec<Rewrite<Prop, ()>> {
     rws
 }
 
-    pub fn make_old_rules() -> Vec<Rewrite<Prop, ()>> {
+pub fn make_old_rules() -> Vec<Rewrite<Prop, ()>> {
         let mut rws: Vec<Rewrite<Prop, ()>> = vec![
         rewrite!("null-element1"; "(* ?b 0)" => "0"),
         rewrite!("null-element2"; "(+ ?b 1)" => "1"),

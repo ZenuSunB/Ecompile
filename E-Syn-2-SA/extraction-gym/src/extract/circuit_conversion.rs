@@ -214,6 +214,21 @@ fn calculate_ref_counts(
     current_id: &str,
     counts: &mut FxHashMap<String, usize>,
 ) {
+
+    let node = match nodes.get(current_id) {
+        Some(n) => n,
+        None => return,
+    };
+    // 如果是 apx 节点，它只是一个“指针”或“包装”
+    if node.op == "apx" {
+        // 我们不增加 apx 节点本身的计数，而是直接递归它的孩子
+        // 这样 apx 孩子的引用计数会真实反映它在逻辑中被使用的次数
+        for child_id in &node.children {
+            calculate_ref_counts(nodes, child_id, counts);
+        }
+        return; 
+    }
+
     // 获取当前计数并加 1
     let count = counts.entry(current_id.to_string()).or_insert(0);
     *count += 1;
@@ -587,6 +602,7 @@ fn dag_to_equations(
     
     // 识别是否为拼接操作符 (Cat of POs)
     let is_concat_op = node.op == "&"; 
+    let is_apx_op = node.op == "apx";
 
     // 2. 【Recursion】
     // 递归获取子节点的表达式。
@@ -602,7 +618,12 @@ fn dag_to_equations(
         // 仅仅是用 "&" 作为分隔符将所有 PO 的表达式连起来。
         // 例如： "expr_PO1 & expr_PO2 & expr_PO3"
         child_exprs.join(" & ")
-    } else {
+    } else if is_apx_op {
+        // 【关键修改】：APX 节点是透明的
+        // Apx(B) 的逻辑表达式直接就是 B 的表达式
+        // 我们假设 Apx 只有一个孩子（即索引为 0 的那个）
+        child_exprs.get(0).cloned().unwrap_or_else(|| "0".to_string())
+    }else {
         // === 逻辑门操作 (Logic Gates) ===
         match child_exprs.len() {
             0 => node.op.clone(), // Leaf (Var/Const)
@@ -614,9 +635,9 @@ fn dag_to_equations(
 
     // 4. 【Decision: Inline or Extract?】
     
-    // 情况 A: 如果是拼接节点 (&)，强制返回完整字符串。
-    // 无论多长都不提取变量，因为它不是逻辑门，而是输出列表。
-    if is_concat_op {
+    // 如果是拼接节点，或者是 APX 节点，我们通常不希望它成为一个独立的变量
+    // APX 只是一个逻辑指向，不需要在 EQN 中生成 `new_n_1 = apx(new_n_2)` 这种非法语句
+    if is_concat_op || is_apx_op {
         return expression;
     }
 
@@ -705,5 +726,4 @@ fn generate_eqn_content(
 
     content
 }
-
 

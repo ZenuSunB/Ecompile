@@ -260,6 +260,25 @@ pub struct Report {
     pub ban_statistics: IndexMap<Symbol, usize>, // 新增字段
 }
 
+impl Default for Report {
+    fn default() -> Self {
+        Report {
+            iterations: 0,
+            stop_reason: StopReason::Other("Not run".to_string()),
+            egraph_nodes: 0,
+            egraph_classes: 0,
+            memo_size: 0,
+            rebuilds: 0,
+            total_time: 0.0,
+            search_time: 0.0,
+            apply_time: 0.0,
+            rebuild_time: 0.0,
+            rule_search_times: IndexMap::new(), // 新增字段
+            ban_statistics: IndexMap::new(), // 新增字段
+        }
+    }
+}
+
 impl std::fmt::Display for Report {
     #[rustfmt::skip]
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {

@@ -5,7 +5,7 @@ use std::f64::INFINITY;
 use super::*;
 use indexmap::IndexMap;
 use rustc_hash::FxHashMap;
-
+use rand::Rng;
 pub struct FastestDelayGreedyExtractor;
 
 impl Extractor for FastestDelayGreedyExtractor {
@@ -62,7 +62,6 @@ impl Extractor for FastestDelayGreedyExtractor {
             // Delay = SelfCost + Max(ChildrenDelay)
             let mut max_child_delay = Cost::default();
             let mut ready = true;
-
             for child_id in &node.children {
                 let child_cid = n2c(child_id);
                 match best_costs.get(child_cid) {
@@ -88,18 +87,14 @@ impl Extractor for FastestDelayGreedyExtractor {
 
             // 4.2 检查是否比当前 Class 已知的最好结果更好
             let current_best = best_costs.get(class_id).copied().unwrap_or(Cost::new(INFINITY).unwrap());
+            let is_strictly_better = new_cost < current_best;
 
-            if new_cost < current_best {
-                // 发现了更好的路径！更新记录
-                best_costs.insert(class_id.clone(), new_cost);
+            if is_strictly_better {
+                // 更新当前 Class 选择的 Node
                 best_choices.insert(class_id.clone(), node_id.clone());
-
-                // 4.3 唤醒父节点
-                //既然当前 Class 变快了，依赖它的所有父节点都有可能变快
+                best_costs.insert(class_id.clone(), new_cost);
                 if let Some(parent_nodes) = parents.get(class_id) {
                     for parent in parent_nodes {
-                        // 这里我们用 new_cost 作为优先级，但这其实只是启发式的
-                        // 重要的是把父节点加入队列去检查
                         worklist.insert(parent.clone(), new_cost); 
                     }
                 }

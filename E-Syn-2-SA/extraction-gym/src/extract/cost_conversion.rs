@@ -24,32 +24,60 @@ use tempfile::NamedTempFile;
 pub fn call_abc_external(
     eqn: &str,
     work_dir: PathBuf,
+    is_post_opt: bool,  
 ) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
     //在这里传入默认参数 "delay"
-    call_abc_external_with_mode(eqn, work_dir, "delay")
+    call_abc_external_with_mode(eqn, work_dir, "delay", is_post_opt)
 }
 
 pub fn call_abc_external_area(
     eqn: &str,
     work_dir: PathBuf,
+    is_post_opt: bool,  
 ) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
     //在这里传入默认参数 "area"
-    call_abc_external_with_mode(eqn, work_dir, "area")
+    call_abc_external_with_mode(eqn, work_dir, "area", is_post_opt)
 }
 
 pub fn call_abc_external_delay(
     eqn: &str,
     work_dir: PathBuf,
+    is_post_opt: bool,  
 ) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
     //在这里传入默认参数 "delay"
-    call_abc_external_with_mode(eqn, work_dir, "delay")
+    call_abc_external_with_mode(eqn, work_dir, "delay", is_post_opt)
+}
+
+pub fn call_abc_external_aigADP(
+    eqn: &str,
+    work_dir: PathBuf,
+    is_post_opt: bool,  
+) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
+    call_abc_external_with_mode(eqn, work_dir, "aig_adp", is_post_opt)
+}
+
+pub fn call_abc_external_aigDepth(
+    eqn: &str,
+    work_dir: PathBuf,
+    is_post_opt: bool,  
+) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
+    call_abc_external_with_mode(eqn, work_dir, "aig_depth", is_post_opt)
+}
+
+pub fn call_abc_external_aigArea(
+    eqn: &str,
+    work_dir: PathBuf,
+    is_post_opt: bool,  
+) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
+    call_abc_external_with_mode(eqn, work_dir, "aig_area", is_post_opt)
 }
 
 // 2. 将核心逻辑移动到这个新函数中，它接受 mode 参数
 pub fn call_abc_external_with_mode(
     eqn: &str,
     _work_dir: PathBuf, // 注意：如果这个参数没用到，可以考虑去掉，或者在这个函数里用 _work_dir 忽略警告
-    mode: &str,         // 新增参数
+    mode: &str,         
+    is_post_opt: bool,  
 ) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
     // 1. EQN 文件写入 /dev/shm
     let mut file = NamedTempFile::new_in("/dev/shm")?;
@@ -62,23 +90,55 @@ pub fn call_abc_external_with_mode(
     let vout = PathBuf::from("/dev/shm").join(format!("tmp_{idx}.v"));
 
     // 3. ABC 脚本构建 (修复了作用域问题)
-    let script = if mode == "delay" {
-        format!(
-            // "read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; &get -n; &st; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime; write {v}",
-            "read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; &get -n; &st; &dch; &nf; &put; topo; stime; write {v}",
-            p = path.display(),
-            v = vout.display(),
-        )
+    let script;
+    if mode == "delay" {
+        if is_post_opt {
+            // format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; \
+            //         read_eqn {p}; \
+            //         strash; read_constr -n {work_dir}/subgraphs/subgraph_0.cons; \
+            //         &get -n; &st; &dch; &nf; &put; \
+            //         topo; buffer; upsize; dnsize; \
+            //         stime -r -s {work_dir}/subgraphs/subgraph_0.csv; \
+            //         write {v}", p = path.display(), work_dir= _work_dir.display(), v = vout.display())
+            script = format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; \
+                     read_eqn {p}; strash; \
+                     read_constr -n {work_dir}/subgraphs/subgraph_0.cons; \
+                     dch; map -f; \
+                     topo; buffer -p; \
+                     upsize -p {work_dir}/subgraphs/subgraph_0.csv; \
+                     dnsize -p {work_dir}/subgraphs/subgraph_0.csv; \
+                     stime -r -s {work_dir}/subgraphs/subgraph_0.csv; \
+                     write {v}", p = path.display(), work_dir= _work_dir.display(), v = vout.display())
+            // let super_out = PathBuf::from("/dev/shm").join(format!("tmp_super_{idx}.v"));
+            // format!("read_library /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean_S100G20.genlib; \
+            //          read_super /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean_S100G20.super; \
+            //          read_eqn {p}; strash; \
+            //          read_constr -n {work_dir}/subgraphs/subgraph_0.cons; dch; map -f; \
+            //          write {super_out}; \
+            //          read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; \
+            //          read -m {super_out}; \
+            //          topo; buffer; \
+            //          upsize -p {work_dir}/subgraphs/subgraph_0.csv; \
+            //          dnsize -p {work_dir}/subgraphs/subgraph_0.csv; \
+            //          stime -s {work_dir}/subgraphs/subgraph_0.csv; \
+            //          write {v}", p = path.display(), work_dir= _work_dir.display(), v = vout.display(), super_out = super_out.display())
+        } else {
+            // format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; &get -n; &st; &dch; &nf; &put; topo; stime; write {v}", p = path.display(), v = vout.display())
+            script = format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; strash; &get -n; &st; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime; write {v}", p = path.display(), v = vout.display())
+            // script = format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; st; dch; map -f; topo; buffer; upsize; dnsize; stime; write {v}", p = path.display(), v = vout.display())
+        }
+    } else if mode == "area" {
+        if is_post_opt {
+            script = format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; &get -n; &st; &dch; &nf -a; &put; topo; upsize; dnsize; stime; write {v}", p = path.display(), v = vout.display())
+        } else {
+            script = format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; &get -n; &st; &dch; &nf -a; &put; topo; stime; write {v}", p = path.display(), v = vout.display())
+        }
     } else {
-        format!(
-            "read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; &get -n; &st; &dch; &nf -a; &put; topo; upsize; dnsize; stime; write {v}",
-            p = path.display(),
-            v = vout.display(),
-        )
-    };
+        script = format!("read_eqn {p}; strash; ps;", p = path.display())
+    }
 
     /* 3-4. 运行abc和解析延迟 */
-    let out = Command::new("abc")
+    let out: std::process::Output = Command::new("abc")
         .args(["-c", &script])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -87,15 +147,33 @@ pub fn call_abc_external_with_mode(
     if !out.status.success() {
         return Err(format!("abc exited with {}", out.status).into());
     }
+    // debug, print the stdout
+    // println!("ABC stdout:\n{}", stdout);
+
     if mode == "delay" {
         match parse_delay_external(&stdout) {
             Some(ps) => Ok((ps, vout.to_string_lossy().to_string())),
             None => Err("failed to parse delay".into()),
         }
-    } else {
+    } else if mode == "area"  {
         match parse_area_external(&stdout) {
             Some(area) => Ok((area, vout.to_string_lossy().to_string())),
             None => Err("failed to parse area".into()),
+        }
+    } else if mode == "aig_depth"  {
+        match parse_aigDepth_external(&stdout) {
+            Some(aig_depth) => Ok((aig_depth, vout.to_string_lossy().to_string())),
+            None => Err("failed to parse aig adp".into()),
+        }
+    } else if mode == "aig_area"  {
+        match parse_aigArea_external(&stdout) {
+            Some(aig_area) => Ok((aig_area, vout.to_string_lossy().to_string())),
+            None => Err("failed to parse aig adp".into()),
+        }
+    } else {
+        match parse_aigADP_external(&stdout) {
+            Some(aig_adp) => Ok((aig_adp, vout.to_string_lossy().to_string())),
+            None => Err("failed to parse aig adp".into()),
         }
     }
 }
@@ -136,6 +214,10 @@ pub fn call_abc_external_with_mode_with_command(
             Some(critic_po) => Ok((0.0, critic_po)),
             None => Err("failed to parse critical paths endpoint".into()),
         },
+        Some("slow_window") => match parse_slow_window(&stdout) {
+            Some(slow_window) => Ok((0.0, slow_window)),
+            None => Err("failed to parse critical paths endpoint".into()),
+        },
         Some("cec_check") => match parse_cec_check(&stdout) {
             Some(cec_res) => Ok((0.0, cec_res)),
             None => Err("failed to parse cec check".into()),
@@ -148,6 +230,21 @@ pub fn call_abc_external_with_mode_with_command(
             Some(critic_sp_ep) => Ok((0.0, critic_sp_ep)),
             None => Err("failed to parse critical paths startpoint and endpoint".into()),
         },
+        Some("hamming_check") => match parse_hamming_check(&stdout) {
+            Some(check_res) => Ok((0.0, check_res)),
+            None => Err("failed to parse hamming check".into()),
+        },
+        Some("get_num_pi") => match get_num_pi(&stdout) {
+            Some(num_pi) => Ok((num_pi, String::new())),
+            None => Err("failed to parse hamming check".into()),
+        },
+        Some("print_log") => {
+            println!("{}", stdout);
+            Ok((0.0, stdout.to_string()))
+        }
+        Some("get_log") => {
+            Ok((0.0, stdout.to_string()))
+        }
         _ => {
             // mode 为 None 或其他值时，不提取指标
             Ok((0.0, String::new()))
@@ -236,6 +333,46 @@ pub fn parse_area_external(text: &str) -> Option<f32> {
     None
 }
 
+pub fn parse_aigADP_external(text: &str) -> Option<f32> {
+    let re_and = Regex::new(r"and\s*=\s*([0-9,]+)").ok()?;
+    let re_lev = Regex::new(r"lev\s*=\s*([0-9,]+)").ok()?;
+    if let (Some(caps_and), Some(caps_lev)) = (re_and.captures(text), re_lev.captures(text)) {
+        if let (Some(num_str_and), Some(num_str_lev)) = (caps_and.get(1), caps_lev.get(1)) {
+            let cleaned_and = num_str_and.as_str().replace(',', ".");
+            let cleaned_lev = num_str_lev.as_str().replace(',', ".");
+            if let (Ok(num_and), Ok(num_lev)) = (cleaned_and.parse::<f32>(), cleaned_lev.parse::<f32>()) {
+                return Some(num_and * num_lev);
+            }
+        }
+    }
+    None
+}
+
+pub fn parse_aigDepth_external(text: &str) -> Option<f32> {
+    let re_lev = Regex::new(r"lev\s*=\s*([0-9,]+)").ok()?;
+    if let Some(caps_lev) = re_lev.captures(text) {
+        if let Some(num_str_lev) = caps_lev.get(1) {
+            let cleaned_lev = num_str_lev.as_str().replace(',', ".");
+            if let Ok(num_lev) = cleaned_lev.parse::<f32>() {
+                return Some(num_lev);
+            }
+        }
+    }
+    None
+}
+
+pub fn parse_aigArea_external(text: &str) -> Option<f32> {
+    let re_and = Regex::new(r"and\s*=\s*([0-9,]+)").ok()?;
+    if let Some(caps_and) = re_and.captures(text) {
+        if let Some(num_str_and) = caps_and.get(1) {
+            let cleaned_and = num_str_and.as_str().replace(',', ".");
+            if let Ok(num_and)= cleaned_and.parse::<f32>() {
+                return Some(num_and);
+            }
+        }
+    }
+    None
+}
 
 pub fn  parse_depth_check(text: &str) -> Option<String> {
     // 从 /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash/Adders/01-adder: i/o =    3/    2  lat =    0  and =      8  lev =  4 
@@ -274,6 +411,24 @@ pub fn parse_critic_po(text: &str) -> Option<String> {
     }
 }
 
+pub fn parse_slow_window(text: &str) -> Option<String> {
+    // 这里的正则匹配整行关键信息：
+    // Worst delay increment cell: n628 (delay increment = 45.26 ps, score = 55.25)
+    // let re = Regex::new(r"Critical paths endpoint PO\s+\d+\(.*\):\s+[\d\.]+\s+\w+").unwrap();
+    let re = Regex::new(r"Worst delay increment cell.*").ok()?;
+    // find_iter 会返回所有匹配到的子串 (Match对象)
+    let matches: Vec<&str> = re
+        .find_iter(text)
+        .map(|m| m.as_str()) // 获取匹配到的整行文本
+        .collect();
+    if matches.is_empty() {
+        None
+    } else {
+        // 将所有找到的行用换行符拼接，方便打印
+        Some(matches.join("\n"))
+    }
+}
+
 pub fn parse_cec_check(text: &str) -> Option<String> {
     // 这里的正则匹配是否存在equivalent关键字, 如果有，返回Yes；否则返回No
     let re = Regex::new(r"equivalent").ok()?;
@@ -299,7 +454,28 @@ pub fn parse_critic_sp_ep(text: &str) -> Option<String> {
     None
 }
 
+pub fn parse_hamming_check(text: &str) -> Option<String> {
+    // if UNSAT in text, return "UNSAT"; else return "SAT"
+    if text.contains("UNSAT") {
+        Some("UNSAT".to_string())
+    } else {
+        Some("SAT".to_string())
+    }
+}
 
+pub fn get_num_pi(text: &str) -> Option<f32> {
+    // 从文本 /dev/shm/                     : i/o =  256/  129  lat =    0  nd =  1935  edge =   4684  area =130.55  delay =11.00  lev = 11
+    // 提取 i/o = 后的数字对中的第一个数字（PI数量）
+    let re = Regex::new(r"i/o\s*=\s*(\d+)\s*/\s*(\d+)").ok()?;
+    if let Some(caps) = re.captures(text) {
+        if let Some(num_str) = caps.get(1) {
+            if let Ok(num) = num_str.as_str().parse::<f32>() {
+                return Some(num);
+            }
+        }
+    }
+    None
+}
 pub fn call_abc_ml(eqn_content: &str) -> Result<(), Box<dyn Error>> {
     let mut temp_file = NamedTempFile::new()?;
     temp_file.write_all(eqn_content.as_bytes())?;
@@ -392,7 +568,7 @@ pub fn calculate_abc_costs_parallel(
 
                 // —— 调 ABC —— //
                 let (delay_ps, _v_file) =
-                    call_abc_external(&eqn_content, work_dir.clone()) // 传入work_dir
+                    call_abc_external(&eqn_content, work_dir.clone(), true) // 传入work_dir
                         .map_err(|e| format!("ABC processing error: {e}"))?;
 
                 Ok((extraction, final_json, delay_ps as f64))
@@ -487,7 +663,7 @@ pub fn evaluate_candidates_parallel(
         .map(
             |(extraction, (final_json, eqn)): (ExtractionResult, (String, String))| {
                 let (delay, v_file) =
-                    call_abc_func(&eqn, work_dir.clone()).map_err(|e| format!("ABC error: {e}"))?;
+                    call_abc_func(&eqn, work_dir.clone(), true).map_err(|e| format!("ABC error: {e}"))?;
                 Ok::<_, String>((extraction, final_json, delay as f64, v_file, eqn))
             },
         )

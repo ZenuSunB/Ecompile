@@ -1,25 +1,30 @@
-use anyhow::Result;
+use anyhow::{Context, Result, anyhow};
 use colored::*;
+use std::fmt::Display;
 use egg::*;
-use log::{info, warn};
-use std::collections::HashMap;
+use log::{info};
+use std::path::Path;
+use std::collections::{HashMap, HashSet, BinaryHeap};
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use std::collections::{HashSet, VecDeque};
-use std::sync::Arc;
+use std::cmp::{Reverse, max};
 use serde::{Serialize};  
 use indexmap::IndexMap; 
+use rand::seq::SliceRandom;
+use std::fs::{self, File};
+use std::io::{self, BufRead, BufReader, Write};
+use rand::Rng; 
 // 从 e-rewriter 导入
 use e_rewriter::utils::language::Prop;
 use e_rewriter::utils::preprocess::{
     preprocess_file_concat, preprocess_file_order, 
     process_file, process_file_with_po_mapping, 
     process_file_with_po_mapping_full,
+    process_file_with_po_mapping_full_with_choice,
     process_file_with_anchor_mapping_full,
     process_json_prop,
 };
 use e_rewriter::utils::runner_modified::Report as Report;
-use extraction_gym::extract::Extractor;
 // 从 extraction-gym 导入
 use extraction_gym::extract::ExtractionResult;
 
@@ -28,6 +33,8 @@ use egraph_serialize::*;
 
 use crate::utils::cost_model::CostAgent;
 
+// 从cryptominisat导入
+use cryptominisat::{Solver, Lbool, Lit};
 // -----------------------------------------------------------------
 // -                          统计结构体                           -
 // -----------------------------------------------------------------
@@ -35,6 +42,14 @@ use crate::utils::cost_model::CostAgent;
 pub struct SaturatedResult {
     pub egraph: egg::EGraph<Prop, ()>,
     pub roots: Vec<Id>,
+}
+impl Default for SaturatedResult {
+    fn default() -> Self {
+        SaturatedResult {
+            egraph: egg::EGraph::default(),
+            roots: Vec::new(),
+        }
+    }
 }
 
 /// 用于返回提取阶段的细分时间
@@ -65,6 +80,7 @@ pub struct RewriteStats {
     pub synthesis_time: Duration,
     pub rebuild_time: Duration,
     pub cost_model_time: Duration,
+    pub semantic_check_time: Duration,
 }
 
 /// 用于profile存储csv的结构体
@@ -82,7 +98,6 @@ pub struct RewriteProfileRecord {
     // rule_ban_counts记录了各个规则被禁止应用的次数，是一个字典
     pub rule_ban_counts: IndexMap<Symbol, usize>,  
     pub total_rule_bans: usize,  
-
 
     pub eqn_depth: f64,
     pub extracted_cost: f64,
@@ -120,7 +135,6 @@ impl Default for RewriteProfileRecord {
         }
     }
 }
-
 impl RewriteProfileRecord {
     // 定义一个方法，从report中提取数据更新RewriteProfileRecord
     pub fn update_from_report(
@@ -141,7 +155,7 @@ impl RewriteProfileRecord {
 }
 
 // -----------------------------------------------------------------
-// -                          迭代重写配置                         -
+// -                          迭代重写配置                          -
 // -----------------------------------------------------------------
 #[derive(Debug, Clone, Copy)]  
 pub enum TopologyDistanceMethod {  
@@ -149,7 +163,6 @@ pub enum TopologyDistanceMethod {
     StructuralHash,       // 结构哈希距离 (Jaccard)  
     DepthWidth,           // 深度-宽度加权距离  
 }  
-  
 pub struct IterativeRewriteConfig {
     pub input_eqn: PathBuf,
     pub work_dir: PathBuf,
@@ -170,6 +183,9 @@ pub struct IterativeRewriteConfig {
     pub subgraph_d: usize,
     pub subgraph_m: usize,
     pub subgraph_f: usize,
+    pub subgraph_is_use_departure: bool,
+    pub subgraph_mode: usize,
+    pub subgraph_mode_shift_ratio: f64,
     pub profile: bool,
     pub topo_method: TopologyDistanceMethod,
     pub ref_eqn: PathBuf,
@@ -179,6 +195,15 @@ pub struct IterativeRewriteConfig {
 
     // 
     pub cost_agent: CostAgent,
+
+    pub mode_str: String,
+    pub is_semantic_eq_check: bool,
+    pub current_mode: usize,
+
+    // 近似综合参数
+    pub poconfig: String,
+    pub max_ham_dist: usize,
+    pub max_error_dist: String,
 }
 impl Default for IterativeRewriteConfig { 
     fn default() -> Self {
@@ -202,6 +227,9 @@ impl Default for IterativeRewriteConfig {
             subgraph_d: 5,
             subgraph_m: 3,
             subgraph_f: 2,
+            subgraph_is_use_departure: false,
+            subgraph_mode: 0,
+            subgraph_mode_shift_ratio: 0.5,
             profile: false,
             topo_method: TopologyDistanceMethod::SimpleNodeCount,
             ref_eqn: PathBuf::new(),
@@ -209,6 +237,12 @@ impl Default for IterativeRewriteConfig {
             last_global_opt: true,
             temp_flag: false,
             cost_agent: CostAgent::default(),
+            mode_str: "1f;10sc;9sw".to_string(),
+            is_semantic_eq_check: false,
+            current_mode: 0,
+            max_ham_dist: 0,
+            max_error_dist: "0xFF".to_string(),
+            poconfig: "".to_string(),
         }
     }
 }
@@ -216,11 +250,63 @@ impl Default for IterativeRewriteConfig {
 // -----------------------------------------------------------------
 // -                            辅助函数                            -
 // -----------------------------------------------------------------
+// 初始化工作目录
+pub fn work_base_init(config: &IterativeRewriteConfig) -> Result<()> {
+    // ---------------------------- 0. 创建并清理工作目录  ----------------------------
+    println!("{} {:?}", "准备工作目录:".cyan(), config.work_dir);
+    println!("{} {:?}", "工作目录已准备:".cyan(), config.work_dir);
+    println!("{} {:?}", "读取初始 EQN 文件:".cyan(), config.input_eqn);
+    // 确认 ori.eqn\best.v\best.eqn存在
+    let ori_eqn_path = config.work_dir.join("ori.eqn");
+    let best_v_path = config.work_dir.join("best.v");
+    let best_eqn_path = config.work_dir.join("best.eqn");
+    if !ori_eqn_path.exists() {
+        return Err(anyhow!("缺少 ori.eqn 文件: {:?}", ori_eqn_path));
+    }
+    if !best_v_path.exists() {
+        return Err(anyhow!("缺少 best.v 文件: {:?}", best_v_path));
+    }
+    if !best_eqn_path.exists() {
+        return Err(anyhow!("缺少 best.eqn 文件: {:?}", best_eqn_path));
+    }
+    Ok(())
+}
+
+pub fn parser_mode_str(config: &IterativeRewriteConfig) -> Result<Vec<usize>> {
+    let mode_parts: Vec<&str> = config.mode_str.split(';').collect();
+    let mut mode_schedule: Vec<usize> = Vec::new(); 
+    for part in mode_parts {
+        if part.trim().is_empty() {
+            continue;
+        }
+        let split_idx = part.find(|c: char| !c.is_ascii_digit())
+            .ok_or_else(|| anyhow!("格式错误，未找到模式后缀: {}", part))?;
+        let (num_str, mode_str) = part.split_at(split_idx);
+        let iteration_count = num_str.parse::<usize>()
+            .with_context(|| format!("解析迭代次数失败: {}", num_str))?;
+        let subgraph_mode = match mode_str {
+            "f" => 0,  // full-mode
+            "sc" => 1, // subgraph-mode with critical-path partitioning
+            "sw" => 2, // subgraph-mode with slow-window partitioning
+            "iff" => 3,  // if full-mode
+            "resyn2f" => 4,  // resyn2 full-mode
+            "uf" => 5,  // full-mode
+            "usc" => 6, // subgraph-mode with critical-path partitioning
+            "usw" => 7, // subgraph-mode with slow-window partitioning
+            _ => return Err(anyhow!("不支持的 modestr 模式: {}", mode_str)),
+        };
+        for _ in 0..iteration_count {
+            mode_schedule.push(subgraph_mode);
+        }
+    }
+    Ok(mode_schedule)
+}
+
 // 读取 EQN 并返回 E-graph 及根节点 ID 列表
 pub fn read_eqn_to_egraph(eqn_path: &PathBuf) -> Result<(egg::EGraph<Prop, ()>, Vec<usize>)> {
     preprocess_file_concat(&eqn_path.to_string_lossy())?;
     preprocess_file_order(&eqn_path.to_string_lossy())?;
-    let (root_id, _input_vec_id, _input_vec_symbol, _) = process_file_with_po_mapping_full(&eqn_path.to_string_lossy());
+    let (root_id, _input_vec_id, _input_vec_symbol, _) = process_file_with_po_mapping_full_with_choice(&eqn_path.to_string_lossy());
     let json_file = eqn_path.with_extension("eqn.json");
     let modified_json_file = process_json_prop(&json_file);
     let converted_json_data = std::fs::read_to_string(&modified_json_file)?;
@@ -236,8 +322,7 @@ pub fn read_eqn_to_egraph_with_po_mapping(
 ) -> Result<(egg::EGraph<Prop, ()>, Vec<usize>, HashMap<String, Id>)> {
     preprocess_file_concat(&eqn_path.to_string_lossy())?;
     preprocess_file_order(&eqn_path.to_string_lossy())?;
-    let (root_id, _input_vec_id, _input_vec_symbol, po_mapping) =
-        process_file_with_po_mapping_full(&eqn_path.to_string_lossy());
+    let (root_id, _input_vec_id, _input_vec_symbol, po_mapping) = process_file_with_po_mapping_full_with_choice(&eqn_path.to_string_lossy());
     let json_file = eqn_path.with_extension("eqn.json");
     let modified_json_file = process_json_prop(&json_file);
     let converted_json_data = std::fs::read_to_string(&modified_json_file)?;
@@ -274,20 +359,16 @@ pub fn rebuild_egraph(
     // 1. 执行重建
     let (extracted_egraph, extracted_roots) =
         rebuild_egraph_from_extraction(extraction_result, serialized_egraph, root_eclasses)?;
-
     let duration = start.elapsed();
-
     println!(
         "  >> [统计] 图重建耗时: {}",
         format!("{:?}", duration).yellow()
     );
-
     info!(
         "重建 e-graph 完成，节点数: {}, 等价类数: {}",
-        extracted_egraph.total_size(),
+        extracted_egraph.total_number_of_nodes(),
         extracted_egraph.number_of_classes()
     );
-
     Ok((extracted_egraph, extracted_roots, duration))
 }
 
@@ -299,7 +380,7 @@ pub fn rebuild_egraph_from_extraction(
 ) -> Result<(egg::EGraph<Prop, ()>, Vec<Id>)> {
     use egraph_serialize::{ClassId, NodeId};
     use std::collections::HashMap;
-    let mut new_egraph: egg::EGraph<Prop, ()> = egg::EGraph::default().with_explanations_enabled();
+    let mut new_egraph: egg::EGraph<Prop, ()> = egg::EGraph::default();
     let mut class_id_map: HashMap<ClassId, Id> = HashMap::new();
     fn process_node(
         node_id: &NodeId,
@@ -349,7 +430,7 @@ pub fn rebuild_egraph_from_extraction(
         )?;
         new_roots.push(root_id);
     }
-    // new_egraph.rebuild();
+    new_egraph.rebuild();
     Ok((new_egraph, new_roots))
 }
 
@@ -365,6 +446,7 @@ pub fn parse_node_to_prop(op: &str, children: &[Id]) -> Result<Prop> {
         "!" if children.len() == 1 => Ok(Prop::Not(children[0])),
         "+" if children.len() == 2 => Ok(Prop::Or([children[0], children[1]])),
         "&" if children.len() == 2 => Ok(Prop::Concat([children[0], children[1]])),
+        "apx" if children.len() == 1 => Ok(Prop::Apx(children[0])),
         _ if children.is_empty() => Ok(Prop::Symbol(op.into())),
         _ => Err(anyhow::anyhow!(
             "Unknown operator: {} with {} children",
@@ -595,155 +677,6 @@ pub fn calculate_egraph_depth_with_mode(
     max_overall_depth
 }
 
-// pub fn calculate_egraph_depth_with_mode(
-//     egraph: &egg::EGraph<Prop, ()>, 
-//     roots: &[Id], 
-//     config: &IterativeRewriteConfig,
-//     use_fanout_model: bool 
-// ) -> f64 {
-//     // 1. 准备 Fanout Map
-//     let fanout_map = if use_fanout_model {
-//         Some(compute_fanout_map(egraph))
-//     } else {
-//         None
-//     };
-    
-//     // memo: 记录 id -> max_depth
-//     let mut depths = HashMap::new();
-    
-//     // [新增] trace_map: 记录 id -> (选择的节点, 该节点自身的延迟, 关键子节点id)
-//     // 用于后续回溯打印路径
-//     let mut trace_map: HashMap<Id, (Prop, f64, Option<Id>)> = HashMap::new();
-    
-//     let mut max_overall_depth: f64 = 0.0;
-//     // 记录导致全局最大深度的那个 root
-//     let mut critical_root: Option<Id> = None;
-
-//     // 内部递归函数
-//     fn compute_depth(
-//         egraph: &egg::EGraph<Prop, ()>,
-//         id: Id,
-//         depths: &mut HashMap<Id, f64>,
-//         trace_map: &mut HashMap<Id, (Prop, f64, Option<Id>)>, // 传入 trace_map
-//         fanout_map: Option<&HashMap<Id, Vec<usize>>>,
-//         config: &IterativeRewriteConfig,
-//     ) -> f64 {
-//         let canonical_id = egraph.find(id);
-//         if let Some(&depth) = depths.get(&canonical_id) {
-//             return depth;
-//         }
-
-//         let class = &egraph[canonical_id];
-//         let mut max_eclass_depth: f64 = -1.0; // 初始为负，确保至少更新一次(考虑全0情况)
-        
-//         // 临时变量，用于记录当前 Class 的最优选择
-//         let mut best_node: Option<&Prop> = None;
-//         let mut best_node_delay: f64 = 0.0;
-//         let mut best_critical_child: Option<Id> = None;
-
-//         let empty_stats = &[] as &[usize];
-//         let current_fanout_stats = fanout_map
-//             .and_then(|m| m.get(&canonical_id))
-//             .map(|v| v.as_slice())
-//             .unwrap_or(empty_stats);
-
-//         for node in &class.nodes {
-//             // 1. 计算当前节点的单体延迟 (Intrinsic + Load)
-//             let node_total_delay = config.cost_agent.calculate_node_delay(node, current_fanout_stats);
-
-//             let node_path_depth;
-//             let mut critical_child_for_this_node: Option<Id> = None;
-
-//             if node.children().is_empty() {
-//                 // 叶子节点 (如 PI, Constant)
-//                 node_path_depth = node_total_delay;
-//             } else {
-//                 // 非叶子节点，寻找延迟最大的子路径
-//                 let mut max_child_depth: f64 = 0.0;
-                
-//                 for &child_id in node.children() {
-//                     let child_depth = compute_depth(egraph, child_id, depths, trace_map, fanout_map, config);
-//                     if child_depth >= max_child_depth {
-//                         max_child_depth = child_depth;
-//                         critical_child_for_this_node = Some(child_id);
-//                     }
-//                 }
-//                 node_path_depth = max_child_depth + node_total_delay;
-//             };
-
-//             // 2. 更新 Class 的最大深度
-//             if node_path_depth > max_eclass_depth {
-//                 max_eclass_depth = node_path_depth;
-                
-//                 // 记录最佳候选
-//                 best_node = Some(node);
-//                 best_node_delay = node_total_delay;
-//                 best_critical_child = critical_child_for_this_node;
-//             }
-//         }
-
-//         // 3. 记录回溯信息
-//         if let Some(node) = best_node {
-//             trace_map.insert(canonical_id, (node.clone(), best_node_delay, best_critical_child));
-//         }
-
-//         depths.insert(canonical_id, max_eclass_depth);
-//         max_eclass_depth
-//     }
-
-//     // --- 主循环 ---
-//     for &root in roots {
-//         let depth = compute_depth(egraph, root, &mut depths, &mut trace_map, fanout_map.as_ref(), config);
-//         if depth > max_overall_depth {
-//             max_overall_depth = depth;
-//             critical_root = Some(root);
-//         }
-//     }
-
-//     // --- 打印关键路径 ---
-//     if let Some(start_node) = critical_root {
-//         println!("\n{}", "=== Critical Path Trace ===".yellow().bold());
-//         let mut current_id = Some(start_node);
-//         let mut path_step = 0;
-//         let mut accum_delay = 0.0;
-
-//         while let Some(id) = current_id {
-//             let canonical = egraph.find(id);
-            
-//             if let Some((node, delay, next_child)) = trace_map.get(&canonical) {
-//                 // 简单的 Op 名称提取，根据你的 Prop 定义可能需要调整
-//                 let op_name = match node {
-//                     Prop::Symbol(s) => s.to_string(),
-//                     Prop::And(_) => "*".to_string(),
-//                     Prop::Or(_) => "+".to_string(),
-//                     Prop::Not(_) => "!".to_string(),
-//                     // 这里补充其他可能的匹配，或者直接用 Debug format
-//                     _ => format!("{:?}", node), 
-//                 };
-
-//                 accum_delay += delay;
-                
-//                 println!(
-//                     "  [{:02}] Cost: {:6.2} | Sum: {:6.2} | Node: {}", 
-//                     path_step, 
-//                     delay, 
-//                     accum_delay, // 这里显示累加延迟，即到达该节点输出端的总延迟
-//                     op_name.green()
-//                 );
-
-//                 current_id = *next_child;
-//                 path_step += 1;
-//             } else {
-//                 println!("  [End] Trace broken or leaf reached.");
-//                 break;
-//             }
-//         }
-//         println!("===========================\n");
-//     }
-
-//     max_overall_depth
-// }
-
 pub fn calculate_path_depth(
     egraph: &egg::EGraph<Prop, ()>, 
     start: Id, 
@@ -839,3 +772,1111 @@ pub fn calculate_path_depth_with_mode(
     dfs(egraph, end, start, &mut memo, fanout_map.as_ref(), config).unwrap_or(0.0)
 }
 
+
+// ----------------------- saturated Egraph to full eqn-----------------------
+/// 将 Raw EGraph 导出为 EQN，包含环路打断机制
+// 辅助函数：将符号转为英文，增加可读性
+fn sanitize_op(op: &str) -> String {
+    let english = match op {
+        "*" | "and" => "and",
+        "+" | "or"  => "or",
+        "^" | "xor" => "xor",
+        "!" | "not" => "not",
+        "&" | "concat" => "cat",
+        "0" | "false" => "zero",
+        "1" | "true"  => "one",
+        _ => op, // 变量名保持原样
+    };
+    // 移除非法字符，保留下划线
+    english.replace(|c: char| !c.is_alphanumeric() && c != '_', "_")
+}
+
+fn compute_best_representatives(egraph: &egg::EGraph<Prop, ()>) -> HashMap<Id, usize> {
+    // ==========================================
+    // 1. 预处理：构建反向索引 (Parents Map)
+    // Map: 子节点 ClassId -> [所有引用它的父节点 (父ClassId, 父NodeIndex)]
+    // ==========================================
+    let mut parents: HashMap<Id, Vec<(Id, usize)>> = HashMap::default();
+    for class in egraph.classes() {
+        for (node_idx, node) in class.nodes.iter().enumerate() {
+            for child in node.children() {
+                let child_id = egraph.find(*child);
+                parents.entry(child_id).or_default().push((class.id, node_idx));
+            }
+        }
+    }
+
+    // ==========================================
+    // 2. 初始化状态
+    // ==========================================
+    let mut best_costs: HashMap<Id, u32> = HashMap::default();   // 记录 Class 的最小 Cost
+    let mut best_node_idx: HashMap<Id, usize> = HashMap::default(); // 记录 Class 的最佳 Node 索引
+    
+    // 优先队列：存储 (Cost, ClassId, NodeIndex)
+    // Reverse 用于实现最小堆 (Rust 默认是最大堆)
+    let mut worklist: BinaryHeap<Reverse<(u32, Id, usize)>> = BinaryHeap::new();
+    // ==========================================
+    // 3. 初始填充：找到所有叶子节点 (Leaves)
+    // ==========================================
+    for class in egraph.classes() {
+        // 默认 Cost 为无穷大
+        best_costs.insert(class.id, u32::MAX);
+        for (i, node) in class.nodes.iter().enumerate() {
+            if node.children().is_empty() {
+                // 叶子节点 Cost = 1
+                let cost = 1;
+                // 更新该 Class 的最优解
+                if cost < *best_costs.get(&class.id).unwrap() {
+                    best_costs.insert(class.id, cost);
+                    best_node_idx.insert(class.id, i);
+                    // 将叶子节点加入工作队列，开始向上传播
+                    worklist.push(Reverse((cost, class.id, i)));
+                }
+            }
+        }
+    }
+
+    // ==========================================
+    // 4. 核心传播循环 (Dijkstra Style)
+    // ==========================================
+    while let Some(Reverse((_, class_id, node_idx))) = worklist.pop() {
+        // 逻辑：当一个节点被处理时，意味着它的 Cost 已经确定（或更新）。
+        // 我们需要通知所有依赖它的父节点 (Parents)。
+        if let Some(parent_list) = parents.get(&class_id) {
+            for &(parent_class_id, parent_node_idx) in parent_list {
+                // 定位父节点
+                let parent_node = &egraph[parent_class_id].nodes[parent_node_idx];
+                // 计算父节点的新 Cost (Delay = 1 + Max(Child_Cost))
+                let mut max_child_cost = 0;
+                let mut is_ready = true;
+                for child in parent_node.children() {
+                    let child_id = egraph.find(*child);
+                    let child_cost = *best_costs.get(&child_id).unwrap();
+                    
+                    if child_cost == u32::MAX {
+                        is_ready = false; // 依赖的子节点还没准备好
+                        break;
+                    }
+                    if child_cost > max_child_cost {
+                        max_child_cost = child_cost;
+                    }
+                }
+                if is_ready {
+                    let new_cost = 1 + max_child_cost;
+                    let current_class_best = *best_costs.get(&parent_class_id).unwrap();
+                    // [关键逻辑]：只有当计算出的 Cost 严格优于 父Class 当前已知的 Best Cost 时
+                    // 才更新并继续传播。这对应了 Extractor 中的 `is_strictly_better`
+                    if new_cost < current_class_best {
+                        best_costs.insert(parent_class_id, new_cost);
+                        best_node_idx.insert(parent_class_id, parent_node_idx);
+                        worklist.push(Reverse((new_cost, parent_class_id, parent_node_idx)));
+                    }
+                }
+            }
+        }
+    }
+    best_node_idx
+}
+
+pub fn saturated_egraph_to_eqn_with_cycles_with_allpo(
+    egraph: &egg::EGraph<Prop, ()>,
+    roots: &[Id], 
+) -> Result<(String, HashMap<String, String>)> {
+    // 0. 预处理 Roots 集合 (为了在 O(1) 时间内判断 is_root)
+    let root_set: HashSet<Id> = roots.iter().map(|id| egraph.find(*id)).collect();
+    let best_representatives = compute_best_representatives(egraph);
+    // 1. 状态追踪
+    let mut visit_state: HashMap<Id, u8> = HashMap::default();
+    let mut equations: Vec<String> = Vec::new();
+    let mut inputs: HashSet<String> = HashSet::new();
+    let mut cut_inputs: Vec<String> = Vec::new();
+    
+    let mut var_to_class_map: HashMap<String, String> = HashMap::default();
+    let mut class_var_cache: HashMap<Id, String> = HashMap::default();
+
+    // 2. 核心递归函数
+    fn generate(
+        prefix: &str,
+        class_id: Id,
+        egraph: &egg::EGraph<Prop, ()>,
+        visit_state: &mut HashMap<Id, u8>,
+        equations: &mut Vec<String>,
+        inputs: &mut HashSet<String>,
+        cut_inputs: &mut Vec<String>,
+        var_to_class_map: &mut HashMap<String, String>,
+        class_var_cache: &mut HashMap<Id, String>,
+        best_representatives: &HashMap<Id, usize>
+    ) -> String {
+        let canon_id = egraph.find(class_id);
+
+        // --- A. 状态检查与缓存 ---
+        if let Some(&state) = visit_state.get(&canon_id) {
+            if state == 2 {
+                return class_var_cache.get(&canon_id).cloned().unwrap_or_default();
+            }
+            if state == 1 {
+                // 环路切断：生成辅助输入 cyc_cut_{index}
+                let cut_var = format!("z_cyc_cut_{}", cut_inputs.len());
+                cut_inputs.push(cut_var.clone());
+                return cut_var;
+            }
+        }
+        visit_state.insert(canon_id, 1);
+
+        // --- B. 获取代表节点 ---
+        let nodes = &egraph[canon_id].nodes;
+        let best_idx = *best_representatives.get(&canon_id).unwrap_or(&0);
+        let rep_node = &nodes[best_idx];
+        let op_str = rep_node.to_string().replace("\"", "");
+
+        // --- C. 特殊结构节点透传 (Root / Ptr) ---
+        if op_str == "&" || op_str == "root" {
+            for child_id in rep_node.children() {
+                generate(
+                    prefix,
+                    *child_id, egraph, visit_state, 
+                    equations, inputs, cut_inputs, 
+                    var_to_class_map, class_var_cache, best_representatives
+                );
+            }
+            visit_state.insert(canon_id, 2);
+            return String::new();
+        }
+
+        // --- 逻辑节点生成 ---
+        // 1. 构造变量名：{prefix}c_{ClassID}
+        let clean_op = sanitize_op(&op_str);
+        let var_name = format!("{}c_{}", prefix, canon_id);
+
+        // 注册
+        var_to_class_map.insert(var_name.clone(), canon_id.to_string());
+        class_var_cache.insert(canon_id, var_name.clone());
+
+        // 2. 处理叶子
+        if rep_node.children().is_empty() {
+            let is_const = matches!(op_str.as_str(), "true" | "false" | "0" | "1");
+            if is_const {
+                let val = if matches!(op_str.as_str(), "true"|"1") { "1" } else { "0" };
+                equations.push(format!("{} = {};", var_name, val));
+            } else {
+                inputs.insert(op_str.clone());
+                equations.push(format!("{} = {};", var_name, op_str));
+            }
+            visit_state.insert(canon_id, 2);
+            return var_name;
+        }
+
+        // 3. 处理子节点
+        let mut child_vars = Vec::with_capacity(rep_node.children().len());
+        for child_id in rep_node.children() {
+            let cv = generate(
+                prefix,
+                *child_id, egraph, visit_state, 
+                equations, inputs, cut_inputs, 
+                var_to_class_map, class_var_cache, best_representatives
+            );
+            if !cv.is_empty() { child_vars.push(cv); }
+        }
+
+        // 4. 生成方程
+        let eqn_expr = match clean_op.as_str() {
+            "and" => format!("({} * {})", child_vars[0], child_vars[1]),
+            "or"  => format!("({} + {})", child_vars[0], child_vars[1]),
+            "not" => format!("(!{})", child_vars[0]),
+            "apx" => format!("({})", child_vars[0]),
+            "xor" => format!("({} ^ {})", child_vars[0], child_vars[1]),
+            _ => format!("ERR_{}({})", clean_op, child_vars.join(",")) 
+        };
+
+        equations.push(format!("{} = {};", var_name, eqn_expr));
+        visit_state.insert(canon_id, 2);
+        
+        var_name
+    }
+
+    // 3. 全量遍历 (Cover Disconnected Components)
+    // 首先从 Roots 开始
+    for &root_id in &root_set {
+        if !visit_state.contains_key(&root_id) {
+            generate(
+                "r",
+                root_id, egraph, &mut visit_state, 
+                &mut equations, &mut inputs, &mut cut_inputs, 
+                &mut var_to_class_map, &mut class_var_cache, &best_representatives
+            );
+        }
+    }
+    // 然后遍历所有 Class，补充未访问的部分
+    for class in egraph.classes() {
+        // 如果该 Class 尚未被访问（说明它是独立的，或者是一个 Root）
+        if !visit_state.contains_key(&class.id) {
+            generate(
+                "f",
+                class.id, egraph, &mut visit_state, 
+                &mut equations, &mut inputs, &mut cut_inputs, 
+                &mut var_to_class_map, &mut class_var_cache, &best_representatives
+            );
+        }
+    }
+
+    // 4. 组装 EQN
+    let mut content = String::new();
+    
+    let mut all_inputs: Vec<String> = inputs.into_iter().collect();
+    all_inputs.extend(cut_inputs);
+    content.push_str(&format!("INORDER = {};\n", all_inputs.join(" ")));
+    
+    // 导出所有有效的逻辑节点作为观察点
+    let all_outputs: Vec<String> = var_to_class_map.keys().cloned().collect();
+    content.push_str(&format!("OUTORDER = {};\n", all_outputs.join(" ")));
+    
+    for eq in equations {
+        content.push_str(&eq);
+        content.push('\n');
+    }
+
+    Ok((content, var_to_class_map))
+}
+
+/// 辅助函数：从变量名中提取 Class ID
+fn parse_class_id(token: &str) -> Option<Id> {
+    let parts: Vec<&str> = token.split('_').collect();
+    if parts.len() >= 2 {
+        if let Ok(id_val) = parts[1].parse::<usize>() {
+            return Some(Id::from(id_val));
+        }
+    }
+    None
+}
+
+pub fn apply_semantic_eqclass(
+    egraph: &mut egg::EGraph<Prop, ()>, 
+    path: &PathBuf 
+) -> io::Result<usize> {
+    let file = File::open(path)?;
+    let reader = BufReader::new(file);
+    let mut union_count = 0;
+    let mut line_count = 0;
+    for line in reader.lines() {
+        let line = line?;
+        let line = line.trim();
+        // 1. 跳过空行和注释
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if tokens.len() < 2 {
+            continue;
+        }
+        // 2. 解析 Leader (这一行的第一个 ID，通常是 Target，如 rc_793)
+        let leader_token = tokens[0];
+        let leader_id = match parse_class_id(leader_token) {
+            Some(id) if usize::from(id) < egraph.total_size() => id,
+            _ => {
+                continue; 
+            }
+        };
+        // 3. 遍历后续的 Substitute Tokens (如 fc_2105 或 !fc_2640)
+        for &token in &tokens[1..] {
+            // 3.1 检查是否有取反符号 '!'
+            let is_negated = token.starts_with('!');
+            // 3.2 获取纯净的 ID 字符串 (去掉 '!')
+            let clean_token = if is_negated { &token[1..] } else { token };
+            // 3.3 解析 ID
+            if let Some(sub_id) = parse_class_id(clean_token) {
+                // 确保 ID 有效
+                if usize::from(sub_id) < egraph.total_size() {
+                    let target_id_to_union = if is_negated {
+                        let not_node = Prop::Not(sub_id); 
+                        egraph.add(not_node) // .add 会自动去重，如果存在直接返回已有 ID
+                    } else {
+                        sub_id
+                    };
+                    if egraph.find(leader_id) != egraph.find(target_id_to_union) {
+                        egraph.union(leader_id, target_id_to_union);
+                        union_count += 1;
+                    }
+                } else {
+                    println!("Warning: ID {} from token '{}' is out of bounds.", sub_id, token);
+                }
+            }
+        }
+        line_count += 1;
+    }
+
+    // 4. 重建 EGraph 不变量
+    egraph.rebuild();
+    println!("              -- [语义等价检查] 共处理 {} 语义等价类, 执行了 {} 次 union 操作", line_count, union_count);
+    Ok(union_count)
+}
+
+
+pub fn apply_apx_semantic_eqclass(
+    egraph: &mut egg::EGraph<Prop, ()>, 
+    path: &PathBuf 
+) -> io::Result<usize> {
+    let file = File::open(path)?;
+    let reader = BufReader::new(file);
+    let mut union_count = 0;
+    let mut line_count = 0;
+    for line in reader.lines() {
+        let line = line?;
+        let line = line.trim();
+        // 1. 跳过空行和注释
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if tokens.len() < 2 {
+            continue;
+        }
+        // 2. 解析 Leader (这一行的第一个 ID 是 Target，如 rc_793)
+        let leader_token = tokens[0];
+        let leader_id = match parse_class_id(leader_token) {
+            Some(id) if usize::from(id) < egraph.total_size() => id,
+            _ => {
+                continue; 
+            }
+        };
+        // 3. 遍历后续的 Substitute Tokens (如 fc_2105 或 !fc_2640)
+        for &token in &tokens[1..] {
+            // 3.1 检查是否有取反符号 '!'
+            let is_negated = token.starts_with('!');
+            // 3.2 获取纯净的 ID 字符串 (去掉 '!')
+            let clean_token = if is_negated { &token[1..] } else { token };
+            // 3.3 解析 ID
+            if let Some(sub_id) = parse_class_id(clean_token) {
+                if usize::from(sub_id) < egraph.total_size() {
+                    let sub_node_id = if is_negated {
+                        egraph.add(Prop::Not(sub_id))
+                    } else {
+                        sub_id
+                    };
+                    let apx_node = Prop::Apx(sub_node_id);
+                    let apx_id = egraph.add(apx_node);
+                    if egraph.find(leader_id) != egraph.find(apx_id) {
+                        egraph.union(leader_id, apx_id);
+                        union_count += 1;
+                    }
+                }
+            }
+        }
+        line_count += 1;
+    }
+
+    // 4. 重建 EGraph 不变量
+    egraph.rebuild();
+    println!("              -- [语义等价检查] 共处理 {} 语义等价类, 执行了 {} 次 union 操作", line_count, union_count);
+    Ok(union_count)
+}
+
+/// 读取近似等价文件，返回近似分组列表，不修改 EGraph
+pub fn read_approx_eqclass(
+    egraph: &egg::EGraph<Prop, ()>, // 注意：这里变成了不可变引用 &，只用于检查 ID 有效性
+    path: &PathBuf 
+) -> io::Result<Vec<Vec<Id>>> 
+{
+    let file = File::open(path)?;
+    let reader = BufReader::new(file);
+    
+    let mut approx_groups: Vec<Vec<Id>> = Vec::new();
+    let mut line_count = 0;
+
+    for line in reader.lines() {
+        let line = line?;
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        
+        let tokens: Vec<&str> = line.split_whitespace().collect();
+        if tokens.len() < 2 {
+            continue;
+        }
+
+        // 收集这一行里所有有效的 EGraph ID
+        let mut ids: Vec<Id> = Vec::new();
+        for token in tokens {
+            // 假设 parse_class_id 是你已有的辅助函数
+            if let Some(id) = parse_class_id(token) {
+                // 确保 ID 在当前 EGraph 中是有效的
+                if usize::from(id) < egraph.total_size() {
+                    // 关键：我们保存的是 Strict EGraph 中的 Class ID
+                    // 即使 Strict EGraph 发生过合并（find），这里也最好存规范 ID
+                    ids.push(egraph.find(id));
+                } else {
+                    eprintln!("Warning: ID {} from token '{}' is out of bounds.", id, token);
+                }
+            }
+        }
+
+        // 存入分组，而不是执行 union
+        if !ids.is_empty() {
+            // 去重：同一行里的重复 ID (归一化后) 没有意义
+            ids.sort();
+            ids.dedup();
+            
+            if ids.len() > 1 {
+                approx_groups.push(ids);
+                line_count += 1;
+            }
+        }
+    }
+
+    println!("              -- [近似等价加载] 共读取 {} 组近似关系 (保持 EGraph 纯洁)", line_count);
+    Ok(approx_groups)
+}
+
+// ----------------------- SAT求解器-----------------------
+pub fn solve_and_save_pattern(
+    cnf_path: &PathBuf, 
+    output_path: &PathBuf, 
+    num_pis: usize
+) -> Result<bool> {
+    let mut solver = Solver::new();
+    // 求解器设置参数
+    solver.set_num_threads(16);          // 开启多线程并行
+    // solver.set_max_time(10.0);            // 论文用 2^18 冲突，你可用 5-10 秒时间限制替代
+    solver.set_verbosity(0);             // 关闭日志输出以减少 I/O 开销
+
+
+    let file = File::open(cnf_path).with_context(|| format!("Failed to open CNF: {:?}", cnf_path))?;
+    let reader = BufReader::new(file);
+
+    // 状态存储
+    let mut pi_map: Vec<Option<u32>> = vec![None; num_pis];
+    let mut po_literal: Option<i32> = None;    // 存储 c po <lit>
+    let mut po_const: Option<i32> = None;      // 存储 c po const <val>
+    let mut current_clause: Vec<Lit> = Vec::with_capacity(100); 
+    for line_result in reader.lines() {
+        let line = line_result?;
+        let trimmed = line.trim();
+        if trimmed.is_empty() { continue; }
+        // =================================================
+        // 解析元数据
+        // =================================================
+        if trimmed.starts_with("c pi ") {
+            // 解析: c pi <idx> <var>
+            let parts: Vec<&str> = trimmed.split_whitespace().collect();
+            if parts.len() >= 4 {
+                if let (Ok(idx), Ok(var_id)) = (parts[2].parse::<usize>(), parts[3].parse::<i32>()) {
+                    if idx < num_pis && var_id > 0 {
+                        pi_map[idx] = Some((var_id - 1) as u32);
+                    }
+                }
+            }
+            continue;
+        }
+        
+        if trimmed.starts_with("c po ") {
+            let parts: Vec<&str> = trimmed.split_whitespace().collect();
+            // Case 1: c po const <val>
+            if parts.len() >= 4 && parts[2] == "const" {
+                if let Ok(val) = parts[3].parse::<i32>() {
+                    po_const = Some(val);
+                }
+            } 
+            // Case 2: c po <lit>
+            else if parts.len() >= 3 {
+                if let Ok(lit) = parts[2].parse::<i32>() {
+                    po_literal = Some(lit);
+                }
+            }
+            continue;
+        }
+
+        if trimmed.starts_with('c') { continue; }
+        if trimmed.starts_with('p') {
+            let parts: Vec<&str> = trimmed.split_whitespace().collect();
+            if parts.len() >= 3 {
+                let total_vars: usize = parts[2].parse().unwrap_or(0);
+                solver.new_vars(total_vars);
+            }
+            continue;
+        }
+        for token in trimmed.split_whitespace() {
+            let val: i32 = match token.parse() { Ok(v) => v, Err(_) => continue };
+            if val == 0 {
+                solver.add_clause(&current_clause);
+                current_clause.clear(); 
+            } else {
+                let var_idx = (val.abs() - 1) as u32;
+                let is_neg = val < 0;
+                current_clause.push(Lit::new(var_idx, is_neg).unwrap());
+            }
+        }
+    }
+    
+    if !current_clause.is_empty() { solver.add_clause(&current_clause); }
+
+    // =================================================
+    // 在 Rust 端统一判决
+    // =================================================
+    // 1. 检查是否为常量
+    if let Some(val) = po_const {
+        if val == 1 {
+            println!("Analysis: Miter output is CONST 1. (Always Error)");
+            // 不需要跑 SAT，直接视为 SAT，但我们没有具体的 pattern (任意 pattern 都行)
+            // 这里为了简单，我们生成全 0 pattern，返回 true
+            let mut pattern_string = String::new();
+            for _ in 0..num_pis { pattern_string.push('0'); }
+            let mut out_file = File::create(&output_path)?;
+            writeln!(out_file, "{}", pattern_string)?;
+            return Ok(true); 
+        } else {
+            println!("Analysis: Miter output is CONST 0. (Safe)");
+            return Ok(false); // UNSAT
+        }
+    }
+    // 2. 检查是否有变量约束
+    if let Some(lit_val) = po_literal {
+        let var_idx = (lit_val.abs() - 1) as u32;
+        let is_neg = lit_val < 0; 
+        solver.add_clause(&[Lit::new(var_idx, is_neg).unwrap()]);
+    }
+    // 3. 求解
+    solver.simplify(&[]);
+    let result: Lbool = solver.solve();
+
+    if result == Lbool::True || result == Lbool::Undef {
+        let model = solver.get_model();
+        let mut pattern_string = String::with_capacity(num_pis);
+        for i in 0..num_pis {
+            if let Some(var_idx) = pi_map[i] {
+                if (var_idx as usize) < model.len() {
+                    match model[var_idx as usize] {
+                        Lbool::True => pattern_string.push('1'),
+                        _ => pattern_string.push('0'),
+                    }
+                } else { pattern_string.push('0'); }
+            } else {
+                pattern_string.push('0'); // PI unused
+            }
+        }
+        let mut out_file = File::create(&output_path)?;
+        writeln!(out_file, "{}", pattern_string)?;
+        Ok(true) 
+    } else {
+        Ok(false)
+    }
+}
+
+
+// ----------------------- Union评估器 -----------------------
+// ============================================================================
+// Part 1: 增量时序分析上下文 (Timing Analysis Context)
+// ============================================================================
+/// 用于在不修改 E-Graph 的情况下估算 Union 操作的时序收益
+struct TimingAnalysisContext {
+    /// 反向索引: 子节点 -> [(父ClassId, 父NodeIndex)]
+    parents: HashMap<Id, Vec<(Id, usize)>>,
+    /// 基准状态下每个 Class 的最小 Delay Cost
+    baseline_costs: HashMap<Id, u32>,
+    /// PO 对应的 Class ID 列表 (用于计算 Critical Path)
+    po_ids: Vec<Id>,
+}
+
+impl TimingAnalysisContext {
+    /// 初始化分析上下文 (耗时: O(N log N))
+    fn new(egraph: &egg::EGraph<Prop, ()>, po_mapping: &HashMap<String, Id>) -> Self {
+        // 1. 构建 Parents Map
+        let mut parents: HashMap<Id, Vec<(Id, usize)>> = HashMap::default();
+        for class in egraph.classes() {
+            for (node_idx, node) in class.nodes.iter().enumerate() {
+                for child in node.children() {
+                    let child_id = egraph.find(*child);
+                    parents.entry(child_id).or_default().push((class.id, node_idx));
+                }
+            }
+        }
+        // 2. 计算基准 Cost (Dijkstra 传播)
+        let mut best_costs: HashMap<Id, u32> = HashMap::default();
+        let mut worklist: BinaryHeap<Reverse<(u32, Id)>> = BinaryHeap::new();
+        // 2.1 初始化叶子节点
+        for class in egraph.classes() {
+            best_costs.insert(class.id, u32::MAX);
+            for node in &class.nodes {
+                if node.children().is_empty() {
+                    let cost = 1; // 假设叶子(PI/Const) Delay 为 1
+                    if cost < *best_costs.get(&class.id).unwrap() {
+                        best_costs.insert(class.id, cost);
+                        worklist.push(Reverse((cost, class.id)));
+                    }
+                }
+            }
+        }
+        // 2.2 向上波前传播
+        while let Some(Reverse((cost, class_id))) = worklist.pop() {
+            // 如果取出的 cost 已经过时(比当前最优值大)，跳过
+            if cost > *best_costs.get(&class_id).unwrap() { continue; }
+            if let Some(parent_list) = parents.get(&class_id) {
+                for &(parent_cid, parent_node_idx) in parent_list {
+                    let parent_node = &egraph[parent_cid].nodes[parent_node_idx];
+                    // 计算父节点在这个 Specific Node 实现下的 Delay
+                    let mut max_child_cost = 0;
+                    let mut ready = true;
+                    for child in parent_node.children() {
+                        let cid = egraph.find(*child);
+                        let c_cost = *best_costs.get(&cid).unwrap_or(&u32::MAX);
+                        if c_cost == u32::MAX { ready = false; break; }
+                        max_child_cost = max(max_child_cost, c_cost);
+                    }
+                    if ready {
+                        let new_cost = max_child_cost.saturating_add(1);
+                        let current_best = *best_costs.get(&parent_cid).unwrap();
+                        if new_cost < current_best {
+                            best_costs.insert(parent_cid, new_cost);
+                            worklist.push(Reverse((new_cost, parent_cid)));
+                        }
+                    }
+                }
+            }
+        }
+        let po_ids = po_mapping.values().cloned().map(|id| egraph.find(id)).collect();
+        Self {
+            parents,
+            baseline_costs: best_costs,
+            po_ids,
+        }
+    }
+    /// 核心算法：估算合并两个 Class 后的 Critical Path 减少量
+    /// 返回值: gain (>=0)
+    fn estimate_union_gain(&self, egraph: &egg::EGraph<Prop, ()>, id_a: Id, id_b: Id) -> i32 {
+        let root_a = egraph.find(id_a);
+        let root_b = egraph.find(id_b);
+        if root_a == root_b { return 0; }
+        let cost_a = *self.baseline_costs.get(&root_a).unwrap_or(&u32::MAX);
+        let cost_b = *self.baseline_costs.get(&root_b).unwrap_or(&u32::MAX);
+        // 无法合并不可达节点，或者 Cost 相同则无 Timing 收益
+        if cost_a == u32::MAX || cost_b == u32::MAX { return 0; }
+        if cost_a == cost_b { return 0; }
+        // 确定 Source (小 Delay) 和 Target (大 Delay)
+        // 逻辑上：我们将 Target 替换为 Source
+        let (target_id, source_cost) = if cost_a < cost_b {
+            (root_b, cost_a)
+        } else {
+            (root_a, cost_b)
+        };
+        // --- 增量传播开始 ---
+        // temp_costs 只存储受影响节点的 Cost，未受影响的查 baseline_costs
+        let mut temp_costs: HashMap<Id, u32> = HashMap::new();
+        let mut worklist: BinaryHeap<Reverse<(u32, Id)>> = BinaryHeap::new();
+        // 触发更新
+        temp_costs.insert(target_id, source_cost);
+        worklist.push(Reverse((source_cost, target_id)));
+        while let Some(Reverse((cost, class_id))) = worklist.pop() {
+            // 剪枝：如果当前路径不是最优
+            if let Some(&best) = temp_costs.get(&class_id) {
+                if cost > best { continue; }
+            }
+            if let Some(parent_list) = self.parents.get(&class_id) {
+                for &(parent_cid, parent_node_idx) in parent_list {
+                    let parent_node = &egraph[parent_cid].nodes[parent_node_idx];
+                    let mut max_child_cost = 0;
+                    let mut ready = true;
+                    for child in parent_node.children() {
+                        let cid = egraph.find(*child);
+                        // [关键] 混合查找：优先查 temp (已更新)，否则查 baseline
+                        let c_cost = *temp_costs.get(&cid)
+                            .or_else(|| self.baseline_costs.get(&cid))
+                            .unwrap_or(&u32::MAX);
+                        if c_cost == u32::MAX { ready = false; break; }
+                        max_child_cost = max(max_child_cost, c_cost);
+                    }
+
+                    if ready {
+                        let new_cost = max_child_cost.saturating_add(1);
+                        // 父节点的当前最优 Cost (可能是 Baseline，也可能是已更新过的 Temp)
+                        let current_best = *temp_costs.get(&parent_cid)
+                            .or_else(|| self.baseline_costs.get(&parent_cid))
+                            .unwrap_or(&u32::MAX);
+
+                        if new_cost < current_best {
+                            temp_costs.insert(parent_cid, new_cost);
+                            worklist.push(Reverse((new_cost, parent_cid)));
+                        }
+                    }
+                }
+            }
+        }
+
+        // --- 计算收益 ---
+        let original_critical = self.po_ids.iter()
+            .map(|id| *self.baseline_costs.get(id).unwrap_or(&0))
+            .max().unwrap_or(0);
+
+        let new_critical = self.po_ids.iter()
+            .map(|id| *temp_costs.get(id).unwrap_or_else(|| self.baseline_costs.get(id).unwrap_or(&0)))
+            .max().unwrap_or(0);
+        
+        if new_critical < original_critical {
+            (original_critical - new_critical) as i32
+        } else {
+            0
+        }
+    }
+
+    /// 识别关键路径上的所有节点 ID
+    /// 逻辑：从 Critical POs 开始，反向查找满足 Arrival(child) + 1 == Arrival(parent) 的节点
+    fn get_critical_nodes(&self, egraph: &egg::EGraph<Prop, ()>) -> HashSet<Id> {
+        let mut critical_nodes = HashSet::new();
+        let mut visited = HashSet::new();
+        let mut worklist = Vec::new();
+        // 1. 找到最大时延 (Critical Delay)
+        let max_delay = self.po_ids.iter()
+            .map(|id| *self.baseline_costs.get(id).unwrap_or(&0))
+            .max()
+            .unwrap_or(0);
+        if max_delay == 0 { return critical_nodes; }
+        // 2. 将所有达到最大时延的 PO 加入队列
+        for &pid in &self.po_ids {
+            if *self.baseline_costs.get(&pid).unwrap_or(&0) == max_delay {
+                worklist.push(pid);
+            }
+        }
+        // 3. 反向遍历 (Back-tracing)
+        while let Some(curr_id) = worklist.pop() {
+            if !visited.insert(curr_id) { continue; }
+            critical_nodes.insert(curr_id);
+            let curr_cost = *self.baseline_costs.get(&curr_id).unwrap_or(&0);
+            if curr_cost == 0 { continue; } // 到达 PI/Const
+            for node in &egraph[curr_id].nodes {
+                for child in node.children() {
+                    let child_id = egraph.find(*child);
+                    let child_cost = *self.baseline_costs.get(&child_id).unwrap_or(&0);
+                    if child_cost + 1 == curr_cost {
+                        worklist.push(child_id);
+                    }
+                }
+            }
+        }
+        
+        critical_nodes
+    }
+}
+
+// ============================================================================
+// Part 2: 计算最佳代表元 (基于 Dijkstra 的 Worklist 算法)
+// ============================================================================
+// fn compute_best_representatives(egraph: &egg::EGraph<Prop, ()>) -> HashMap<Id, usize> {
+//     // 1. 构建 Parents Map (同上，这里为了独立性再构建一次，或者可以将 Context 传参复用)
+//     let mut parents: HashMap<Id, Vec<(Id, usize)>> = HashMap::default();
+//     for class in egraph.classes() {
+//         for (node_idx, node) in class.nodes.iter().enumerate() {
+//             for child in node.children() {
+//                 let child_id = egraph.find(*child);
+//                 parents.entry(child_id).or_default().push((class.id, node_idx));
+//             }
+//         }
+//     }
+
+//     let mut best_costs: HashMap<Id, u32> = HashMap::default();
+//     let mut best_node_idx: HashMap<Id, usize> = HashMap::default();
+//     let mut worklist: BinaryHeap<Reverse<(u32, Id, usize)>> = BinaryHeap::new();
+
+//     // 2. 初始化叶子
+//     for class in egraph.classes() {
+//         best_costs.insert(class.id, u32::MAX);
+//         for (i, node) in class.nodes.iter().enumerate() {
+//             if node.children().is_empty() {
+//                 let cost = 1;
+//                 if cost < *best_costs.get(&class.id).unwrap() {
+//                     best_costs.insert(class.id, cost);
+//                     best_node_idx.insert(class.id, i);
+//                     worklist.push(Reverse((cost, class.id, i)));
+//                 }
+//             }
+//         }
+//     }
+
+//     // 3. 传播
+//     while let Some(Reverse((_, class_id, _))) = worklist.pop() {
+//         if let Some(parent_list) = parents.get(&class_id) {
+//             for &(parent_cid, parent_node_idx) in parent_list {
+//                 let parent_node = &egraph[parent_cid].nodes[parent_node_idx];
+//                 let mut max_child_cost = 0;
+//                 let mut ready = true;
+//                 for child in parent_node.children() {
+//                     let cid = egraph.find(*child);
+//                     let c_cost = *best_costs.get(&cid).unwrap();
+//                     if c_cost == u32::MAX { ready = false; break; }
+//                     max_child_cost = max(max_child_cost, c_cost);
+//                 }
+
+//                 if ready {
+//                     let new_cost = max_child_cost.saturating_add(1);
+//                     let current_best = *best_costs.get(&parent_cid).unwrap();
+//                     if new_cost < current_best {
+//                         best_costs.insert(parent_cid, new_cost);
+//                         best_node_idx.insert(parent_cid, parent_node_idx);
+//                         worklist.push(Reverse((new_cost, parent_cid, parent_node_idx)));
+//                     }
+//                 }
+//             }
+//         }
+//     }
+//     best_node_idx
+// }
+
+// ============================================================================
+// Part 3: 主函数 - 导出 EQN 并进行 Union 候选探索
+// ============================================================================
+
+pub fn saturated_egraph_to_eqn_with_cycles(
+    egraph: &egg::EGraph<Prop, ()>,
+    po_mapping: &HashMap<String, Id>,
+    export_union_candidates: Option<(&PathBuf, usize)>, 
+) -> Result<(String, String, String), String> {
+    // 0. 预处理 PO (按名字排序，保证输出确定性)
+    let mut sorted_po_entries: Vec<(&String, &Id)> = po_mapping.iter().collect();
+    sorted_po_entries.sort_by_key(|(name, _)| *name); 
+
+    // 1. 计算最佳代表元 (复用你现有的 Strict Layer 算法)
+    let best_representatives = compute_best_representatives(egraph);
+
+    // 2. 状态追踪初始化
+    let mut visit_state: HashMap<Id, u8> = HashMap::default(); // 0:未访问, 1:访问中, 2:已完成
+    let mut equations: Vec<String> = Vec::new();
+    let mut inputs: HashSet<String> = HashSet::new();
+    let mut cut_inputs: Vec<String> = Vec::new();
+    let mut var_to_class_map: HashMap<String, String> = HashMap::default();
+    let mut class_var_cache: HashMap<Id, String> = HashMap::default();
+
+    // 3. 核心递归生成函数 (保持原有逻辑，增加对 "root" 节点的穿透处理)
+    fn generate(
+        prefix: &str,
+        class_id: Id,
+        egraph: &egg::EGraph<Prop, ()>,
+        visit_state: &mut HashMap<Id, u8>,
+        equations: &mut Vec<String>,
+        inputs: &mut HashSet<String>,
+        cut_inputs: &mut Vec<String>,
+        var_to_class_map: &mut HashMap<String, String>,
+        class_var_cache: &mut HashMap<Id, String>,
+        best_representatives: &HashMap<Id, usize>
+    ) -> String {
+        let canon_id = egraph.find(class_id);
+
+        // --- A. 状态检查与缓存 ---
+        if let Some(&state) = visit_state.get(&canon_id) {
+            if state == 2 {
+                return class_var_cache.get(&canon_id).cloned().unwrap_or_default();
+            }
+            if state == 1 {
+                // 发现环路，生成切断变量
+                let cut_var = format!("z_cyc_cut_{}", cut_inputs.len());
+                cut_inputs.push(cut_var.clone());
+                return cut_var;
+            }
+        }
+        visit_state.insert(canon_id, 1); // 标记为正在访问
+
+        // --- B. 获取代表节点 ---
+        let nodes = &egraph[canon_id].nodes;
+        let best_idx = *best_representatives.get(&canon_id).unwrap_or(&0);
+        let rep_node = &nodes[best_idx];
+        let op_str = rep_node.to_string().replace("\"", "");
+
+        // --- C. 特殊结构节点透传 (Root / Ptr) ---
+        if op_str == "&" || op_str == "root" {
+            for child_id in rep_node.children() {
+                generate(
+                    prefix,
+                    *child_id, egraph, visit_state, 
+                    equations, inputs, cut_inputs, 
+                    var_to_class_map, class_var_cache, best_representatives
+                );
+            }
+            visit_state.insert(canon_id, 2);
+            return String::new();
+        }
+
+        // --- 逻辑节点生成 ---
+        let clean_op = sanitize_op(&op_str);
+        let var_name = format!("{}c_{}", prefix, canon_id);
+
+        // 注册
+        var_to_class_map.insert(var_name.clone(), canon_id.to_string());
+        class_var_cache.insert(canon_id, var_name.clone());
+        
+        // 2. 处理叶子
+        if rep_node.children().is_empty() {
+            let is_const = matches!(op_str.as_str(), "true" | "false" | "0" | "1");
+            if is_const {
+                let val = if matches!(op_str.as_str(), "true"|"1") { "1" } else { "0" };
+                equations.push(format!("{} = {};", var_name, val));
+            } else {
+                inputs.insert(op_str.clone());
+                equations.push(format!("{} = {};", var_name, op_str));
+            }
+            visit_state.insert(canon_id, 2);
+            return var_name;
+        }
+
+        // 3. 处理子节点
+        let mut child_vars = Vec::with_capacity(rep_node.children().len());
+        for child_id in rep_node.children() {
+            let cv = generate(
+                prefix,
+                *child_id, egraph, visit_state, 
+                equations, inputs, cut_inputs, 
+                var_to_class_map, class_var_cache, best_representatives
+            );
+            if !cv.is_empty() { child_vars.push(cv); }
+        }
+
+        // --- G. 生成当前层逻辑方程 ---
+        let eqn_expr = match clean_op.as_str() {
+            "and" => format!("({} * {})", child_vars[0], child_vars[1]),
+            "or"  => format!("({} + {})", child_vars[0], child_vars[1]),
+            "not" => format!("(!{})", child_vars[0]),
+            "apx" => format!("({})", child_vars[0]),
+            "xor" => format!("({} ^ {})", child_vars[0], child_vars[1]),
+            _ => format!("ERR_{}({})", clean_op, child_vars.join(",")) 
+        };
+        
+        equations.push(format!("{} = {};", var_name, eqn_expr));
+        visit_state.insert(canon_id, 2);
+        
+        var_name
+    }
+
+    // 4. 遍历 PO Mapping，只生成需要的逻辑
+    let mut final_out_names = Vec::new();
+
+    for (po_name, &class_id) in &sorted_po_entries {
+        // 对每个 PO 对应的 Class 进行生成
+        // "r" 作为 prefix 表示 root path
+        let internal_var = generate(
+            "r", 
+            class_id, 
+            egraph, 
+            &mut visit_state, 
+            &mut equations, 
+            &mut inputs, 
+            &mut cut_inputs, 
+            &mut var_to_class_map, &mut class_var_cache, 
+            &best_representatives
+        );
+        // 将内部变量赋值给 PO 名字，例如: out[0] = rc_123;
+        equations.push(format!("{} = {};", po_name, internal_var));
+        final_out_names.push(po_name.to_string());
+    }
+
+    // 然后遍历所有 Class，补充未访问的部分
+    for class in egraph.classes() {
+        if !visit_state.contains_key(&class.id) {
+            generate(
+                "f",
+                class.id, egraph, &mut visit_state, 
+                &mut equations, &mut inputs, &mut cut_inputs, 
+                &mut var_to_class_map, &mut class_var_cache, &best_representatives
+            );
+        }
+    }
+
+    // 5. 组装最终 EQN 内容
+    let mut content = String::new();
+    
+    // INORDER: 原始 PI + 环路切断变量
+    let mut all_inputs: Vec<String> = inputs.into_iter().collect();
+    all_inputs.sort(); // 字母序排序
+    // 将 cut_inputs 也加入 INORDER
+    all_inputs.extend(cut_inputs);
+    content.push_str(&format!("INORDER = {};\n", all_inputs.join(" ")));
+
+    for eq in equations {
+        content.push_str(&eq);
+        content.push('\n');
+    }
+
+    let all_po_outorder = format!("{}\n", var_to_class_map.keys().cloned().collect::<Vec<String>>().join(" "));
+    let real_po_outorder = format!("{}\n", final_out_names.join(" "));
+
+    // ========================================================================
+    // 6. 挖掘 Union 候选并导出 (关键路径优先采样版)
+    // ========================================================================
+    if let Some((cand_path, target_count)) = export_union_candidates {
+        println!("[Info] Starting CRITICAL-AWARE candidate exploration (Target: {})...", target_count);
+        
+        // A. 初始化时序分析
+        let timing_ctx = TimingAnalysisContext::new(egraph, po_mapping);
+        
+        // B.1 收集全局有效 ID 池
+        let mut valid_classes: Vec<Id> = Vec::new();
+        for class in egraph.classes() {
+            let cost = *timing_ctx.baseline_costs.get(&class.id).unwrap_or(&0);
+            if cost != u32::MAX && cost != 0 {
+                valid_classes.push(class.id);
+            }
+        }
+
+        // B.2 [新增] 收集关键路径 ID 池
+        let critical_set = timing_ctx.get_critical_nodes(egraph);
+        let critical_classes: Vec<Id> = valid_classes.iter()
+            .filter(|id| critical_set.contains(id))
+            .cloned()
+            .collect();
+
+        println!("[Info] Pool Size: Total={}, Critical={}", valid_classes.len(), critical_classes.len());
+
+        // C. 加权随机采样
+        let mut candidates: Vec<(String, String, i32)> = Vec::new(); 
+        let mut rng = rand::thread_rng();
+        let max_attempts = target_count * 20; // 稍微增加尝试上限
+        let mut attempts = 0;
+        let mut seen_pairs: HashSet<(Id, Id)> = HashSet::new();
+
+        // 只有当有足够的节点时才进行
+        if valid_classes.len() >= 2 {
+            while candidates.len() < target_count && attempts < max_attempts {
+                attempts += 1;
+                
+                // --- 策略：优先选择关键路径上的点作为 id_a ---
+                let use_critical = !critical_classes.is_empty() && rng.gen_bool(0.8); // 80% 概率选关键路径
+                let id_a = if use_critical {
+                    *critical_classes.choose(&mut rng).unwrap()
+                } else {
+                    *valid_classes.choose(&mut rng).unwrap()
+                };
+                // id_b 从全局选 (我们需要找一个非关键的、或者更快的点来替换 id_a)
+                let id_b = *valid_classes.choose(&mut rng).unwrap();
+                
+                if id_a == id_b { continue; }
+
+                // 标准化去重
+                let pair_key = if id_a < id_b { (id_a, id_b) } else { (id_b, id_a) };
+                if seen_pairs.contains(&pair_key) { continue; }
+                seen_pairs.insert(pair_key);
+                let cost_a = *timing_ctx.baseline_costs.get(&id_a).unwrap_or(&0);
+                let cost_b = *timing_ctx.baseline_costs.get(&id_b).unwrap_or(&0);
+                // 如果 id_a 是关键点，且 id_b 比它还慢，这通常是无效的 (除非反过来 id_b 是关键点)
+                // 为了简化，交给 estimate_union_gain 去处理，它会处理双向尝试。
+                // 2. 获取变量名
+                let canon_a = egraph.find(id_a);
+                let canon_b = egraph.find(id_b);
+                let name_a = match class_var_cache.get(&canon_a) { Some(n) => n, None => continue };
+                let name_b = match class_var_cache.get(&canon_b) { Some(n) => n, None => continue };
+                // 3. 评估
+                let gain = timing_ctx.estimate_union_gain(egraph, id_a, id_b);
+                
+                if gain > 0 {
+                    candidates.push((name_a.clone(), name_b.clone(), gain));
+                }
+            }
+        }
+
+        // D. 排序并导出
+        candidates.sort_by(|a, b| b.2.cmp(&a.2));
+        
+        if let Ok(mut file) = File::create(&cand_path) {
+            for (name_a, name_b, gain) in candidates.iter().take(target_count) {
+                writeln!(file, "{} {} {}", name_a, name_b, gain).map_err(|e| e.to_string())?;
+            }
+            println!("[Info] Evaluated {} pairs, found {} candidates. Exported.", seen_pairs.len(), candidates.len());
+        }
+    }
+
+    // ========================================================================
+    Ok((content, real_po_outorder, all_po_outorder))
+}

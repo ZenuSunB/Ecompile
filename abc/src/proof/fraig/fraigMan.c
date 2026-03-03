@@ -137,6 +137,9 @@ void Fraig_ParamsSetDefault( Fraig_Params_t * pParams )
     pParams->fInternal  =  0;                     // the flag indicates the internal run 
     pParams->nConfLimit =  0;                     // the limit on the number of conflicts
     pParams->nInspLimit =  0;                     // the limit on the number of inspections
+    // [New] 近似计算默认关闭
+    pParams->fUseApproximate = 0; 
+    pParams->nApproxMaxDiff  = 0;
 }
 
 /**Function*************************************************************
@@ -195,17 +198,17 @@ Fraig_Man_t * Fraig_ManCreate( Fraig_Params_t * pParams )
     if ( pParams == NULL )
         Fraig_ParamsSetDefault( pParams = &Params );
     // adjust the amount of simulation info
-    if ( pParams->nPatsRand < 128 )
-        pParams->nPatsRand = 128;
+    if ( pParams->nPatsRand < 8 )
+        pParams->nPatsRand = 8;
     if ( pParams->nPatsRand > 32768 )
         pParams->nPatsRand = 32768;
-    if ( pParams->nPatsDyna < 128 )
-        pParams->nPatsDyna = 128;
+    if ( pParams->nPatsDyna < 8 )
+        pParams->nPatsDyna = 8;
     if ( pParams->nPatsDyna > 32768 )
         pParams->nPatsDyna = 32768;
     // if reduction is not performed, allocate minimum simulation info
     if ( !pParams->fFuncRed )
-        pParams->nPatsRand = pParams->nPatsDyna = 128;
+        pParams->nPatsRand = pParams->nPatsDyna = 8;
 
     // start the manager
     p = ABC_ALLOC( Fraig_Man_t, 1 );
@@ -225,6 +228,22 @@ Fraig_Man_t * Fraig_ManCreate( Fraig_Params_t * pParams )
     p->fVerbose   = pParams->fVerbose;    // disable verbose output
     p->fVerboseP  = pParams->fVerboseP;   // disable verbose output
     p->nInspLimit = pParams->nInspLimit;  // the limit on the number of inspections
+    // =======================================================================
+    // [New] 初始化近似计算参数与数据结构
+    // =======================================================================
+    p->fUseApproximate = pParams->fUseApproximate;
+    p->nApproxMaxDiff  = pParams->nApproxMaxDiff;
+    p->fUseObs        = pParams->fUseObs;
+    // 分配权重表 (Bucket Array)
+    // 大小 = (SimWords * 32) + 1。即覆盖从 0 到所有位全为 1 的情况。
+    // 使用 ABC_CALLOC 确保所有指针初始化为 NULL
+    if ( p->fUseApproximate )
+        p->pTableWeight = ABC_CALLOC( Fraig_Node_t *, p->nWordsRand * 32 + 1 );
+    p->pExtPatterns = NULL;  
+    p->nExtPatterns = 0;  
+    p->nExtPis = 0;  
+    p->nWordsExt = 0;
+    // =======================================================================
 
     // start memory managers
     p->mmNodes    = Fraig_MemFixedStart( sizeof(Fraig_Node_t) );
@@ -245,9 +264,32 @@ Fraig_Man_t * Fraig_ManCreate( Fraig_Params_t * pParams )
     p->vProj      = Msat_IntVecAlloc( 10 ); 
     p->nTravIds   = 1;
     p->nTravIds2  = 1;
+
+
     return p;
 }
 
+void Fraig_ManSetExtPatterns( Fraig_Man_t * p, int * pPatterns, int nPatterns, int nExtPis )
+{
+    p->pExtPatterns = pPatterns;
+    p->nExtPatterns = nPatterns;
+    p->nExtPis = nExtPis;
+    // [New] 计算外部 Pattern 占用了多少个完整的 Word
+    // FRAIG_NUM_WORDS 是 ABC 的宏，等于 (bits + 31) / 32
+    if ( nPatterns > 0 ) {
+        p->nWordsExt = FRAIG_NUM_WORDS( nPatterns );
+        // 安全检查：不能超过总 Simulation Words
+        if ( p->nWordsExt > p->nWordsRand ) 
+            p->nWordsExt = p->nWordsRand;
+    } else {
+        p->nWordsExt = 0;
+    }
+}
+
+void Fraig_ManSetNumWordsExt( Fraig_Man_t * p, int nWordsExt )
+{
+    p->nWordsExt = nWordsExt;
+}
 /**Function*************************************************************
 
   Synopsis    [Deallocates the mapping manager.]
@@ -285,6 +327,13 @@ void Fraig_ManFree( Fraig_Man_t * p )
     if ( p->pTableS )    Fraig_HashTableFree( p->pTableS );
     if ( p->pTableF )    Fraig_HashTableFree( p->pTableF );
     if ( p->pTableF0 )   Fraig_HashTableFree( p->pTableF0 );
+
+    // =======================================================================
+    // [New] 释放近似查找权重表
+    // =======================================================================
+    if ( p->fUseApproximate )
+        ABC_FREE( p->pTableWeight );
+    // =======================================================================
 
     if ( p->pSat )       Msat_SolverFree( p->pSat );
     if ( p->vProj )      Msat_IntVecFree( p->vProj );

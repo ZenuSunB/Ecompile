@@ -1,5 +1,7 @@
 import siliconcompiler  
 from siliconcompiler.targets import asap7_demo  
+from lambdapdk import asap7
+from lambdapdk.asap7.libs import asap7sc7p5t
 import os
 import re  
 import json
@@ -46,7 +48,11 @@ def run_pnr_and_report(design_name, netlist_file, sdc_file, build_dir):
     # 3. 加载 ASAP7 目标配置  
     # 这会自动配置 OpenROAD、Yosys 等工具以及 ASAP7 的 PDK  
     chip.use(asap7_demo)  
-  
+    # 3.1 添加所有需要的ASAP7库变体  
+    chip.set('asic', 'logiclib', 'asap7sc7p5t_rvt')
+    chip.add('asic', 'logiclib', 'asap7sc7p5t_lvt')
+    chip.add('asic', 'logiclib', 'asap7sc7p5t_slvt')
+
     # 4. 配置流程选项  
     chip.set('option', 'quiet', True)  # 减少终端输出干扰  
       
@@ -215,7 +221,7 @@ def print_metrics_table(metrics, design_name):
 if __name__ == "__main__":  
     # 请根据实际情况修改文件名  
     # benchmark
-    ALGOS=["baseline_if", "baseline_resyn2", "iterative_rewrite"]
+    ALGOS=["baseline_if", "baseline_resyn2", "iterative_rewrite", "my_test1", "my_test2"]
     BENCHMARK_SUITE = "EPFL" 
     BENCHMARK_EQN = "multiplier"  
     ALGO_NAME = ALGOS[0]

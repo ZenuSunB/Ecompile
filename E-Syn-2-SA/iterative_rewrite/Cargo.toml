@@ -39,6 +39,10 @@ simd-json = "0.13"
 jemallocator = "0.5"
 nalgebra = "0.33"
 osqp = "0.6"
+cryptominisat = { git = "https://github.com/msoos/cryptominisat-rs", branch= "master" }
+rand = "0.8"
+regex = "1.10.6"
+
 [features]  
 default = []  
 ilp-cbc = ["extraction-gym/ilp-cbc"]

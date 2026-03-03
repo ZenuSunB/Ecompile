@@ -762,7 +762,7 @@ void Abc_SclUpsizePrintDiffs( SC_Man * p, SC_Lib * pLib, Abc_Ntk_t * pNtk )
     memcpy( pSlews, p->pSlews, sizeof(SC_Pair) * p->nObjs );
     memcpy( pLoads, p->pLoads, sizeof(SC_Pair) * p->nObjs );
 
-    Abc_SclTimeNtkRecompute( p, NULL, NULL, 0, 0 );
+    Abc_SclTimeNtkRecompute( p, NULL, NULL, 0, 0);
 
     Abc_NtkForEachNode( pNtk, pObj, k )
     {
@@ -890,7 +890,7 @@ void Abc_SclUpsizePerformInt( SC_Lib * pLib, Abc_Ntk_t * pNtk, SC_SizePars * pPa
     if ( pPars->Window == 1 )
         pPars->Window += (Abc_NtkNodeNum(pNtk) > 40000);
     // prepare the manager; collect init stats
-    p = Abc_SclManStart( pLib, pNtk, pPars->fUseWireLoads, pPars->fUseDept, 0, pPars->BuffTreeEst );
+    p = Abc_SclManStartWithCsv( pLib, pNtk, pPars->fUseWireLoads, pPars->fUseDept, 0, pPars->BuffTreeEst, pPars->pCsvFile );
     p->timeTotal  = Abc_Clock();
     assert( p->vGatesBest == NULL );
     p->vGatesBest = Vec_IntDup( p->pNtk->vGates );
@@ -938,7 +938,7 @@ void Abc_SclUpsizePerformInt( SC_Lib * pLib, Abc_Ntk_t * pNtk, SC_SizePars * pPa
             if ( Vec_IntSize(p->vChanged) && !(pPars->BypassFreq && i && (i % pPars->BypassFreq) == 0) )
                 nConeSize = Abc_SclTimeIncUpdate( p );
             else
-                Abc_SclTimeNtkRecompute( p, NULL, NULL, pPars->fUseDept, 0 );
+                Abc_SclTimeNtkRecomputeWithCsv( p, NULL, NULL, pPars->fUseDept, 0, pPars->pCsvFile );
         }
         else
         {
@@ -986,7 +986,7 @@ void Abc_SclUpsizePerformInt( SC_Lib * pLib, Abc_Ntk_t * pNtk, SC_SizePars * pPa
         Abc_SclUndoRecentChanges( p->pNtk, p->vUpdates2 );
     if ( pPars->BypassFreq != 0 )
         Abc_SclUpsizeRemoveDangling( p, pNtk );
-    Abc_SclTimeNtkRecompute( p, &p->SumArea, &p->MaxDelay, 0, 0 );
+    Abc_SclTimeNtkRecomputeWithCsv( p, &p->SumArea, &p->MaxDelay, 0, 0, pPars->pCsvFile );
     if ( pPars->fVerbose )
         Abc_SclUpsizePrint( p, i, pPars->Window, nAllPos/(i?i:1), nAllNodes/(i?i:1), nAllUpsizes/(i?i:1), nAllTfos/(i?i:1), 1 );
     else

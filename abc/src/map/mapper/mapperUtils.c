@@ -25,7 +25,7 @@ ABC_NAMESPACE_IMPL_START
 ///                        DECLARATIONS                              ///
 ////////////////////////////////////////////////////////////////////////
 
-#define MAP_CO_LIST_SIZE 5
+#define MAP_CO_LIST_SIZE 1000
 
 static int   Map_MappingCountLevels_rec( Map_Node_t * pNode );
 static float Map_MappingSetRefsAndArea_rec( Map_Man_t * pMan, Map_Node_t * pNode );
@@ -295,7 +295,8 @@ void Map_MappingPrintOutputArrivals( Map_Man_t * p )
     int MaxNameSize;
 
     // determine the number of nodes to print
-    Limit = (p->nOutputs > MAP_CO_LIST_SIZE)? MAP_CO_LIST_SIZE : p->nOutputs;
+    // Limit = (p->nOutputs > MAP_CO_LIST_SIZE)? MAP_CO_LIST_SIZE : p->nOutputs;
+    Limit = p->nOutputs;
 
     // determine the order
     Map_MappingFindLatest( p, pSorted, Limit );

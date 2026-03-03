@@ -60,7 +60,7 @@ int Map_Mapping( Map_Man_t * p )
     if ( p->fVerbose )
         Map_MappingReportChoices( p ); 
     Map_MappingSetChoiceLevels( p ); // should always be called before mapping!
-//    return 1;
+    //    return 1;
 
     // compute the cuts of nodes in the DFS order
     clk = Abc_Clock();
@@ -71,7 +71,7 @@ int Map_Mapping( Map_Man_t * p )
     Map_MappingTruths( p );
     p->timeTruth = Abc_Clock() - clk;
     //////////////////////////////////////////////////////////////////////
-//ABC_PRT( "Truths", Abc_Clock() - clk );
+    //ABC_PRT( "Truths", Abc_Clock() - clk );
 
     //////////////////////////////////////////////////////////////////////
     // compute the minimum-delay mapping
@@ -83,14 +83,15 @@ int Map_Mapping( Map_Man_t * p )
     // compute the references and collect the nodes used in the mapping
     Map_MappingSetRefs( p );
     p->AreaBase = Map_MappingGetArea( p );
-if ( p->fVerbose )
-{
-printf( "Delay    : %s = %8.2f  Flow = %11.1f  Area = %11.1f  %4.1f %%   ", 
-                    fShowSwitching? "Switch" : "Delay", 
-                    fShowSwitching? Map_MappingGetSwitching(p) : p->fRequiredGlo, 
-                    Map_MappingGetAreaFlow(p), p->AreaBase, 0.0 );
-ABC_PRT( "Time", p->timeMatch );
-}
+    if ( p->fVerbose )
+    {
+        Map_TimeComputeRequiredGlobal( p );
+        printf( "Delay    : %s = %8.2f  Flow = %11.1f  Area = %11.1f  %4.1f %%   ", 
+                            fShowSwitching? "Switch" : "Delay", 
+                            fShowSwitching? Map_MappingGetSwitching(p) : p->fRequiredGlo, 
+                            Map_MappingGetAreaFlow(p), p->AreaBase, 0.0 );
+        ABC_PRT( "Time", p->timeMatch );
+    }
     //////////////////////////////////////////////////////////////////////
 
     if ( !p->fAreaRecovery )
@@ -105,6 +106,7 @@ ABC_PRT( "Time", p->timeMatch );
     clk = Abc_Clock();
     if ( fUseAreaFlow )
     {
+
         // compute the required times
         Map_TimeComputeRequiredGlobal( p );
         // recover area flow
@@ -113,15 +115,16 @@ ABC_PRT( "Time", p->timeMatch );
         // compute the references and collect the nodes used in the mapping
         Map_MappingSetRefs( p );
         p->AreaFinal = Map_MappingGetArea( p );
-if ( p->fVerbose )
-{
-printf( "AreaFlow : %s = %8.2f  Flow = %11.1f  Area = %11.1f  %4.1f %%   ", 
-                    fShowSwitching? "Switch" : "Delay", 
-                    fShowSwitching? Map_MappingGetSwitching(p) : p->fRequiredGlo, 
-                    Map_MappingGetAreaFlow(p), p->AreaFinal, 
-                    100.0*(p->AreaBase-p->AreaFinal)/p->AreaBase );
-ABC_PRT( "Time", Abc_Clock() - clk );
-}
+        if ( p->fVerbose )
+        {
+            printf( "========================== fUseAreaFlow Testinging Testinging Testinging...\n" );
+            printf( "AreaFlow : %s = %8.2f  Flow = %11.1f  Area = %11.1f  %4.1f %%   ", 
+                                fShowSwitching? "Switch" : "Delay", 
+                                fShowSwitching? Map_MappingGetSwitching(p) : p->fRequiredGlo, 
+                                Map_MappingGetAreaFlow(p), p->AreaFinal, 
+                                100.0*(p->AreaBase-p->AreaFinal)/p->AreaBase );
+            ABC_PRT( "Time", Abc_Clock() - clk );
+        }
     }
     p->timeArea += Abc_Clock() - clk;
     //////////////////////////////////////////////////////////////////////
@@ -131,6 +134,7 @@ ABC_PRT( "Time", Abc_Clock() - clk );
     clk = Abc_Clock();
     if ( fUseExactArea )
     {
+
         // compute the required times
         Map_TimeComputeRequiredGlobal( p );
         // recover area
@@ -139,15 +143,16 @@ ABC_PRT( "Time", Abc_Clock() - clk );
         // compute the references and collect the nodes used in the mapping
         Map_MappingSetRefs( p );
         p->AreaFinal = Map_MappingGetArea( p );
-if ( p->fVerbose )
-{
-printf( "Area     : %s = %8.2f  Flow = %11.1f  Area = %11.1f  %4.1f %%   ", 
-                    fShowSwitching? "Switch" : "Delay", 
-                    fShowSwitching? Map_MappingGetSwitching(p) : p->fRequiredGlo, 
-                    0.0, p->AreaFinal, 
-                    100.0*(p->AreaBase-p->AreaFinal)/p->AreaBase );
-ABC_PRT( "Time", Abc_Clock() - clk );
-}
+        if ( p->fVerbose )
+        {
+            printf( "========================== fUseExactArea Testinging Testinging Testinging...\n" );
+            printf( "Area     : %s = %8.2f  Flow = %11.1f  Area = %11.1f  %4.1f %%   ", 
+                                fShowSwitching? "Switch" : "Delay", 
+                                fShowSwitching? Map_MappingGetSwitching(p) : p->fRequiredGlo, 
+                                0.0, p->AreaFinal, 
+                                100.0*(p->AreaBase-p->AreaFinal)/p->AreaBase );
+            ABC_PRT( "Time", Abc_Clock() - clk );
+        }
     }
     p->timeArea += Abc_Clock() - clk;
     //////////////////////////////////////////////////////////////////////
@@ -157,6 +162,7 @@ ABC_PRT( "Time", Abc_Clock() - clk );
     clk = Abc_Clock();
     if ( fUseExactAreaWithPhase )
     {
+
         // compute the required times
         Map_TimeComputeRequiredGlobal( p );
         // recover area
@@ -165,15 +171,16 @@ ABC_PRT( "Time", Abc_Clock() - clk );
         // compute the references and collect the nodes used in the mapping
         Map_MappingSetRefs( p );
         p->AreaFinal = Map_MappingGetArea( p );
-if ( p->fVerbose )
-{
-printf( "Area     : %s = %8.2f  Flow = %11.1f  Area = %11.1f  %4.1f %%   ", 
-                    fShowSwitching? "Switch" : "Delay", 
-                    fShowSwitching? Map_MappingGetSwitching(p) : p->fRequiredGlo, 
-                    0.0, p->AreaFinal, 
-                    100.0*(p->AreaBase-p->AreaFinal)/p->AreaBase );
-ABC_PRT( "Time", Abc_Clock() - clk );
-}
+        if ( p->fVerbose )
+        {
+            printf( "========================== fUseExactAreaWithPhase Testinging Testinging Testinging...\n" );
+            printf( "Area     : %s = %8.2f  Flow = %11.1f  Area = %11.1f  %4.1f %%   ", 
+                                fShowSwitching? "Switch" : "Delay", 
+                                fShowSwitching? Map_MappingGetSwitching(p) : p->fRequiredGlo, 
+                                0.0, p->AreaFinal, 
+                                100.0*(p->AreaBase-p->AreaFinal)/p->AreaBase );
+            ABC_PRT( "Time", Abc_Clock() - clk );
+        }
     }
     p->timeArea += Abc_Clock() - clk;
     //////////////////////////////////////////////////////////////////////
@@ -183,23 +190,6 @@ ABC_PRT( "Time", Abc_Clock() - clk );
     clk = Abc_Clock();
     if ( p->fSwitching )
     {
-        // compute the required times
-        Map_TimeComputeRequiredGlobal( p );
-        // recover switching activity
-        p->fMappingMode = 4;
-        Map_MappingMatches( p );
-        // compute the references and collect the nodes used in the mapping
-        Map_MappingSetRefs( p );
-        p->AreaFinal = Map_MappingGetArea( p );
-if ( p->fVerbose )
-{
-printf( "Switching: %s = %8.2f  Flow = %11.1f  Area = %11.1f  %4.1f %%   ", 
-                    fShowSwitching? "Switch" : "Delay", 
-                    fShowSwitching? Map_MappingGetSwitching(p) : p->fRequiredGlo, 
-                    0.0, p->AreaFinal, 
-                    100.0*(p->AreaBase-p->AreaFinal)/p->AreaBase );
-ABC_PRT( "Time", Abc_Clock() - clk );
-}
 
         // compute the required times
         Map_TimeComputeRequiredGlobal( p );
@@ -209,15 +199,34 @@ ABC_PRT( "Time", Abc_Clock() - clk );
         // compute the references and collect the nodes used in the mapping
         Map_MappingSetRefs( p );
         p->AreaFinal = Map_MappingGetArea( p );
-if ( p->fVerbose )
-{
-printf( "Switching: %s = %8.2f  Flow = %11.1f  Area = %11.1f  %4.1f %%   ", 
-                    fShowSwitching? "Switch" : "Delay", 
-                    fShowSwitching? Map_MappingGetSwitching(p) : p->fRequiredGlo, 
-                    0.0, p->AreaFinal, 
-                    100.0*(p->AreaBase-p->AreaFinal)/p->AreaBase );
-ABC_PRT( "Time", Abc_Clock() - clk );
-}
+        if ( p->fVerbose )
+        {
+            printf( "========================== fSwitching Testinging Testinging Testinging...\n" );
+            printf( "Switching: %s = %8.2f  Flow = %11.1f  Area = %11.1f  %4.1f %%   ", 
+                                fShowSwitching? "Switch" : "Delay", 
+                                fShowSwitching? Map_MappingGetSwitching(p) : p->fRequiredGlo, 
+                                0.0, p->AreaFinal, 
+                                100.0*(p->AreaBase-p->AreaFinal)/p->AreaBase );
+            ABC_PRT( "Time", Abc_Clock() - clk );
+        }
+
+        // compute the required times
+        Map_TimeComputeRequiredGlobal( p );
+        // recover switching activity
+        p->fMappingMode = 4;
+        Map_MappingMatches( p );
+        // compute the references and collect the nodes used in the mapping
+        Map_MappingSetRefs( p );
+        p->AreaFinal = Map_MappingGetArea( p );
+        if ( p->fVerbose )
+        {
+            printf( "Switching: %s = %8.2f  Flow = %11.1f  Area = %11.1f  %4.1f %%   ", 
+                                fShowSwitching? "Switch" : "Delay", 
+                                fShowSwitching? Map_MappingGetSwitching(p) : p->fRequiredGlo, 
+                                0.0, p->AreaFinal, 
+                                100.0*(p->AreaBase-p->AreaFinal)/p->AreaBase );
+            ABC_PRT( "Time", Abc_Clock() - clk );
+        }
     }
     p->timeArea += Abc_Clock() - clk;
     //////////////////////////////////////////////////////////////////////

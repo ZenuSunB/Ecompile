@@ -1258,8 +1258,9 @@ int Abc_NtkToAig( Abc_Ntk_t * pNtk )
             return 0;
         return Abc_NtkSopToAig(pNtk);
     }
-    if ( Abc_NtkHasSop(pNtk) )
+    if ( Abc_NtkHasSop(pNtk) ){
         return Abc_NtkSopToAig(pNtk);
+    }
     assert( 0 );
     return 0;
 }

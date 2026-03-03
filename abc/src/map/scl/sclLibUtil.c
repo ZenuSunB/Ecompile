@@ -881,6 +881,8 @@ Vec_Str_t * Abc_SclProduceGenlibStr( SC_Lib * p, float Slew, float Gain, int nGa
     // update the number
     if ( nGatesMin && nGatesMin >= nClassMax )
         nGatesMin = 0;
+    // 打印nClassMax和nGatesMin
+    printf( "nClassMax = %d, nGatesMin = %d\n", nClassMax, nGatesMin );
     // mark skipped cells
     Abc_SclMarkSkippedCells( p );
     vStr = Vec_StrAlloc( 1000 );
@@ -1002,6 +1004,90 @@ void Abc_SclDumpGenlib( char * pFileName, SC_Lib * p, float SlewInit, float Gain
     float Slew = (SlewInit == 0) ? Abc_SclComputeAverageSlew(p) : SlewInit;
     Vec_Str_t * vStr;
     FILE * pFile;
+
+    // --------------------------------------------------------------------------------
+    // [START] 新增功能：根据 Genlib 的逻辑导出 CSV 分析数据
+    // --------------------------------------------------------------------------------
+    {
+        char CsvFileName[1050];
+        // 自动生成 CSV 文件名，例如: asap7_s050_g020_analysis.csv
+        if ( pFileName == NULL )
+            sprintf( CsvFileName, "%s_s%03d_g%03d_analysis.csv", p->pName, (int)Slew, (int)Gain );
+        else
+            sprintf( CsvFileName, "%s_analysis.csv", pFileName );
+
+        FILE * pCsv = fopen( CsvFileName, "w" );
+        if ( pCsv )
+        {
+            SC_Cell * pRepr;
+            SC_Pin * pPin;
+            int i, k;
+
+            printf( "Dumping analysis based on Genlib logic to \"%s\"...\n", CsvFileName );
+            // 表头：包含 Genlib 关心的核心参数
+            fprintf( pCsv, "Name,Area,Inputs,Leakage,MaxCap,AvgDelay\n" );
+
+            // --- 完全复用 Abc_SclProduceGenlibStr 的遍历逻辑 ---
+            SC_LibForEachCellClass( p, pRepr, i )
+            {
+                // 1. 过滤逻辑 (与 Genlib 保持一致)
+                if ( pRepr->n_inputs == 0 ) continue;  // 跳过常数
+                if ( pRepr->n_outputs > 1 ) continue;  // 跳过如 FA 等多输出单元
+                
+                // 注意：nGatesMin 的过滤逻辑我们先暂且不加，
+                // 因为通常我们希望分析 CSV 时看到被过滤掉的小门，以便评估是否设置得太激进。
+
+                // 2. 收集数据
+                float totalDelay = 0;
+                int pinCount = 0;
+                float maxOutCap = 0;
+
+                // 2.1 找最大输出负载能力 (代表驱动强度)
+                SC_Pin * pPinOut;
+                int m;
+                SC_CellForEachPinOut( pRepr, pPinOut, m )
+                {
+                    if ( pPinOut->max_out_cap > maxOutCap )
+                        maxOutCap = pPinOut->max_out_cap;
+                }
+
+                // 2.2 计算输入 Pin 的平均延迟 (核心参考部分)
+                SC_CellForEachPinIn( pRepr, pPin, k )
+                {
+                    // [关键] 使用参考代码中的函数计算 Delay
+                    float Delay = Abc_SclComputeDelayClassPin( p, pRepr, k, Slew, Gain );
+                    
+                    // 只有有效的延迟才计入平均值
+                    if ( Delay > 0 ) {
+                        totalDelay += Delay;
+                        pinCount++;
+                    }
+                }
+
+                float avgDelay = (pinCount > 0) ? (totalDelay / pinCount) : 0.0;
+
+                // 3. 写入 CSV
+                fprintf( pCsv, "%s,%.4f,%d,%.4f,%.4f,%.4f\n", 
+                    pRepr->pName, 
+                    pRepr->area, 
+                    pRepr->n_inputs, 
+                    pRepr->leakage,
+                    maxOutCap,
+                    avgDelay
+                );
+            }
+            fclose( pCsv );
+            printf( "Analysis dump finished.\n" );
+        }
+        else
+        {
+            printf( "Warning: Cannot open CSV file \"%s\" for writing.\n", CsvFileName );
+        }
+    }
+    // --------------------------------------------------------------------------------
+    // [END] CSV 导出结束
+    // --------------------------------------------------------------------------------
+
     if ( pFileName == NULL )
         sprintf( FileName, "%s_s%03d_g%03d_m%d.genlib", p->pName, (int)Slew, (int)Gain, nGatesMin );
     else

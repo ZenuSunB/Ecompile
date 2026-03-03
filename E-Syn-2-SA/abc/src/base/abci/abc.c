@@ -41370,7 +41370,7 @@ int Abc_CommandAbc9Nf( Abc_Frame_t * pAbc, int argc, char ** argv )
     Gia_Man_t * pNew; int c;
     Nf_ManSetDefaultPars( pPars );
     Extra_UtilGetoptReset();
-    while ( ( c = Extra_UtilGetopt( argc, argv, "KCFARLEDQWakpqfvwh" ) ) != EOF )
+    while ( ( c = Extra_UtilGetopt( argc, argv, "KCFARLEDQWakpqfvwhs" ) ) != EOF )
     {
         switch ( c )
         {
@@ -41510,6 +41510,10 @@ int Abc_CommandAbc9Nf( Abc_Frame_t * pAbc, int argc, char ** argv )
             break;
         case 'w':
             pPars->fVeryVerbose ^= 1;
+            break;
+        case 's':
+            pPars->BoundaryCsvFile = argv[globalUtilOptind];
+            globalUtilOptind++;
             break;
         case 'h':
         default:

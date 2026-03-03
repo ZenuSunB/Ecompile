@@ -1243,7 +1243,7 @@ Abc_Ntk_t * Abc_SclBaBufferPerformIterative( Abc_Ntk_t * pNtk, SC_Lib * pSclLib,
     {
         // [关键修复] 每次迭代必须重新创建 TimeMan
         // 因为上一轮修改了网表结构（增加了节点），旧的 TimeMan 内部数组会越界
-        pTimeMan = Abc_SclManStart( pSclLib, pNtk, 1, 0, 0, 0 );
+        pTimeMan = Abc_SclManStart( pSclLib, pNtk, 0, 0, 0, 0 );
         if ( !pTimeMan ) break;
 
         // 1. STA 分析

@@ -90,6 +90,7 @@ struct SC_SizePars_
     int        fUseWireLoads;
     int        fVerbose;
     int        fVeryVerbose;
+    char *     pCsvFile;
 };
 
 typedef struct SC_BusPars_     SC_BusPars;

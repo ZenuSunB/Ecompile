@@ -475,6 +475,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "cryptominisat"
+version = "5.8.0-rust1"
+source = "git+https://github.com/msoos/cryptominisat-rs?branch=master#de76b24982150c24f5edd541b816e4281d8b945a"
+dependencies = [
+ "cmake",
+ "libc",
+]
+
+[[package]]
 name = "csv"
 version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1107,6 +1116,7 @@ dependencies = [
  "chrono",
  "clap",
  "colored",
+ "cryptominisat",
  "csv",
  "e-rewriter",
  "egg",
@@ -1118,7 +1128,9 @@ dependencies = [
  "log",
  "nalgebra",
  "osqp",
+ "rand",
  "rayon",
+ "regex",
  "serde",
  "serde_json",
  "simd-json",

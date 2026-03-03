@@ -673,10 +673,6 @@ fn parse_assignment(
             Token::Op(op) => {
                 while let Some(top) = op_stack.last() {
                     if let Token::Op(top_op) = top {
-                        // 如果栈顶优先级 >= 当前优先级，则弹出栈顶到输出
-                        // 注意：'!' 是右结合的（一元），通常不需要弹出同优先级的 '!'，
-                        // 但在这里简化处理，因为 '!' 是一元，紧跟变量，通常直接压栈即可。
-                        // 二元运算符是左结合的。
                         if precedence(*top_op) >= precedence(op) && op != '!' { 
                              output_queue.push_back(op_stack.pop().unwrap());
                         } else {
@@ -754,8 +750,6 @@ pub fn process_file_with_po_mapping_full(
         } else if line.starts_with("OUTORDER") {
             let outputs = line.trim_start_matches("OUTORDER = ").trim().trim_end_matches(';').split_whitespace();
             for output in outputs {
-                // 这里我们只记录哪些名字是 Output，用于后续判断
-                // 具体 ID 要等解析到赋值语句时才知道
                 out_vars.insert(output.to_string(), 0); 
             }
         }
@@ -849,6 +843,168 @@ pub fn process_file_with_po_mapping_full(
     let output_path = output_dir.join(output_file);
     fs::write(output_path, json_str).expect("Failed to write JSON file");
 
+    (last_element, input_id, one_out_sig, po_mapping)
+}
+
+pub fn process_file_with_po_mapping_full_with_choice(
+    file_name: &str,
+) -> (egg::Id, Vec<Id>, i32, HashMap<String, Id>) {
+    let file = File::open(file_name).expect("Unable to open the eqn file");
+    let reader = BufReader::new(file);
+    let mut egraph: EGraph<SymbolLang, ()> = EGraph::default();
+    
+    // 核心存储
+    let mut vars: HashMap<String, Id> = HashMap::new();
+    let mut out_vars_order: Vec<String> = Vec::new(); // 修改：使用 Vec 保持顺序
+    let mut po_mapping: HashMap<String, Id> = HashMap::new();
+    let mut input_id: Vec<Id> = Vec::new();
+    
+    // 初始化常量
+    let id0 = egraph.add(SymbolLang::leaf("0"));
+    vars.insert("0".to_string(), id0);
+    let id1 = egraph.add(SymbolLang::leaf("1"));
+    vars.insert("1".to_string(), id1);
+
+    // 1. 读取所有行
+    let lines: Vec<String> = reader.lines().map(|l| l.unwrap()).collect();
+    
+    // 2. 第一遍扫描：处理声明 (INORDER, OUTORDER)
+    for line in &lines {
+        let line = line.trim();
+        if line.starts_with('#') || line.is_empty() { continue; }
+        
+        if line.starts_with("INORDER") {
+            let inputs = line.trim_start_matches("INORDER = ").trim().trim_end_matches(';').split_whitespace();
+            for input in inputs {
+                let id = egraph.add(SymbolLang::leaf(input));
+                vars.insert(input.to_string(), id);
+                input_id.push(id);
+            }
+        } else if line.starts_with("OUTORDER") {
+            let outputs = line.trim_start_matches("OUTORDER = ").trim().trim_end_matches(';').split_whitespace();
+            for output in outputs {
+                out_vars_order.push(output.to_string());
+            }
+        }
+    }
+
+    // 3. 第二遍扫描：只解析赋值语句
+    for line in &lines {
+        let line = line.trim();
+        
+        // 这一遍只关心赋值，跳过 EQUIV 和其他
+        if line.starts_with('#') || line.is_empty() 
+           || line.starts_with("INORDER") || line.starts_with("OUTORDER") { 
+            continue; 
+        }
+        let (lhs_name, root_id) = parse_assignment(line, &mut egraph, &mut vars);
+        if out_vars_order.contains(&lhs_name) {
+            po_mapping.insert(lhs_name.clone(), root_id);
+        }
+    }
+
+    // =========================================================
+    // 4. 第三遍扫描：解析 # EQUIV (支持取反 !)
+    // =========================================================
+    let mut union_count = 0;
+    for line in &lines {
+        let line = line.trim();
+        if line.starts_with("# EQUIV:") {
+            let parts: Vec<&str> = line.split_whitespace().collect();
+            if parts.len() >= 3 {
+                let rep_name = parts[2];
+                // 代表元通常没有 !
+                if let Some(&rep_id) = vars.get(rep_name) {
+                    for raw_choice_name in &parts[3..] {
+                        // 检查是否有 '!' 前缀
+                        let is_inverted = raw_choice_name.starts_with('!');
+                        let choice_name = if is_inverted { 
+                            &raw_choice_name[1..] // 去掉 '!'
+                        } else { 
+                            raw_choice_name 
+                        };
+
+                        if let Some(&base_choice_id) = vars.get(choice_name) {
+                            let target_id = if is_inverted {
+                                egraph.add(SymbolLang::new("Not", vec![base_choice_id])) 
+                            } else {
+                                base_choice_id
+                            };
+
+                            // 执行 Union: rep_id == target_id
+                            egraph.union(rep_id, target_id);
+                            union_count += 1;
+                        } else {
+                            eprintln!("Warning: Choice node {} undefined", choice_name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    
+    if union_count > 0 {
+        println!("  >> Processed {} choice unions.", union_count);
+    }
+
+    // 5. 构建 Concat 树
+    // 关键步骤：在收集 ID 之前，必须 rebuild，因为 union 改变了等价类结构
+    egraph.rebuild(); 
+
+    let mut ordered_output_ids: Vec<Id> = Vec::new();
+    for output in &out_vars_order {
+        if let Some(&id) = vars.get(output) {
+            // 关键步骤：使用 find 获取最新的规范 ID
+            ordered_output_ids.push(egraph.find(id));
+        } else {
+             // 如果没找到，可能逻辑有问题，或者被回退策略覆盖
+             eprintln!("Warning: Output {} not found in vars", output);
+        }
+    }
+
+    // 回退策略：如果没写 OUTORDER，尝试用 po_mapping 填充
+    if ordered_output_ids.is_empty() && !po_mapping.is_empty() {
+         for (_, &id) in &po_mapping {
+             ordered_output_ids.push(egraph.find(id));
+         }
+    }
+
+    // 构建 Concat 链 (保持原逻辑)
+    let mut one_out_sig = 0;
+    let last_element: Id;
+
+    if ordered_output_ids.is_empty() {
+        last_element = id0; 
+    } else if ordered_output_ids.len() == 1 {
+        one_out_sig = 1;
+        last_element = ordered_output_ids[0];
+    } else {
+        let mut prev_concat = egraph.add(SymbolLang::new(
+            "Concat",
+            vec![ordered_output_ids[0], ordered_output_ids[1]]
+        ));
+
+        for i in 2..ordered_output_ids.len() {
+            prev_concat = egraph.add(SymbolLang::new(
+                "Concat",
+                vec![prev_concat, ordered_output_ids[i]]
+            ));
+        }
+        last_element = prev_concat;
+    }
+
+    // 最后再 rebuild 一次，确保新加的 Concat 节点也被规范化
+    egraph.rebuild();
+    
+    // 写入 JSON (保留)
+    let json_str: String = serde_json::to_string_pretty(&egraph).unwrap();
+    let output_dir = Path::new(file_name).parent().unwrap_or(Path::new(""));
+    let output_file = format!(
+        "{}.json",
+        PathBuf::from(file_name).file_name().unwrap().to_string_lossy()
+    );
+    let output_path = output_dir.join(output_file);
+    let _ = fs::write(output_path, json_str);
     (last_element, input_id, one_out_sig, po_mapping)
 }
 
@@ -1039,6 +1195,8 @@ pub fn preprocess_file_order(file_name: &str) -> Result<(), io::Error> {
             && !line.starts_with("INORDER")
             && !line.starts_with("new_")
             && !line.starts_with("# Equations")
+            && !line.starts_with("# Equ")
+            && !line.starts_with("# EQU")
         {
             let variable = line.split('=').next().unwrap().trim().to_string();
             variables.push(variable.clone());

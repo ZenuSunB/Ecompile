@@ -17,3 +17,33 @@
 - 为什么迭代式子图改写会在关键路径上改写出巨量扇出 ------ 没进行unbuffer
 
 - Egraph节点成本建模 ------ 建模误差高，效果有限，线性成本函数难以反映综合复杂性
+
+- 为什么在提取时，在Eclass中对相等成本Enode进行更新时，造成性能下降
+
+- E-tailor
+- 重写算法在时间和效率之间存在权衡困境：无限制的规则匹配耗时并产生大量低质解，为后续实现高效的提取算法形成了挑战 -------------> E-tailor 基于choice-network开始改写
+- 提取算法存在提取次优问题，在改写中挖掘出的丰富等价类中潜在的高质量解被启发式提取算法丢弃，造成最后综合结果PPA的次优 -------------> Beam-extraction 为每个E-Class保留多个E-node，导出choice-network进行改写
+
+
+
+- 先实现external input don't care
+
+
+
+cp /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works_temp/ISCAS85/c1355/0/ori.eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works_temp/ISCAS85/c1355/0/als.eqn
+
+for iter in {1..10}; do
+    echo "Iteration: ${iter}"
+    abc -c "sasimi_baseline_sat -m 3 -v -R 8196 -k 100 \
+            -p /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works_temp/ISCAS85/c1355/0/counterexamples.pat \
+            -g /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works_temp/ISCAS85/c1355/0/ori.eqn \
+            -o /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works_temp/ISCAS85/c1355/0/als.eqn \
+            /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works_temp/ISCAS85/c1355/0/als.eqn \
+            /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works_temp/ISCAS85/c1355/0/saturated.txt;"
+    abc -c "read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; \
+            read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works_temp/ISCAS85/c1355/0/als.eqn; \
+            strash; \
+            ps; \
+            if -K 6 -g -C 8; \
+            dch; map; topo; buffer; upsize; dnsize; stime;"
+done

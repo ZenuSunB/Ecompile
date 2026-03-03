@@ -1,6 +1,8 @@
 target_suite=("EPFL")
-target_eqn=("multiplier" "div" "router" "log2" "voter" "i2c" "cavlc" "arbiter" "bar" "ctrl" "int2float")
-target_algo=("0" "1" "2")
+# target_eqn=("multiplier" "div" "router" "log2" "voter" "i2c" "cavlc" "arbiter" "bar" "ctrl" "int2float")
+target_eqn=("multiplier")
+# target_algo=("0" "1" "2")
+target_algo=("3" "4")
 for suite in "${target_suite[@]}"; do
     for eqn in "${target_eqn[@]}"; do
         for algo in "${target_algo[@]}"; do

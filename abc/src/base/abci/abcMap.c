@@ -84,6 +84,7 @@ Abc_Ntk_t * Abc_NtkMap( Abc_Ntk_t * pNtk, double DelayTarget, double AreaMulti, 
             Mio_LibraryTransferProfile( pLib, (Mio_Library_t *)Abc_FrameReadLibGen() );
         }
         // remove supergate library
+        printf( "Removing the supergate library since the SCL file is used to derive the genlib library.\n" );
         Map_SuperLibFree( (Map_SuperLib_t *)Abc_FrameReadLibSuper() );
         Abc_FrameSetLibSuper( NULL );
     }
@@ -114,7 +115,7 @@ Abc_Ntk_t * Abc_NtkMap( Abc_Ntk_t * pNtk, double DelayTarget, double AreaMulti, 
         if ( Mio_LibraryHasProfile(pLib) )
             printf( "Abc_NtkMap(): Genlib library has profile.\n" );
         Map_SuperLibDeriveFromGenlib( pLib, fVerbose );
-    }
+    } 
 
     // return the library to normal
     if ( AreaMulti != 0.0 )
@@ -140,7 +141,7 @@ Abc_Ntk_t * Abc_NtkMap( Abc_Ntk_t * pNtk, double DelayTarget, double AreaMulti, 
     if ( pSwitching ) Vec_IntFree( vSwitching );
     if ( pMan == NULL )
         return NULL;
-clk = Abc_Clock();
+    clk = Abc_Clock();
     Map_ManSetSwitching( pMan, fSwitching );
     Map_ManSetSkipFanout( pMan, fSkipFanout );
     if ( fUseProfile )
@@ -152,7 +153,7 @@ clk = Abc_Clock();
         Map_ManFree( pMan );
         return NULL;
     }
-//    Map_ManPrintStatsToFile( pNtk->pSpec, Map_ManReadAreaFinal(pMan), Map_ManReadRequiredGlo(pMan), Abc_Clock()-clk );
+    // Map_ManPrintStatsToFile( pNtk->pSpec, Map_ManReadAreaFinal(pMan), Map_ManReadRequiredGlo(pMan), Abc_Clock()-clk );
 
     // reconstruct the network after mapping (use buffers when user requested or in the area mode)
     pNtkNew = Abc_NtkFromMap( pMan, pNtk, fUseBuffs || (DelayTarget == (double)ABC_INFINITY) );
@@ -164,10 +165,10 @@ clk = Abc_Clock();
 
     if ( pNtk->pExdc )
         pNtkNew->pExdc = Abc_NtkDup( pNtk->pExdc );
-if ( fVerbose )
-{
-ABC_PRT( "Total runtime", Abc_Clock() - clkTotal );
-}
+    if ( fVerbose )
+    {
+        ABC_PRT( "Total runtime", Abc_Clock() - clkTotal );
+    }
 
     // make sure that everything is okay
     if ( !Abc_NtkCheck( pNtkNew ) )
@@ -286,6 +287,38 @@ Map_Man_t * Abc_NtkToMap( Abc_Ntk_t * pNtk, double DelayTarget, int fRecovery, f
     else
         Map_ManSetOutputRequireds( pMan, Abc_NtkMapCopyCoRequired(pNtk, Abc_NtkGetCoRequiredTimes(pNtk)) );
 
+    // debug 打印所有约束  
+    if ( fVerbose && Scl_ConIsRunning() )    
+    {    
+        printf( "\n=== MAP CONSTRAINTS DEBUG ===\n" );    
+        
+        // 打印输入到达时间约束    
+        if ( Scl_ConHasInArrs() )    
+        {    
+            Abc_Obj_t * pObj;  
+            printf( "Input Arrival Constraints (%d PIs):\n", Abc_NtkCiNum(pNtk) );    
+            Abc_NtkForEachPi( pNtk, pObj, i )    
+            {    
+                float arrTime = Scl_ConGetInArrFloat(i);    
+                printf( "  PI[%d]=%s: %.3f\n", i, Abc_ObjName(pObj), arrTime );    
+            }    
+        }    
+        
+        // 打印输出所需时间约束    
+        if ( Scl_ConHasOutReqs() )    
+        {    
+            Abc_Obj_t * pObj;  
+            printf( "Output Required Constraints (%d POs):\n", Abc_NtkCoNum(pNtk) );    
+            Abc_NtkForEachPo( pNtk, pObj, i )    
+            {    
+                float reqTime = Scl_ConGetOutReqFloat(i);    
+                printf( "  PO[%d]=%s: %.3f\n", i, Abc_ObjName(pObj), reqTime );    
+            }    
+        }    
+        printf( "=== END CONSTRAINTS DEBUG ===\n\n" );    
+    }
+
+    
     // create PIs and remember them in the old nodes
     Abc_NtkCleanCopy( pNtk );
     Abc_AigConst1(pNtk)->pCopy = (Abc_Obj_t *)Map_ManReadConst1(pMan);

@@ -421,8 +421,9 @@ void Io_Write( Abc_Ntk_t * pNtk, char * pFileName, Io_FileType_t FileType )
         }
         pNtkTemp = Abc_NtkToNetlistBench( pNtk );
     }
-    else
+    else {
         pNtkTemp = Abc_NtkToNetlist( pNtk );
+    }
 
     if ( pNtkTemp == NULL )
     {
@@ -452,8 +453,9 @@ void Io_Write( Abc_Ntk_t * pNtk, char * pFileName, Io_FileType_t FileType )
         Io_WriteMoPla( pNtkTemp, pFileName );
     else if ( FileType == IO_FILE_EQN )
     {
-        if ( !Abc_NtkHasAig(pNtkTemp) )
+        if ( !Abc_NtkHasAig(pNtkTemp) ){
             Abc_NtkToAig( pNtkTemp );
+        }
         Io_WriteEqn( pNtkTemp, pFileName );
     }
     else if ( FileType == IO_FILE_SMV )

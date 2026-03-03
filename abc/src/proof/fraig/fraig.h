@@ -62,6 +62,13 @@ struct Fraig_ParamsStruct_t_
     int  fInternal;     // is set to 1 for internal fraig calls
     int  nConfLimit;    // the limit on the number of conflicts
     ABC_INT64_T nInspLimit;  // the limit on the number of inspections
+
+    // 在这里添加近似计算的参数
+    int   fUseApproximate; // 是否开启模糊匹配
+    int   nApproxMaxDiff;  // 允许的最大汉明距离误差
+    int   fUseObs;           // [开关] 是否启用全局可观测性加权 (Observability-Awareness)
+                             // 如果为 1: 误差计算公式为 PopCount((Diff) & ObsMask)
+                             // 如果为 0: 误差计算公式为 PopCount(Diff)
 };
 
 struct Prove_ParamsStruct_t_
@@ -171,7 +178,8 @@ extern int                 Fraig_NodeReadSimInv( Fraig_Node_t * p );
 extern int                 Fraig_NodeReadNumOnes( Fraig_Node_t * p );
 extern unsigned *          Fraig_NodeReadPatternsRandom( Fraig_Node_t * p );
 extern unsigned *          Fraig_NodeReadPatternsDynamic( Fraig_Node_t * p );
-
+extern void Fraig_ManSetExtPatterns( Fraig_Man_t * p, int * pPatterns, int nPatterns, int ExtPis);
+extern void Fraig_ManSetNumWordsExt( Fraig_Man_t * p, int nWordsExt );
 extern void                Fraig_NodeSetData0( Fraig_Node_t * p, Fraig_Node_t * pData );
 extern void                Fraig_NodeSetData1( Fraig_Node_t * p, Fraig_Node_t * pData );
 

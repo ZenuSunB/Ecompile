@@ -74,6 +74,7 @@ void Io_WriteEqn( Abc_Ntk_t * pNtk, char * pFileName )
     fclose( pFile );
 }
 
+
 /**Function*************************************************************
 
   Synopsis    [Write one network.]

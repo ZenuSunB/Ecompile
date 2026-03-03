@@ -432,6 +432,13 @@ void Map_TimeComputeRequiredGlobal( Map_Man_t * p )
             // otherwise, set the global required time
             else
                 ptTime->Rise = ptTime->Fall = ptTime->Worst = p->fRequiredGlo;
+            
+            // debug print, nodename = p->ppOutputNames[i]
+            if ( p->fVerbose )
+            {
+                printf( "PO %d (%s): Required Time = %8.2f (Arrival = %8.2f, Spec = %8.2f, Deficit = %8.2f)\n", 
+                    i, p->ppOutputNames[i], ptTime->Rise, ptTimeA->Worst, Value, Value - ptTimeA->Worst );
+            }
         }
         else
         {

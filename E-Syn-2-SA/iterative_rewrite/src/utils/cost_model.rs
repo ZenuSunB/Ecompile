@@ -45,8 +45,9 @@ impl Default for CostAgent {
                 ("*".to_string(), 4.0),
                 ("+".to_string(), 3.0),
                 ("!".to_string(), 2.0),
-                ("PI".to_string(), 0.0),
-                ("default".to_string(), 0.0),
+                ("apx".to_string(), 0.0),
+                ("PI".to_string(), 1.0),
+                ("default".to_string(), 1.0),
             ]),
             op_interaction_map: HashMap::new(),
             history_data: VecDeque::new(),
@@ -107,11 +108,8 @@ impl CostAgent {
             Prop::And(_) => "*",
             Prop::Or(_) => "+",
             Prop::Not(_) => "!",
-            Prop::Symbol(s)
-                if s.as_str().starts_with("pi") || s.as_str().starts_with("boundary") =>
-            {
-                "PI"
-            }
+            Prop::Apx(_) => "apx",
+            Prop::Symbol(s) if s.as_str().starts_with("pi") || s.as_str().starts_with("boundary") => "PI",
             _ => "default",
         };
         self.get_cost_by_name(key)
@@ -123,11 +121,8 @@ impl CostAgent {
             Prop::And(_) => "*",
             Prop::Or(_) => "+",
             Prop::Not(_) => "!",
-            Prop::Symbol(s)
-                if s.as_str().starts_with("pi") || s.as_str().starts_with("boundary") =>
-            {
-                "PI"
-            }
+            Prop::Apx(_) => "apx",
+            Prop::Symbol(s) if s.as_str().starts_with("pi") || s.as_str().starts_with("boundary") => "PI",
             _ => "default",
         };
 
@@ -165,6 +160,12 @@ impl CostAgent {
         Self::get_target_ops().iter().position(|&x| x == op)
     }
 
+    // 将所有节点的成本置反
+    pub fn invert_all_costs(&mut self) {
+        for value in self.op_cost_map.values_mut() {
+            *value = -*value;
+        }
+    }
     // --- 主流程 ---
     pub fn update_data_from_csv(
         &mut self,
@@ -597,11 +598,8 @@ impl CostAgent {
                     Prop::And(_) => "*",
                     Prop::Or(_) => "+",
                     Prop::Not(_) => "!",
-                    Prop::Symbol(s)
-                        if s.as_str().starts_with("pi") || s.as_str().starts_with("boundary") =>
-                    {
-                        "PI"
-                    }
+                    Prop::Apx(_) => "apx",
+                    Prop::Symbol(s) if s.as_str().starts_with("pi") || s.as_str().starts_with("boundary") => "PI",
                     _ => "default",
                 };
 

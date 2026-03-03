@@ -1,0 +1,756 @@
+ABC command line: "read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl;         read -m /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/best.v;         topo; stime -p;         extract_slow_window_netlist -v -W 500 -D 8 -o /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/subgraphs;         read -m /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/subgraphs/subgraph_0.v;         topo; stime -s /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/subgraphs/subgraph_0.csv;         topo; stime;         st; read_constr -n /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/subgraphs/subgraph_0.cons;         dch; map;         topo; stime -s /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/subgraphs/subgraph_0.csv;         topo; stime;         buffer; upsize; dnsize;         topo; stime -s /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/subgraphs/subgraph_0.csv -p;         topo; stime;         write /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/subgraphs/subgraph_0.v;         read_merged_netlists /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/subgraphs/subgraph_0.v /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/subgraphs/subgraph_1.v;         topo; stime -p;".
+
+Warning: Detected 2 multi-output gates (for example, "FAx1_ASAP7_75t_R").
+WireLoad = "none"  [1;33mGates =  12949[0m (  3.3 %)   [1;32mCap =  1.2 ff[0m ( 15.5 %)   [1;36mArea =    20701.97[0m ( 57.0 %)   [1;35mDelay =  3321.44 ps[0m  (  1.0 %)   [1;31mEffort =     2.64[0m            
+Path  0 --      39 : pi038                  0   60 pi/po                  A =   0.00  Dr =   0.0   -0.0 ps  S =   0.0 ps  Cin =  0.0 ff  Cout =  37.6 ff  Cmax =   0.0 ff  G =    0  D =0.0000 ps  Dep =3321.4407 ps  Dep+D =3321.4407 ps
+
+=== BUFFER TREE ANALYSIS (Node 2932) ===
+  2932: INVx1_ASAP7_75t_R (fanout=26) delay=   107 ps
+=== END BUFFER TREE ===
+
+Path  1 --    2932 : n2932                  1   26 INVx1_ASAP7_75t_R      A =   0.70  Dr = 106.8  -25.5 ps  S = 232.1 ps  Cin =  0.4 ff  Cout =  16.4 ff  Cmax =  46.1 ff  G = 4129  D =106.7831 ps  Dep =3214.6575 ps  Dep+D =3321.4407 ps
+Path  2 --    2933 : n2933                  4    4 NAND4xp25_ASAP7_75t_R  A =   1.40  Df = 160.9  -21.1 ps  S =  73.6 ps  Cin =  0.3 ff  Cout =   1.2 ff  Cmax =  11.5 ff  G =  352  D =160.9059 ps  Dep =3160.5347 ps  Dep+D =3321.4404 ps
+Path  3 --    3369 : n3369                  2   61 NAND2xp33_ASAP7_75t_R  A =   0.93  Dr = 538.0 -128.9 ps  S = 777.2 ps  Cin =  0.2 ff  Cout =  18.3 ff  Cmax =  11.5 ff  G = 7480  D =537.9843 ps  Dep =2783.4563 ps  Dep+D =3321.4404 ps
+Path  4 --    3371 : n3371                  5    1 AOI221xp5_ASAP7_75t_R  A =   1.63  Df = 658.0 -120.3 ps  S = 159.0 ps  Cin =  0.3 ff  Cout =   0.7 ff  Cmax =  23.0 ff  G =  199  D =657.9850 ps  Dep =2667.0454 ps  Dep+D =3321.4404 ps
+Path  5 --    3372 : n3372                  2    3 XNOR2xp5_ASAP7_75t_R   A =   2.10  Df = 712.2 -123.8 ps  S =  65.4 ps  Cin =  0.7 ff  Cout =   1.3 ff  Cmax =  23.0 ff  G =  192  D =712.1724 ps  Dep =2616.3054 ps  Dep+D =3321.4404 ps
+Path  6 --    3386 : n3386                  2    4 XOR2xp5_ASAP7_75t_R    A =   2.10  Df = 745.7 -110.4 ps  S =  53.2 ps  Cin =  0.7 ff  Cout =   1.4 ff  Cmax =  23.0 ff  G =  205  D =745.6795 ps  Dep =2575.7610 ps  Dep+D =3321.4404 ps
+Path  7 --    3517 : n3517                  4    2 AOI31xp33_ASAP7_75t_R  A =   1.40  Dr = 781.8  -68.8 ps  S =  57.3 ps  Cin =  0.3 ff  Cout =   1.0 ff  Cmax =  11.5 ff  G =  319  D =781.7622 ps  Dep =2539.6782 ps  Dep+D =3321.4404 ps
+Path  8 --    3696 : n3696                  3    5 OAI21xp33_ASAP7_75t_R  A =   1.17  Df = 836.3   -3.2 ps  S = 112.4 ps  Cin =  0.3 ff  Cout =   2.5 ff  Cmax =  11.5 ff  G =  897  D =836.3444 ps  Dep =2485.0959 ps  Dep+D =3321.4404 ps
+Path  9 --    3700 : n3700                  2    8 XNOR2xp5_ASAP7_75t_R   A =   2.10  Dr = 904.5  -11.4 ps  S =  99.6 ps  Cin =  0.7 ff  Cout =   2.8 ff  Cmax =  23.0 ff  G =  414  D =904.5170 ps  Dep =2428.3452 ps  Dep+D =3321.4404 ps
+Path 10 --    3721 : n3721                  4    3 OA211x2_ASAP7_75t_R    A =   1.87  Dr = 950.5   -2.7 ps  S =  18.1 ps  Cin =  0.3 ff  Cout =   1.1 ff  Cmax =  92.2 ff  G =  364  D =950.4830 ps  Dep =2373.6133 ps  Dep+D =3321.4404 ps
+Path 11 --    3722 : n3722                  5    1 AO221x1_ASAP7_75t_R    A =   2.33  Df = 980.9   -8.6 ps  S =  11.9 ps  Cin =  0.3 ff  Cout =   0.3 ff  Cmax =  46.1 ff  G =  101  D =980.9088 ps  Dep =2340.5315 ps  Dep+D =3321.4404 ps
+Path 12 --    3727 : n3727                  5    6 NOR5xp2_ASAP7_75t_R    A =   1.63  Dr =1076.2  -74.8 ps  S = 182.3 ps  Cin =  0.3 ff  Cout =   2.3 ff  Cmax =  11.5 ff  G =  698  D =1076.1726 ps  Dep =2245.2678 ps  Dep+D =3321.4404 ps
+Path 13 --    3924 : n3924                  4    7 OAI22xp33_ASAP7_75t_R  A =   1.40  Df =1168.0  -93.4 ps  S = 125.5 ps  Cin =  0.3 ff  Cout =   2.7 ff  Cmax =  11.5 ff  G =  967  D =1168.0477 ps  Dep =2153.3926 ps  Dep+D =3321.4404 ps
+Path 14 --    4065 : n4065                  3    4 AO21x1_ASAP7_75t_R     A =   1.40  Df =1218.3  -98.4 ps  S =  34.9 ps  Cin =  0.4 ff  Cout =   2.1 ff  Cmax =  46.1 ff  G =  557  D =1218.3099 ps  Dep =2103.1304 ps  Dep+D =3321.4404 ps
+Path 15 --    4193 : n4193                  3    1 OR3x1_ASAP7_75t_R      A =   1.40  Df =1247.0 -108.4 ps  S =  11.3 ps  Cin =  0.4 ff  Cout =   0.3 ff  Cmax =  46.1 ff  G =   86  D =1246.9840 ps  Dep =2074.6384 ps  Dep+D =3321.4404 ps
+Path 16 --    4200 : n4200                  5    4 AOI32xp33_ASAP7_75t_R  A =   1.63  Dr =1307.2  -23.5 ps  S = 114.4 ps  Cin =  0.3 ff  Cout =   2.3 ff  Cmax =  11.5 ff  G =  745  D =1307.1862 ps  Dep =2034.2968 ps  Dep+D =3321.4402 ps
+Path 17 --    4475 : n4475                  4    8 OAI211xp5_ASAP7_75t_R  A =   1.40  Df =1374.5  -15.4 ps  S = 119.0 ps  Cin =  0.3 ff  Cout =   2.5 ff  Cmax =  23.0 ff  G =  775  D =1374.4600 ps  Dep =1958.8505 ps  Dep+D =3321.4402 ps
+Path 18 --    4574 : n4574                  3    1 AO21x1_ASAP7_75t_R     A =   1.40  Df =1407.9  -14.9 ps  S =  11.0 ps  Cin =  0.4 ff  Cout =   0.3 ff  Cmax =  46.1 ff  G =   71  D =1407.9200 ps  Dep =1906.3420 ps  Dep+D =3299.3989 ps
+Path 19 --    4575 : n4575                  4    3 OA211x2_ASAP7_75t_R    A =   1.87  Df =1449.3  -26.7 ps  S =  16.9 ps  Cin =  0.3 ff  Cout =   1.0 ff  Cmax =  92.2 ff  G =  330  D =1449.3312 ps  Dep =1876.7667 ps  Dep+D =3299.3989 ps
+Path 20 --    4899 : n4899                  4    7 OAI31xp33_ASAP7_75t_R  A =   1.40  Dr =1504.2  -19.6 ps  S = 105.6 ps  Cin =  0.3 ff  Cout =   2.3 ff  Cmax =  11.5 ff  G =  735  D =1504.1613 ps  Dep =1836.8329 ps  Dep+D =3321.4402 ps
+Path 21 --    5004 : n5004                  5    5 OAI32xp33_ASAP7_75t_R  A =   1.63  Df =1562.0  -11.9 ps  S = 105.8 ps  Cin =  0.3 ff  Cout =   2.0 ff  Cmax =  11.5 ff  G =  636  D =1562.0068 ps  Dep =1771.3741 ps  Dep+D =3321.4402 ps
+Path 22 --    5639 : n5639                  4    1 AOI211xp5_ASAP7_75t_R  A =   1.40  Dr =1591.0  -13.6 ps  S =  40.9 ps  Cin =  0.3 ff  Cout =   0.3 ff  Cmax =  23.0 ff  G =  101  D =1591.0488 ps  Dep =1724.4808 ps  Dep+D =3301.9321 ps
+Path 23 --    5643 : n5643                  5    5 OR5x1_ASAP7_75t_R      A =   1.87  Df =1654.9  -23.9 ps  S =  36.6 ps  Cin =  0.3 ff  Cout =   2.3 ff  Cmax =  46.1 ff  G =  704  D =1654.8677 ps  Dep =1666.5725 ps  Dep+D =3321.4402 ps
+Path 24 --    6034 : n6034                  5    3 OAI221xp5_ASAP7_75t_R  A =   1.63  Dr =1696.1  -37.4 ps  S =  61.8 ps  Cin =  0.3 ff  Cout =   1.0 ff  Cmax =  23.0 ff  G =  295  D =1696.0548 ps  Dep =1625.3854 ps  Dep+D =3321.4402 ps
+Path 25 --    6243 : n6243                  4    6 NAND4xp25_ASAP7_75t_R  A =   1.40  Df =1746.3  -53.7 ps  S =  75.4 ps  Cin =  0.3 ff  Cout =   1.8 ff  Cmax =  11.5 ff  G =  530  D =1746.3258 ps  Dep =1575.1144 ps  Dep+D =3321.4402 ps
+Path 26 --    6490 : n6490                  4    4 AOI31xp33_ASAP7_75t_R  A =   1.40  Dr =1807.9  -72.1 ps  S =  94.9 ps  Cin =  0.3 ff  Cout =   2.0 ff  Cmax =  11.5 ff  G =  639  D =1807.9208 ps  Dep =1513.5194 ps  Dep+D =3321.4402 ps
+Path 27 --    6775 : n6775                  2    2 NOR2xp33_ASAP7_75t_R   A =   0.93  Df =1848.2  -82.5 ps  S =  40.6 ps  Cin =  0.2 ff  Cout =   0.7 ff  Cmax =  11.5 ff  G =  270  D =1848.1805 ps  Dep =1473.2596 ps  Dep+D =3321.4402 ps
+Path 28 --    6777 : n6777                  5    4 OAI32xp33_ASAP7_75t_R  A =   1.63  Dr =1897.2  -24.0 ps  S =  89.0 ps  Cin =  0.3 ff  Cout =   1.7 ff  Cmax =  11.5 ff  G =  522  D =1897.1920 ps  Dep =1424.2482 ps  Dep+D =3321.4402 ps
+Path 29 --    6852 : n6852                  2    4 OR2x2_ASAP7_75t_R      A =   1.40  Dr =1938.3  -29.4 ps  S =  16.0 ps  Cin =  0.4 ff  Cout =   1.3 ff  Cmax =  92.2 ff  G =  373  D =1938.3203 ps  Dep =1385.2516 ps  Dep+D =3321.4402 ps
+Path 30 --    6978 : n6978                  4    2 AOI31xp33_ASAP7_75t_R  A =   1.40  Df =1965.6  -17.5 ps  S =  65.4 ps  Cin =  0.3 ff  Cout =   1.3 ff  Cmax =  11.5 ff  G =  421  D =1965.6300 ps  Dep =1355.8102 ps  Dep+D =3321.4402 ps
+Path 31 --    7135 : n7135                  3    3 MAJIxp5_ASAP7_75t_R    A =   1.63  Dr =1999.9  -20.9 ps  S =  52.7 ps  Cin =  0.6 ff  Cout =   1.3 ff  Cmax =  23.0 ff  G =  210  D =1999.8606 ps  Dep =1318.6254 ps  Dep+D =3318.4858 ps
+Path 32 --    7136 : n7136                  2    3 XOR2xp5_ASAP7_75t_R    A =   2.10  Dr =2042.0  -30.4 ps  S =  49.7 ps  Cin =  0.7 ff  Cout =   1.3 ff  Cmax =  23.0 ff  G =  194  D =2042.0179 ps  Dep =1276.4680 ps  Dep+D =3318.4858 ps
+Path 33 --    7140 : n7140                  2    2 XOR2xp5_ASAP7_75t_R    A =   2.10  Dr =2081.4  -40.7 ps  S =  44.6 ps  Cin =  0.7 ff  Cout =   1.1 ff  Cmax =  23.0 ff  G =  153  D =2081.3550 ps  Dep =1237.1310 ps  Dep+D =3318.4858 ps
+Path 34 --    7390 : n7390                  2    1 AND2x2_ASAP7_75t_R     A =   1.40  Dr =2109.8  -23.1 ps  S =   9.6 ps  Cin =  0.3 ff  Cout =   0.3 ff  Cmax =  92.2 ff  G =   80  D =2109.7600 ps  Dep =1211.6801 ps  Dep+D =3321.4399 ps
+Path 35 --    7391 : n7391                  4    3 OAI22xp33_ASAP7_75t_R  A =   1.40  Df =2136.0  -13.5 ps  S =  68.6 ps  Cin =  0.3 ff  Cout =   1.3 ff  Cmax =  11.5 ff  G =  472  D =2136.0107 ps  Dep =1185.4294 ps  Dep+D =3321.4402 ps
+Path 36 --    7601 : n7601                  3    2 OAI21xp33_ASAP7_75t_R  A =   1.17  Dr =2178.4  -14.4 ps  S =  64.2 ps  Cin =  0.3 ff  Cout =   1.3 ff  Cmax =  11.5 ff  G =  462  D =2178.3550 ps  Dep =1143.0852 ps  Dep+D =3321.4402 ps
+Path 37 --    7750 : n7750                  2    2 XOR2xp5_ASAP7_75t_R    A =   2.10  Dr =2220.2  -25.3 ps  S =  43.8 ps  Cin =  0.7 ff  Cout =   1.0 ff  Cmax =  23.0 ff  G =  146  D =2220.2263 ps  Dep =1101.2139 ps  Dep+D =3321.4402 ps
+Path 38 --    7751 : n7751                  2    3 XOR2xp5_ASAP7_75t_R    A =   2.10  Dr =2260.7  -36.9 ps  S =  50.0 ps  Cin =  0.7 ff  Cout =   1.3 ff  Cmax =  23.0 ff  G =  187  D =2260.7034 ps  Dep =1060.7368 ps  Dep+D =3321.4402 ps
+Path 39 --    7985 : n7985                  4    3 AOI211xp5_ASAP7_75t_R  A =   1.40  Df =2292.8  -36.3 ps  S =  57.7 ps  Cin =  0.3 ff  Cout =   1.0 ff  Cmax =  23.0 ff  G =  299  D =2292.7549 ps  Dep =1028.6854 ps  Dep+D =3321.4404 ps
+Path 40 --    8114 : n8114                  3    2 OR3x1_ASAP7_75t_R      A =   1.40  Df =2327.6  -42.0 ps  S =  13.6 ps  Cin =  0.4 ff  Cout =   0.7 ff  Cmax =  46.1 ff  G =  172  D =2327.5867 ps  Dep =993.8537 ps  Dep+D =3321.4404 ps
+Path 41 --    8119 : n8119                  3    4 AOI21xp33_ASAP7_75t_R  A =   1.17  Dr =2368.3  -10.8 ps  S =  74.4 ps  Cin =  0.3 ff  Cout =   1.6 ff  Cmax =  11.5 ff  G =  548  D =2368.3108 ps  Dep =959.3611 ps  Dep+D =3321.4404 ps
+Path 42 --    8120 : n8120                  2    3 NOR2xp33_ASAP7_75t_R   A =   0.93  Df =2412.4  -12.9 ps  S =  63.1 ps  Cin =  0.2 ff  Cout =   1.3 ff  Cmax =  11.5 ff  G =  511  D =2412.3567 ps  Dep =917.4581 ps  Dep+D =3321.4404 ps
+Path 43 --    8121 : n8121                  2    3 XOR2xp5_ASAP7_75t_R    A =   2.10  Df =2446.3   -1.9 ps  S =  53.2 ps  Cin =  0.7 ff  Cout =   1.4 ff  Cmax =  23.0 ff  G =  206  D =2446.2637 ps  Dep =875.1768 ps  Dep+D =3321.4404 ps
+Path 44 --    8133 : n8133                  2    5 XNOR2xp5_ASAP7_75t_R   A =   2.10  Df =2488.5   -0.0 ps  S =  66.5 ps  Cin =  0.7 ff  Cout =   2.0 ff  Cmax =  23.0 ff  G =  288  D =2488.5310 ps  Dep =832.9093 ps  Dep+D =3321.4404 ps
+Path 45 --    8162 : n8162                  3    2 OR3x1_ASAP7_75t_R      A =   1.40  Df =2523.5   -7.9 ps  S =  13.4 ps  Cin =  0.4 ff  Cout =   0.6 ff  Cmax =  46.1 ff  G =  157  D =2523.5378 ps  Dep =797.9024 ps  Dep+D =3321.4402 ps
+Path 46 --    8166 : n8166                  5    2 AOI221xp5_ASAP7_75t_R  A =   1.63  Dr =2554.6   -9.2 ps  S =  59.0 ps  Cin =  0.3 ff  Cout =   1.0 ff  Cmax =  23.0 ff  G =  316  D =2554.5825 ps  Dep =766.8577 ps  Dep+D =3321.4402 ps
+Path 47 --    8302 : n8302                  2    3 XOR2xp5_ASAP7_75t_R    A =   2.10  Dr =2602.1  -22.9 ps  S =  55.8 ps  Cin =  0.7 ff  Cout =   1.5 ff  Cmax =  23.0 ff  G =  227  D =2602.0735 ps  Dep =719.3668 ps  Dep+D =3321.4402 ps
+Path 48 --    8311 : n8311                  2    2 NAND2xp33_ASAP7_75t_R  A =   0.93  Df =2627.5  -20.7 ps  S =  35.3 ps  Cin =  0.2 ff  Cout =   0.7 ff  Cmax =  11.5 ff  G =  269  D =2627.4976 ps  Dep =693.9427 ps  Dep+D =3321.4402 ps
+Path 49 --    8584 : n8584                  4    1 OA211x2_ASAP7_75t_R    A =   1.87  Df =2672.3  -20.8 ps  S =  13.2 ps  Cin =  0.3 ff  Cout =   0.3 ff  Cmax =  92.2 ff  G =  106  D =2672.3142 ps  Dep =649.1260 ps  Dep+D =3321.4402 ps
+Path 50 --    8588 : n8588                  4    4 AOI31xp33_ASAP7_75t_R  A =   1.40  Dr =2712.5  -17.0 ps  S =  68.1 ps  Cin =  0.3 ff  Cout =   1.4 ff  Cmax =  11.5 ff  G =  432  D =2712.5178 ps  Dep =608.9225 ps  Dep+D =3321.4404 ps
+Path 51 --    9277 : n9277                  5    2 AOI311xp33_ASAP7_75t_R A =   1.63  Df =2746.1  -19.2 ps  S =  45.2 ps  Cin =  0.4 ff  Cout =   0.7 ff  Cmax =  11.5 ff  G =  194  D =2746.0737 ps  Dep =575.3665 ps  Dep+D =3321.4402 ps
+Path 52 --    9676 : n9676                  4    4 OAI31xp33_ASAP7_75t_R  A =   1.40  Dr =2783.5  -26.5 ps  S =  58.9 ps  Cin =  0.3 ff  Cout =   1.1 ff  Cmax =  11.5 ff  G =  353  D =2783.4961 ps  Dep =537.9442 ps  Dep+D =3321.4404 ps
+Path 53 --   10276 : n10276                 4    2 OAI211xp5_ASAP7_75t_R  A =   1.40  Df =2811.9  -25.3 ps  S =  40.4 ps  Cin =  0.3 ff  Cout =   0.7 ff  Cmax =  23.0 ff  G =  205  D =2811.9260 ps  Dep =509.5142 ps  Dep+D =3321.4402 ps
+Path 54 --   10620 : n10620                 4    5 AOI31xp33_ASAP7_75t_R  A =   1.40  Dr =2865.2  -36.8 ps  S =  94.9 ps  Cin =  0.3 ff  Cout =   2.1 ff  Cmax =  11.5 ff  G =  650  D =2865.2041 ps  Dep =456.2363 ps  Dep+D =3321.4404 ps
+Path 55 --   11032 : n11032                 5    2 AOI311xp33_ASAP7_75t_R A =   1.63  Df =2902.0  -37.3 ps  S =  46.5 ps  Cin =  0.4 ff  Cout =   0.7 ff  Cmax =  11.5 ff  G =  197  D =2902.0293 ps  Dep =419.4110 ps  Dep+D =3321.4404 ps
+Path 56 --   11325 : n11325                 4    2 NOR4xp25_ASAP7_75t_R   A =   1.40  Dr =2936.2  -50.4 ps  S =  57.3 ps  Cin =  0.3 ff  Cout =   0.7 ff  Cmax =  11.5 ff  G =  206  D =2936.1682 ps  Dep =385.2721 ps  Dep+D =3321.4404 ps
+Path 57 --   11520 : n11520                 4    4 OAI31xp33_ASAP7_75t_R  A =   1.40  Df =2976.9  -46.7 ps  S =  80.6 ps  Cin =  0.3 ff  Cout =   1.7 ff  Cmax =  11.5 ff  G =  537  D =2976.8669 ps  Dep =344.5733 ps  Dep+D =3321.4402 ps
+Path 58 --   11944 : n11944                 4    2 OA211x2_ASAP7_75t_R    A =   1.87  Df =3018.9  -45.9 ps  S =  15.0 ps  Cin =  0.3 ff  Cout =   0.7 ff  Cmax =  92.2 ff  G =  231  D =3018.9434 ps  Dep =302.4969 ps  Dep+D =3321.4404 ps
+Path 59 --   12176 : n12176                 4    4 OAI31xp33_ASAP7_75t_R  A =   1.40  Dr =3051.3  -54.3 ps  S =  58.6 ps  Cin =  0.3 ff  Cout =   1.2 ff  Cmax =  11.5 ff  G =  365  D =3051.2864 ps  Dep =270.1538 ps  Dep+D =3321.4402 ps
+Path 60 --   12510 : n12510                 4    2 OAI211xp5_ASAP7_75t_R  A =   1.40  Df =3079.6  -53.0 ps  S =  40.4 ps  Cin =  0.3 ff  Cout =   0.7 ff  Cmax =  23.0 ff  G =  205  D =3079.6433 ps  Dep =241.7969 ps  Dep+D =3321.4402 ps
+Path 61 --   12672 : n12672                 4    4 AOI31xp33_ASAP7_75t_R  A =   1.40  Dr =3123.6  -61.3 ps  S =  74.9 ps  Cin =  0.3 ff  Cout =   1.6 ff  Cmax =  11.5 ff  G =  495  D =3123.5930 ps  Dep =200.6131 ps  Dep+D =3321.4402 ps
+Path 62 --   12896 : n12896                 4    3 AOI211xp5_ASAP7_75t_R  A =   1.40  Df =3157.5  -58.0 ps  S =  56.8 ps  Cin =  0.3 ff  Cout =   0.9 ff  Cmax =  23.0 ff  G =  278  D =3157.4915 ps  Dep =163.9487 ps  Dep+D =3321.4402 ps
+Path 63 --   12975 : n12975                 4    4 OAI31xp33_ASAP7_75t_R  A =   1.40  Dr =3195.4  -62.9 ps  S =  60.3 ps  Cin =  0.3 ff  Cout =   1.2 ff  Cmax =  11.5 ff  G =  365  D =3195.4084 ps  Dep =130.3365 ps  Dep+D =3321.4402 ps
+Path 64 --   13118 : n13118                 4    4 OAI211xp5_ASAP7_75t_R  A =   1.40  Df =3233.0  -58.9 ps  S =  64.2 ps  Cin =  0.3 ff  Cout =   1.3 ff  Cmax =  23.0 ff  G =  392  D =3232.9700 ps  Dep =88.7531 ps  Dep+D =3321.4402 ps
+Path 65 --   13170 : n13170                 4    3 AOI31xp33_ASAP7_75t_R  A =   1.40  Dr =3268.8  -61.9 ps  S =  52.7 ps  Cin =  0.3 ff  Cout =   1.0 ff  Cmax =  11.5 ff  G =  305  D =3268.8430 ps  Dep =53.1795 ps  Dep+D =3321.4402 ps
+Path 66 --   13201 : n13201                 5    1 AOI221xp5_ASAP7_75t_R  A =   1.63  Df =3295.4  -56.2 ps  S =  47.8 ps  Cin =  0.3 ff  Cout =   0.7 ff  Cmax =  23.0 ff  G =  216  D =3295.4382 ps  Dep =26.0021 ps  Dep+D =3321.4404 ps
+Path 67 --   13205 : n13205                 2    1 XNOR2xp5_ASAP7_75t_R   A =   2.10  Df =3321.4  -61.3 ps  S =  16.3 ps  Cin =  0.7 ff  Cout =   0.0 ff  Cmax =  23.0 ff  G =    0  D =3321.4404 ps  Dep =0.0000 ps  Dep+D =3321.4404 ps
+Path 68 --     256 : po127                  1    0 pi/po                  A =   0.00  Df =3321.4  -61.3 ps  S =   0.0 ps  Cin =  0.0 ff  Cout =   0.0 ff  Cmax =   0.0 ff  G =    0  D =3321.4404 ps  Dep =0.0000 ps  Dep+D =3321.4404 ps
+
+=== Critical Path Optimization Potential ===
+Cells analyzed:        51 (single-drive: 16, multi-drive: 51)
+Min drive average:     0.00
+Max drive average:     1.86
+Cur drive average:     0.35
+Upsize potential:      81.1%
+Load utilization:      11.5%
+Average slew:          75.5 ps
+Drive diversity:       1.86
+Optimization score:    86.7/100
+=============================================
+
+--------------------------------------------------------------------------
+Summary Stats:
+  Avg Gain (Effort):      4.55  (Target ~4.0, <1.0 means underloaded)
+  Max Fanout:             61
+
+Gain Distribution (Why Upsize fails?):
+  [Underloaded] (h < 0.8): 2 cells  <-- These limit Upsize!
+  [Healthy]     (0.8-4.0): 41 cells
+  [Overloaded]  (h > 4.0): 24 cells  <-- These need Upsize
+  [Healthy Ratio]: 61.19%
+=============================================
+
+Start-point = pi038.  End-point = po127.
+Parameters: WindowSize = 500, ExpansionDepth = 8, OutputFile = /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/subgraphs
+Worst delay increment cell: n3369 (delay increment = 377.08 ps, score = 765.67)
+Window Node 3369: n3369
+Window Node 2933: n2933
+Window Node 2934: n2934
+Window Node 3371: n3371
+Window Node 3531: n3531
+Window Node 3670: n3670
+Window Node 3893: n3893
+Window Node 4100: n4100
+Window Node 4251: n4251
+Window Node 4458: n4458
+Window Node 4632: n4632
+Window Node 4811: n4811
+Window Node 5017: n5017
+Window Node 5190: n5190
+Window Node 5499: n5499
+Window Node 5727: n5727
+Window Node 5926: n5926
+Window Node 6048: n6048
+Window Node 6341: n6341
+Window Node 6505: n6505
+Window Node 6668: n6668
+Window Node 6889: n6889
+Window Node 7115: n7115
+Window Node 7295: n7295
+Window Node 7419: n7419
+Window Node 7722: n7722
+Window Node 7908: n7908
+Window Node 8078: n8078
+Window Node 8206: n8206
+Window Node 8337: n8337
+Window Node 8481: n8481
+Window Node 8612: n8612
+Window Node 8820: n8820
+Window Node 8956: n8956
+Window Node 9047: n9047
+Window Node 9181: n9181
+Window Node 9379: n9379
+Window Node 9514: n9514
+Window Node 9574: n9574
+Window Node 9689: n9689
+Window Node 9818: n9818
+Window Node 9998: n9998
+Window Node 10065: n10065
+Window Node 10237: n10237
+Window Node 10300: n10300
+Window Node 10484: n10484
+Window Node 10584: n10584
+Window Node 10693: n10693
+Window Node 10744: n10744
+Window Node 10903: n10903
+Window Node 10945: n10945
+Window Node 11047: n11047
+Window Node 11152: n11152
+Window Node 11236: n11236
+Window Node 11342: n11342
+Window Node 11493: n11493
+Window Node 11586: n11586
+Window Node 11668: n11668
+Window Node 11762: n11762
+Window Node 11787: n11787
+Window Node 11872: n11872
+Window Node 12014: n12014
+Window Node 12084: n12084
+Window Node 12166: n12166
+Window Node 8136: n8136
+Window Node 2936: n2936
+Window Node 12167: n12167
+Window Node 2932: n2932
+Window Node 12168: n12168
+Window Node 12169: n12169
+Window Node 12164: n12164
+Window Node 12165: n12165
+Window Node 12170: n12170
+Window Node 12181: n12181
+Window Node 12171: n12171
+Window Node 12162: n12162
+Window Node 12178: n12178
+Window Node 12172: n12172
+Window Node 12095: n12095
+Window Node 12173: n12173
+Window Node 12174: n12174
+Window Node 12177: n12177
+Window Node 12094: n12094
+Window Node 12091: n12091
+Window Node 12176: n12176
+Window Node 12088: n12088
+Window Node 12175: n12175
+Window Node 12022: n12022
+Window Node 12089: n12089
+Window Node 12082: n12082
+Window Node 12083: n12083
+Window Node 12085: n12085
+Window Node 12179: n12179
+Window Node 12098: n12098
+Window Node 12161: n12161
+Window Node 12099: n12099
+Window Node 12160: n12160
+Window Node 12183: n12183
+Window Node 3375: n3375
+Window Node 12097: n12097
+Window Node 12241: n12241
+Window Node 12242: n12242
+Window Node 12317: n12317
+Window Node 12240: n12240
+Window Node 12309: n12309
+Window Node 12318: n12318
+Window Node 12311: n12311
+Window Node 12319: n12319
+Window Node 12510: n12510
+Window Node 12245: n12245
+Window Node 12239: n12239
+Window Node 12308: n12308
+Window Node 12312: n12312
+Window Node 12238: n12238
+Window Node 12243: n12243
+Window Node 12314: n12314
+Window Node 12180: n12180
+Window Node 12313: n12313
+Window Node 12315: n12315
+Window Node 12244: n12244
+Window Node 12316: n12316
+Window Node 12310: n12310
+Window Node 12029: n12029
+Window Node 12080: n12080
+Window Node 12077: n12077
+Window Node 12079: n12079
+Window Node 12081: n12081
+Window Node 11999: n11999
+Window Node 12078: n12078
+Window Node 12004: n12004
+Window Node 11879: n11879
+Window Node 11880: n11880
+Window Node 11920: n11920
+Window Node 12005: n12005
+Window Node 12002: n12002
+Window Node 11949: n11949
+Window Node 11998: n11998
+Window Node 12003: n12003
+Window Node 12032: n12032
+Window Node 12076: n12076
+Window Node 12163: n12163
+Window Node 12034: n12034
+Window Node 12075: n12075
+Window Node 3881: n3881
+Window Node 12031: n12031
+Window Node 12028: n12028
+Window Node 3526: n3526
+Window Node 7352: n7352
+Window Node 3523: n3523
+Window Node 12027: n12027
+Window Node 3204: n3204
+Window Node 3205: n3205
+Window Node 4091: n4091
+Window Node 3081: n3081
+Window Node 3201: n3201
+Window Node 3524: n3524
+Window Node 4245: n4245
+Window Node 4623: n4623
+Window Node 5057: n5057
+Window Node 5231: n5231
+Window Node 5717: n5717
+Window Node 5874: n5874
+Window Node 6056: n6056
+Window Node 6329: n6329
+Window Node 6562: n6562
+Window Node 6732: n6732
+Window Node 6894: n6894
+Window Node 7051: n7051
+Window Node 7228: n7228
+Window Node 7425: n7425
+Window Node 7831: n7831
+Window Node 8211: n8211
+Window Node 8530: n8530
+Window Node 8669: n8669
+Window Node 8765: n8765
+Window Node 8892: n8892
+Window Node 9052: n9052
+Window Node 9237: n9237
+Window Node 9373: n9373
+Window Node 9628: n9628
+Window Node 9871: n9871
+Window Node 9943: n9943
+Window Node 10124: n10124
+Window Node 10179: n10179
+Window Node 10356: n10356
+Window Node 10429: n10429
+Window Node 10634: n10634
+Window Node 10798: n10798
+Window Node 10897: n10897
+Window Node 10999: n10999
+Window Node 11053: n11053
+Window Node 11207: n11207
+Window Node 11239: n11239
+Window Node 11347: n11347
+Window Node 11432: n11432
+Window Node 11528: n11528
+Window Node 11615: n11615
+Window Node 11755: n11755
+Window Node 11851: n11851
+Window Node 11927: n11927
+Window Node 12007: n12007
+Window Node 12185: n12185
+Window Node 12303: n12303
+Window Node 12374: n12374
+Window Node 7347: n7347
+Window Node 7350: n7350
+Window Node 7351: n7351
+Window Node 7354: n7354
+Window Node 7967: n7967
+Window Node 8436: n8436
+Window Node 8739: n8739
+Window Node 9155: n9155
+Window Node 9553: n9553
+Window Node 9927: n9927
+Window Node 10380: n10380
+Window Node 10625: n10625
+Window Node 11012: n11012
+Window Node 11308: n11308
+Window Node 11523: n11523
+Window Node 11788: n11788
+Window Node 12247: n12247
+Window Node 12458: n12458
+Window Node 12627: n12627
+Window Node 12782: n12782
+Window Node 12904: n12904
+Window Node 13014: n13014
+Window Node 13103: n13103
+Window Node 3373: n3373
+Window Node 3527: n3527
+Window Node 3878: n3878
+Window Node 4092: n4092
+Window Node 4450: n4450
+Window Node 4807: n4807
+Window Node 5462: n5462
+Window Node 7642: n7642
+Window Node 8071: n8071
+Window Node 8387: n8387
+Window Node 9460: n9460
+Window Node 9743: n9743
+Window Node 10577: n10577
+Window Node 4814: n4814
+Window Node 4810: n4810
+Window Node 2940: n2940
+Window Node 3089: n3089
+Window Node 3533: n3533
+Window Node 4102: n4102
+Window Node 4266: n4266
+Window Node 4460: n4460
+Window Node 4634: n4634
+Window Node 5729: n5729
+Window Node 7296: n7296
+Window Node 7421: n7421
+Window Node 8614: n8614
+Window Node 9049: n9049
+Window Node 9381: n9381
+Window Node 9690: n9690
+Window Node 10000: n10000
+Window Node 10239: n10239
+Window Node 10586: n10586
+Window Node 10905: n10905
+Window Node 11670: n11670
+Window Node 11764: n11764
+Window Node 12195: n12195
+Window Node 12054: n12054
+Window Node 12196: n12196
+Window Node 12194: n12194
+Window Node 12197: n12197
+Window Node 12198: n12198
+Window Node 12193: n12193
+Window Node 12133: n12133
+Window Node 12199: n12199
+Window Node 12273: n12273
+Window Node 12274: n12274
+Window Node 12265: n12265
+Window Node 12272: n12272
+Window Node 12275: n12275
+Window Node 12330: n12330
+Window Node 12203: n12203
+Window Node 12129: n12129
+Window Node 12130: n12130
+Window Node 12132: n12132
+Window Node 12135: n12135
+Window Node 7659: n7659
+Window Node 7852: n7852
+Window Node 12131: n12131
+Window Node 12267: n12267
+Window Node 12268: n12268
+Window Node 12337: n12337
+Window Node 12056: n12056
+Window Node 12055: n12055
+Window Node 12057: n12057
+Window Node 12053: n12053
+Window Node 12121: n12121
+Window Node 12058: n12058
+Window Node 11899: n11899
+Window Node 11956: n11956
+Window Node 11763: n11763
+Window Node 11765: n11765
+Window Node 11859: n11859
+Window Node 11761: n11761
+Window Node 11766: n11766
+Window Node 11870: n11870
+Window Node 11862: n11862
+Window Node 11861: n11861
+Window Node 11871: n11871
+Window Node 11863: n11863
+Window Node 11858: n11858
+Window Node 11864: n11864
+Window Node 11865: n11865
+Window Node 11939: n11939
+Window Node 11940: n11940
+Window Node 11860: n11860
+Window Node 11613: n11613
+Window Node 11666: n11666
+Window Node 11767: n11767
+Window Node 11786: n11786
+Window Node 11773: n11773
+Window Node 11616: n11616
+Window Node 11665: n11665
+Window Node 11667: n11667
+Window Node 11529: n11529
+Window Node 11583: n11583
+Window Node 11612: n11612
+Window Node 11759: n11759
+Window Node 11760: n11760
+Window Node 11692: n11692
+Window Node 11693: n11693
+Window Node 11758: n11758
+Window Node 11856: n11856
+Window Node 3086: n3086
+Window Node 7159: n7159
+Window Node 7157: n7157
+Window Node 7158: n7158
+Window Node 7161: n7161
+Window Node 7762: n7762
+Window Node 8592: n8592
+Window Node 9143: n9143
+Window Node 9540: n9540
+Window Node 9804: n9804
+Window Node 10267: n10267
+Window Node 10509: n10509
+Window Node 10923: n10923
+Window Node 11143: n11143
+Window Node 11500: n11500
+Window Node 12231: n12231
+Window Node 12429: n12429
+Window Node 12572: n12572
+Window Node 12730: n12730
+Window Node 12864: n12864
+Window Node 12991: n12991
+Window Node 13074: n13074
+Window Node 7449: n7449
+Window Node 7450: n7450
+Window Node 13073: n13073
+Window Node 13075: n13075
+Window Node 6928: n6928
+Window Node 6927: n6927
+Window Node 12990: n12990
+Window Node 12992: n12992
+Window Node 6540: n6540
+Window Node 6538: n6538
+Window Node 12863: n12863
+Window Node 12865: n12865
+Window Node 5438: n5438
+Window Node 5697: n5697
+Window Node 12729: n12729
+Window Node 12731: n12731
+Window Node 5209: n5209
+Window Node 5207: n5207
+Window Node 12571: n12571
+Window Node 12573: n12573
+Window Node 4612: n4612
+Window Node 4435: n4435
+Window Node 12428: n12428
+Window Node 12430: n12430
+Window Node 3686: n3686
+Window Node 3885: n3885
+Window Node 12230: n12230
+Window Node 12232: n12232
+Window Node 3093: n3093
+Window Node 2659: n2659
+Window Node 11499: n11499
+Window Node 11501: n11501
+Window Node 2140: n2140
+Window Node 2065: n2065
+Window Node 11142: n11142
+Window Node 11144: n11144
+Window Node 1813: n1813
+Window Node 1812: n1812
+Window Node 10922: n10922
+Window Node 10924: n10924
+Window Node 1522: n1522
+Window Node 1592: n1592
+Window Node 10508: n10508
+Window Node 10510: n10510
+Window Node 1262: n1262
+Window Node 1261: n1261
+Window Node 10266: n10266
+Window Node 10268: n10268
+Window Node 974: n974
+Window Node 1111: n1111
+Window Node 9803: n9803
+Window Node 9805: n9805
+Window Node 793: n793
+Window Node 842: n842
+Window Node 9539: n9539
+Window Node 9541: n9541
+Window Node 665: n665
+Window Node 727: n727
+Window Node 9142: n9142
+Window Node 9144: n9144
+Window Node 477: n477
+Window Node 519: n519
+Window Node 8591: n8591
+Window Node 8593: n8593
+Window Node 352: n352
+Window Node 349: n349
+Window Node 7761: n7761
+Window Node 7763: n7763
+Window Node 262: n262
+Window Node 269: n269
+Window Node 7160: n7160
+Window Node 7162: n7162
+Window Node 8168: n8168
+Window Node 8167: n8167
+Window Node 6821: n6821
+Window Node 7155: n7155
+Window Node 7156: n7156
+Window Node 2655: n2655
+Window Node 2797: n2797
+Window Node 3087: n3087
+Window Node 3671: n3671
+Window Node 4101: n4101
+Window Node 4459: n4459
+Window Node 5018: n5018
+Window Node 5500: n5500
+Window Node 5927: n5927
+Window Node 6669: n6669
+Window Node 7116: n7116
+Window Node 7723: n7723
+Window Node 8207: n8207
+Window Node 8613: n8613
+Window Node 8957: n8957
+Window Node 9515: n9515
+Window Node 9999: n9999
+Window Node 10694: n10694
+Window Node 11343: n11343
+Window Node 11587: n11587
+Window Node 11669: n11669
+Window Node 11873: n11873
+Window Node 7372: n7372
+Window Node 11874: n11874
+Window Node 6823: n6823
+Window Node 6633: n6633
+Window Node 11588: n11588
+Window Node 6216: n6216
+Window Node 11344: n11344
+Window Node 4947: n4947
+Window Node 10695: n10695
+Window Node 3809: n3809
+Window Node 3145: n3145
+Window Node 9516: n9516
+Window Node 3432: n3432
+Window Node 8958: n8958
+Window Node 2246: n2246
+Window Node 1892: n1892
+Window Node 8208: n8208
+Window Node 1896: n1896
+Window Node 7724: n7724
+Window Node 1316: n1316
+Window Node 7117: n7117
+Window Node 1215: n1215
+Window Node 6670: n6670
+Window Node 884: n884
+Window Node 5928: n5928
+Window Node 767: n767
+Window Node 5501: n5501
+Window Node 650: n650
+Window Node 5019: n5019
+Window Node 542: n542
+Window Node 441: n441
+Window Node 4106: n4106
+Window Node 629: n629
+Window Node 3672: n3672
+Window Node 2937: n2937
+Window Node 3088: n3088
+Window Node 2798: n2798
+Window Node 2931: n2931
+Window Node 2656: n2656
+Window Node 11671: n11671
+Window Node 11674: n11674
+Window Node 11768: n11768
+Window Node 11611: n11611
+Window Node 11673: n11673
+Window Node 11784: n11784
+Window Node 11772: n11772
+Window Node 11771: n11771
+Window Node 11785: n11785
+Window Node 11526: n11526
+Window Node 11584: n11584
+[Map Mode] MaxDelay: 3325.0 ps. Target VCLK: 2992.5 ps. Bias: 50.0 ps.
+Abc_NtkLogicToNetlist() warning: The network is converted to have simple COs.
+Window partition written to output/subgraph_0.v
+Remainder partition written to output/subgraph_1.v
+Read 734 boundary constraints (Virtual Drivers + Side Loads) from "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/subgraphs/subgraph_0.csv".
+WireLoad = "none"  [1;33mGates =    500[0m (  2.6 %)   [1;32mCap =  4.9 ff[0m ( 14.9 %)   [1;36mArea =      826.28[0m ( 59.8 %)   [1;35mDelay =  3321.44 ps[0m  (  1.8 %)   [1;31mEffort =     7.82[0m            
+WireLoad = "none"  [1;33mGates =    500[0m (  2.6 %)   [1;32mCap =  0.7 ff[0m ( 14.9 %)   [1;36mArea =      826.28[0m ( 59.8 %)   [1;35mDelay =   958.37 ps[0m  (  3.4 %)   [1;31mEffort =     1.87[0m            
+Read 734 boundary constraints (Virtual Drivers + Side Loads) from "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/subgraphs/subgraph_0.csv".
+WireLoad = "none"  [1;33mGates =    800[0m ( 13.6 %)   [1;32mCap =  3.8 ff[0m (  2.5 %)   [1;36mArea =     1109.71[0m ( 86.4 %)   [1;35mDelay =  3348.90 ps[0m  (  1.4 %)   [1;31mEffort =     5.61[0m            
+WireLoad = "none"  [1;33mGates =    800[0m ( 13.6 %)   [1;32mCap =  0.6 ff[0m (  2.5 %)   [1;36mArea =     1109.71[0m ( 86.4 %)   [1;35mDelay =   798.66 ps[0m  (  5.1 %)   [1;31mEffort =     1.69[0m            
+   0 Win:  1. PO:     1. Path:     32. Gate:    3. TFO:    278. A: 1149.14 ( +0.0 %)  D: 475.54 ps ( -3.4 %)  B: 475.54 ps ( -3.4 %)    0.00 sec       1 Win:  1. PO:     2. Path:     41. Gate:    4. TFO:    409. A: 1152.17 ( +0.3 %)  D: 467.90 ps ( -5.0 %)  B: 467.90 ps ( -5.0 %)    0.00 sec       2 Win:  1. PO:     1. Path:     19. Gate:    1. TFO:    158. A: 1152.64 ( +0.3 %)  D: 460.23 ps ( -6.5 %)  B: 460.23 ps ( -6.5 %)    0.00 sec       3 Win:  1. PO:     1. Path:     23. Gate:    2. TFO:    205. A: 1153.10 ( +0.4 %)  D: 447.40 ps ( -9.1 %)  B: 447.40 ps ( -9.1 %)    0.00 sec       4 Win:  1. PO:     1. Path:     21. Gate:    2. TFO:    199. A: 1153.57 ( +0.4 %)  D: 439.40 ps (-10.8 %)  B: 439.40 ps (-10.8 %)    0.00 sec       5 Win:  1. PO:     2. Path:     50. Gate:    5. TFO:    587. A: 1156.60 ( +0.7 %)  D: 431.61 ps (-12.3 %)  B: 431.61 ps (-12.3 %)    0.00 sec       6 Win:  2. PO:     1. Path:     30. Gate:    3. TFO:    283. A: 1158.00 ( +0.8 %)  D: 423.57 ps (-14.0 %)  B: 423.57 ps (-14.0 %)    0.00 sec       7 Win:  1. PO:     1. Path:     23. Gate:    2. TFO:    200. A: 1158.00 ( +0.8 %)  D: 419.03 ps (-14.9 %)  B: 419.03 ps (-14.9 %)    0.00 sec       8 Win:  1. PO:     2. Path:     46. Gate:    4. TFO:    428. A: 1159.40 ( +0.9 %)  D: 415.41 ps (-15.6 %)  B: 415.41 ps (-15.6 %)    0.00 sec       9 Win:  1. PO:     1. Path:     35. Gate:    3. TFO:    507. A: 1161.03 ( +1.1 %)  D: 415.41 ps (-15.6 %)  B: 415.41 ps (-15.6 %)    0.00 sec      10 Win:  1. PO:     1. Path:     22. Gate:    2. TFO:    155. A: 1161.73 ( +1.1 %)  D: 409.22 ps (-16.9 %)  B: 409.22 ps (-16.9 %)    0.00 sec      11 Win:  1. PO:     2. Path:     50. Gate:    5. TFO:    583. A: 1164.53 ( +1.4 %)  D: 408.00 ps (-17.1 %)  B: 408.00 ps (-17.1 %)    0.00 sec      12 Win:  1. PO:     1. Path:     25. Gate:    2. TFO:    218. A: 1165.23 ( +1.4 %)  D: 400.33 ps (-18.7 %)  B: 400.33 ps (-18.7 %)    0.00 sec      13 Win:  2. PO:     4. Path:     92. Gate:    9. TFO:    493. A: 1169.90 ( +1.8 %)  D: 400.33 ps (-18.7 %)  B: 400.33 ps (-18.7 %)    0.00 sec      14 Win:  1. PO:     1. Path:     35. Gate:    3. TFO:    166. A: 1171.30 ( +1.9 %)  D: 394.83 ps (-19.8 %)  B: 394.83 ps (-19.8 %)    0.01 sec      15 Win:  1. PO:     1. Path:     37. Gate:    3. TFO:    220. A: 1173.63 ( +2.2 %)  D: 389.83 ps (-20.8 %)  B: 389.83 ps (-20.8 %)    0.01 sec      16 Win:  1. PO:     1. Path:     37. Gate:    3. TFO:    218. A: 1174.33 ( +2.2 %)  D: 386.89 ps (-21.4 %)  B: 386.89 ps (-21.4 %)    0.01 sec      17 Win:  1. PO:     1. Path:     28. Gate:    2. TFO:    212. A: 1175.96 ( +2.4 %)  D: 391.61 ps (-20.5 %)  B: 386.89 ps (-21.4 %)    0.01 sec      18 Win:  1. PO:     1. Path:     28. Gate:    2. TFO:    150. A: 1176.20 ( +2.4 %)  D: 392.55 ps (-20.3 %)  B: 386.89 ps (-21.4 %)    0.01 sec      19 Win:  1. PO:     1. Path:     26. Gate:    2. TFO:    221. A: 1177.13 ( +2.5 %)  D: 394.93 ps (-19.8 %)  B: 386.89 ps (-21.4 %)    0.01 sec      20 Win:  2. PO:     1. Path:     26. Gate:    2. TFO:    215. A: 1177.60 ( +2.5 %)  D: 390.36 ps (-20.7 %)  B: 386.89 ps (-21.4 %)    0.01 sec      21 Win:  1. PO:     1. Path:     24. Gate:    2. TFO:    341. A: 1178.76 ( +2.6 %)  D: 389.91 ps (-20.8 %)  B: 386.89 ps (-21.4 %)    0.01 sec      22 Win:  1. PO:     1. Path:     21. Gate:    2. TFO:    286. A: 1179.00 ( +2.6 %)  D: 382.44 ps (-22.3 %)  B: 382.44 ps (-22.3 %)    0.01 sec      23 Win:  1. PO:     2. Path:     51. Gate:    5. TFO:    450. A: 1180.63 ( +2.8 %)  D: 381.69 ps (-22.5 %)  B: 381.69 ps (-22.5 %)    0.01 sec      24 Win:  1. PO:     1. Path:     24. Gate:    2. TFO:    160. A: 1180.16 ( +2.7 %)  D: 380.45 ps (-22.7 %)  B: 380.45 ps (-22.7 %)    0.01 sec      25 Win:  1. PO:     1. Path:     20. Gate:    2. TFO:    206. A: 1180.16 ( +2.7 %)  D: 380.01 ps (-22.8 %)  B: 380.01 ps (-22.8 %)    0.01 sec      26 Win:  2. PO:     1. Path:     25. Gate:    1. TFO:     24. A: 1180.40 ( +2.7 %)  D: 380.01 ps (-22.8 %)  B: 380.01 ps (-22.8 %)    0.01 sec      27 Win:  4. PO:     3. Path:     65. Gate:    6. TFO:    507. A: 1182.96 ( +3.0 %)  D: 380.49 ps (-22.7 %)  B: 380.01 ps (-22.8 %)    0.01 sec      28 Win:  1. PO:     1. Path:     23. Gate:    1. TFO:    206. A: 1182.73 ( +2.9 %)  D: 380.33 ps (-22.8 %)  B: 380.01 ps (-22.8 %)    0.01 sec      29 Win:  1. PO:     1. Path:     24. Gate:    1. TFO:    144. A: 1182.26 ( +2.9 %)  D: 381.15 ps (-22.6 %)  B: 380.01 ps (-22.8 %)    0.01 sec      30 Win:  2. PO:     1. Path:     26. Gate:    1. TFO:     97. A: 1182.73 ( +2.9 %)  D: 381.15 ps (-22.6 %)  B: 380.01 ps (-22.8 %)    0.01 sec      31 Win:  4. PO:     1. Path:     40. Gate:    4. TFO:    216. A: 1183.20 ( +3.0 %)  D: 380.97 ps (-22.6 %)  B: 380.01 ps (-22.8 %)    0.01 sec      32 Win:  1. PO:     1. Path:     23. Gate:    1. TFO:    187. A: 1182.26 ( +2.9 %)  D: 380.45 ps (-22.7 %)  B: 380.01 ps (-22.8 %)    0.01 sec      33 Win:  4. PO:     1. Path:     44. Gate:    4. TFO:    158. A: 1184.13 ( +3.1 %)  D: 380.45 ps (-22.7 %)  B: 380.01 ps (-22.8 %)    0.01 sec      34 Win:  4. PO:     1. Path:     38. Gate:    3. TFO:    179. A: 1186.69 ( +3.3 %)  D: 380.45 ps (-22.7 %)  B: 380.01 ps (-22.8 %)    0.01 sec      35 Win:  4. PO:     1. Path:     36. Gate:    1. TFO:     84. A: 1186.93 ( +3.3 %)  D: 380.45 ps (-22.7 %)  B: 380.01 ps (-22.8 %)    0.01 sec      36 Win:  4. PO:     1. Path:     36. Gate:    1. TFO:     45. A: 1187.39 ( +3.4 %)  D: 380.45 ps (-22.7 %)  B: 380.01 ps (-22.8 %)    0.01 sec      37 Win:  8. PO:     4. Path:     98. Gate:    9. TFO:    412. A: 1188.56 ( +3.5 %)  D: 380.45 ps (-22.7 %)  B: 380.01 ps (-22.8 %)    0.01 sec      38 Win:  4. PO:     1. Path:     28. Gate:    1. TFO:    178. A: 1187.16 ( +3.3 %)  D: 394.69 ps (-19.8 %)  B: 380.01 ps (-22.8 %)    0.01 sec      39 Win:  1. PO:     1. Path:     21. Gate:    2. TFO:    276. A: 1188.33 ( +3.4 %)  D: 391.76 ps (-20.4 %)  B: 380.01 ps (-22.8 %)    0.01 sec      40 Win:  1. PO:     1. Path:     24. Gate:    2. TFO:    211. A: 1189.03 ( +3.5 %)  D: 390.44 ps (-20.7 %)  B: 380.01 ps (-22.8 %)    0.01 sec      41 Win:  2. PO:     1. Path:     25. Gate:    1. TFO:    143. A: 1189.49 ( +3.5 %)  D: 388.50 ps (-21.1 %)  B: 380.01 ps (-22.8 %)    0.01 sec      42 Win:  8. PO:     2. Path:     57. Gate:    5. TFO:    161. A: 1188.33 ( +3.4 %)  D: 388.91 ps (-21.0 %)  B: 380.01 ps (-22.8 %)    0.01 sec      43 Win:  1. PO:     1. Path:     24. Gate:    1. TFO:    177. A: 1189.73 ( +3.6 %)  D: 384.99 ps (-21.8 %)  B: 380.01 ps (-22.8 %)    0.01 sec      44 Win:  1. PO:     1. Path:     20. Gate:    1. TFO:    159. A: 1190.66 ( +3.6 %)  D: 383.32 ps (-22.2 %)  B: 380.01 ps (-22.8 %)    0.01 sec      45 Win:  1. PO:     1. Path:     24. Gate:    2. TFO:    102. A: 1190.43 ( +3.6 %)  D: 382.48 ps (-22.3 %)  B: 380.01 ps (-22.8 %)    0.01 sec      46 Win:  4. PO:     1. Path:     40. Gate:    1. TFO:     88. A: 1189.73 ( +3.6 %)  D: 382.48 ps (-22.3 %)  B: 380.01 ps (-22.8 %)    0.01 sec      47 Win:  4. PO:     1. Path:     40. Gate:    1. TFO:     70. A: 1189.03 ( +3.5 %)  D: 382.48 ps (-22.3 %)  B: 380.01 ps (-22.8 %)    0.01 sec      48 Win:  2. PO:     1. Path:     28. Gate:    1. TFO:    177. A: 1187.63 ( +3.4 %)  D: 397.79 ps (-19.2 %)  B: 380.01 ps (-22.8 %)    0.01 sec      49 Win:  8. PO:     2. Path:     53. Gate:    5. TFO:    176. A: 1186.23 ( +3.2 %)  D: 394.41 ps (-19.9 %)  B: 380.01 ps (-22.8 %)    0.01 sec      50 Win:  1. PO:     1. Path:     32. Gate:    3. TFO:    152. A: 1186.46 ( +3.3 %)  D: 389.73 ps (-20.9 %)  B: 380.01 ps (-22.8 %)    0.01 sec      51 Win:  1. PO:     1. Path:     32. Gate:    1. TFO:     72. A: 1185.99 ( +3.2 %)  D: 390.47 ps (-20.7 %)  B: 380.01 ps (-22.8 %)    0.01 sec      52 Win:  8. PO:     2. Path:     67. Gate:    2. TFO:     31. A: 1188.33 ( +3.4 %)  D: 390.47 ps (-20.7 %)  B: 380.01 ps (-22.8 %)    0.01 sec      53 Win:  1. PO:     1. Path:     30. Gate:    1. TFO:    175. A: 1189.73 ( +3.6 %)  D: 384.93 ps (-21.8 %)  B: 380.01 ps (-22.8 %)    0.02 sec      54 Win:  1. PO:     1. Path:     20. Gate:    1. TFO:    159. A: 1190.66 ( +3.6 %)  D: 383.25 ps (-22.2 %)  B: 380.01 ps (-22.8 %)    0.02 sec      55 Win:  2. PO:     1. Path:     34. Gate:    3. TFO:    150. A: 1190.43 ( +3.6 %)  D: 382.29 ps (-22.4 %)  B: 380.01 ps (-22.8 %)    0.02 sec      56 Win:  4. PO:     1. Path:     38. Gate:    1. TFO:    147. A: 1190.89 ( +3.7 %)  D: 380.81 ps (-22.7 %)  B: 380.01 ps (-22.8 %)    0.02 sec      57 Win:  4. PO:     1. Path:     39. Gate:    1. TFO:    132. A: 1190.89 ( +3.7 %)  D: 381.14 ps (-22.6 %)  B: 380.01 ps (-22.8 %)    0.02 sec      58 Win:  8. PO:     2. Path:     71. Gate:    7. TFO:    560. A: 1192.29 ( +3.8 %)  D: 381.14 ps (-22.6 %)  B: 380.01 ps (-22.8 %)    0.02 sec      59 Win:  1. PO:     1. Path:     27. Gate:    1. TFO:    159. A: 1191.36 ( +3.7 %)  D: 382.75 ps (-22.3 %)  B: 380.01 ps (-22.8 %)    0.02 sec      60 Win:  1. PO:     1. Path:     20. Gate:    2. TFO:    147. A: 1190.66 ( +3.6 %)  D: 382.80 ps (-22.3 %)  B: 380.01 ps (-22.8 %)    0.02 sec      61 Win:  2. PO:     1. Path:     28. Gate:    1. TFO:    143. A: 1190.43 ( +3.6 %)  D: 379.93 ps (-22.8 %)  B: 379.93 ps (-22.8 %)    0.02 sec      62 Win:  2. PO:     1. Path:     36. Gate:    1. TFO:     47. A: 1191.36 ( +3.7 %)  D: 379.93 ps (-22.8 %)  B: 379.93 ps (-22.8 %)    0.02 sec      63 Win:  2. PO:     1. Path:     36. Gate:    2. TFO:    192. A: 1190.66 ( +3.6 %)  D: 392.11 ps (-20.4 %)  B: 379.93 ps (-22.8 %)    0.02 sec      64 Win:  1. PO:     1. Path:     24. Gate:    1. TFO:    146. A: 1191.13 ( +3.7 %)  D: 391.29 ps (-20.5 %)  B: 379.93 ps (-22.8 %)    0.02 sec      65 Win:  4. PO:     1. Path:     40. Gate:    3. TFO:    162. A: 1192.29 ( +3.8 %)  D: 390.68 ps (-20.7 %)  B: 379.93 ps (-22.8 %)    0.02 sec      66 Win:  1. PO:     1. Path:     24. Gate:    1. TFO:    146. A: 1192.53 ( +3.8 %)  D: 388.49 ps (-21.1 %)  B: 379.93 ps (-22.8 %)    0.02 sec      67 Win:  8. PO:     2. Path:     48. Gate:    2. TFO:    148. A: 1191.13 ( +3.7 %)  D: 388.92 ps (-21.0 %)  B: 379.93 ps (-22.8 %)    0.02 sec      68 Win:  1. PO:     1. Path:     24. Gate:    1. TFO:    177. A: 1192.53 ( +3.8 %)  D: 384.83 ps (-21.8 %)  B: 379.93 ps (-22.8 %)    0.02 sec      69 Win:  2. PO:     1. Path:     24. Gate:    1. TFO:     81. A: 1192.06 ( +3.8 %)  D: 384.83 ps (-21.8 %)  B: 379.93 ps (-22.8 %)    0.02 sec      70 Win:  1. PO:     1. Path:     20. Gate:    1. TFO:    159. A: 1192.99 ( +3.8 %)  D: 383.15 ps (-22.2 %)  B: 379.93 ps (-22.8 %)    0.02 sec      71 Win:  1. PO:     1. Path:     25. Gate:    1. TFO:     80. A: 1193.23 ( +3.9 %)  D: 382.31 ps (-22.4 %)  B: 379.93 ps (-22.8 %)    0.02 sec      72 Win:  4. PO:     1. Path:     38. Gate:    2. TFO:    163. A: 1193.46 ( +3.9 %)  D: 380.82 ps (-22.7 %)  B: 379.93 ps (-22.8 %)    0.02 sec      73 Win:  4. PO:     1. Path:     39. Gate:    1. TFO:    132. A: 1193.46 ( +3.9 %)  D: 381.15 ps (-22.6 %)  B: 379.93 ps (-22.8 %)    0.02 sec      74 Win:  1. PO:     1. Path:     27. Gate:    1. TFO:    130. A: 1193.93 ( +3.9 %)  D: 381.15 ps (-22.6 %)  B: 379.93 ps (-22.8 %)    0.02 sec      75 Win:  1. PO:     1. Path:     25. Gate:    1. TFO:    159. A: 1192.99 ( +3.8 %)  D: 382.75 ps (-22.3 %)  B: 379.93 ps (-22.8 %)    0.02 sec      76 Win:  2. PO:     1. Path:     25. Gate:    2. TFO:    132. A: 1192.29 ( +3.8 %)  D: 382.75 ps (-22.3 %)  B: 379.93 ps (-22.8 %)    0.02 sec      77 Win:  4. PO:     1. Path:     39. Gate:    2. TFO:     86. A: 1193.93 ( +3.9 %)  D: 382.75 ps (-22.3 %)  B: 379.93 ps (-22.8 %)    0.02 sec      78 Win:  8. PO:     2. Path:     50. Gate:    3. TFO:    147. A: 1194.16 ( +3.9 %)  D: 382.44 ps (-22.3 %)  B: 379.93 ps (-22.8 %)    0.02 sec      79 Win:  2. PO:     1. Path:     25. Gate:    1. TFO:    129. A: 1193.69 ( +3.9 %)  D: 382.44 ps (-22.3 %)  B: 379.93 ps (-22.8 %)    0.02 sec      80 Win:  1. PO:     1. Path:     20. Gate:    1. TFO:    165. A: 1194.63 ( +4.0 %)  D: 383.83 ps (-22.1 %)  B: 379.93 ps (-22.8 %)    0.02 sec      81 Win:  1. PO:     1. Path:     27. Gate:    2. TFO:    177. A: 1193.69 ( +3.9 %)  D: 394.18 ps (-20.0 %)  B: 379.93 ps (-22.8 %)    0.02 sec      82 Win:  8. PO:     2. Path:     52. Gate:    2. TFO:     80. A: 1192.99 ( +3.8 %)  D: 394.18 ps (-20.0 %)  B: 379.93 ps (-22.8 %)    0.02 sec      83 Win:  8. PO:     2. Path:     51. Gate:    3. TFO:    149. A: 1193.23 ( +3.9 %)  D: 394.52 ps (-19.9 %)  B: 379.93 ps (-22.8 %)    0.02 sec      84 Win:  1. PO:     1. Path:     24. Gate:    1. TFO:    145. A: 1193.69 ( +3.9 %)  D: 392.45 ps (-20.3 %)  B: 379.93 ps (-22.8 %)    0.02 sec      85 Win:  4. PO:     1. Path:     39. Gate:    2. TFO:    173. A: 1192.06 ( +3.8 %)  D: 388.92 ps (-21.0 %)  B: 379.93 ps (-22.8 %)    0.02 sec      86 Win:  1. PO:     1. Path:     24. Gate:    1. TFO:    177. A: 1193.46 ( +3.9 %)  D: 384.99 ps (-21.8 %)  B: 379.93 ps (-22.8 %)    0.02 sec      87 Win:  1. PO:     1. Path:     20. Gate:    1. TFO:    143. A: 1192.99 ( +3.8 %)  D: 384.05 ps (-22.0 %)  B: 379.93 ps (-22.8 %)    0.02 sec      88 Win:  4. PO:     1. Path:     35. Gate:    2. TFO:    155. A: 1192.76 ( +3.8 %)  D: 382.80 ps (-22.3 %)  B: 379.93 ps (-22.8 %)    0.02 sec      89 Win:  2. PO:     1. Path:     25. Gate:    1. TFO:    129. A: 1192.29 ( +3.8 %)  D: 382.80 ps (-22.3 %)  B: 379.93 ps (-22.8 %)    0.02 sec      90 Win:  2. PO:     1. Path:     28. Gate:    1. TFO:    143. A: 1192.06 ( +3.8 %)  D: 379.92 ps (-22.8 %)  B: 379.92 ps (-22.8 %)    0.02 sec      91 Win:  2. PO:     1. Path:     28. Gate:    1. TFO:    176. A: 1190.66 ( +3.6 %)  D: 392.17 ps (-20.4 %)  B: 379.92 ps (-22.8 %)    0.02 sec      92 Win:  4. PO:     1. Path:     38. Gate:    2. TFO:    185. A: 1190.43 ( +3.6 %)  D: 390.70 ps (-20.7 %)  B: 379.92 ps (-22.8 %)    0.02 sec      93 Win:  4. PO:     1. Path:     38. Gate:    1. TFO:    134. A: 1191.13 ( +3.7 %)  D: 390.62 ps (-20.7 %)  B: 379.92 ps (-22.8 %)    0.02 sec      94 Win:  8. PO:     2. Path:     48. Gate:    1. TFO:     84. A: 1191.83 ( +3.7 %)  D: 390.62 ps (-20.7 %)  B: 379.92 ps (-22.8 %)    0.02 sec      95 Win:  1. PO:     1. Path:     24. Gate:    1. TFO:    143. A: 1192.06 ( +3.8 %)  D: 391.25 ps (-20.5 %)  B: 379.92 ps (-22.8 %)    0.03 sec      96 Win:  1. PO:     1. Path:     24. Gate:    2. TFO:    152. A: 1193.93 ( +3.9 %)  D: 389.56 ps (-20.9 %)  B: 379.92 ps (-22.8 %)    0.03 sec      97 Win:  2. PO:     1. Path:     24. Gate:    1. TFO:    156. A: 1194.63 ( +4.0 %)  D: 382.75 ps (-22.3 %)  B: 379.92 ps (-22.8 %)    0.03 sec      98 Win:  1. PO:     1. Path:     20. Gate:    1. TFO:    165. A: 1195.56 ( +4.1 %)  D: 382.44 ps (-22.3 %)  B: 379.92 ps (-22.8 %)    0.03 sec      99 Win:  1. PO:     1. Path:     27. Gate:    1. TFO:    148. A: 1196.03 ( +4.1 %)  D: 382.02 ps (-22.4 %)  B: 379.92 ps (-22.8 %)    0.03 sec     100 Win:  1. PO:     1. Path:     24. Gate:    1. TFO:     80. A: 1196.26 ( +4.1 %)  D: 381.12 ps (-22.6 %)  B: 379.92 ps (-22.8 %)    0.03 sec     101 Win:  1. PO:     1. Path:     25. Gate:    1. TFO:    130. A: 1195.79 ( +4.1 %)  D: 381.12 ps (-22.6 %)  B: 379.92 ps (-22.8 %)    0.03 sec     102 Win:  8. PO:     2. Path:     65. Gate:    6. TFO:    438. A: 1196.96 ( +4.2 %)  D: 381.46 ps (-22.5 %)  B: 379.92 ps (-22.8 %)    0.03 sec     103 Win:  1. PO:     1. Path:     27. Gate:    1. TFO:    159. A: 1196.03 ( +4.1 %)  D: 383.12 ps (-22.2 %)  B: 379.92 ps (-22.8 %)    0.03 sec     104 Win:  2. PO:     1. Path:     26. Gate:    1. TFO:    143. A: 1195.56 ( +4.1 %)  D: 382.20 ps (-22.4 %)  B: 379.92 ps (-22.8 %)    0.03 sec     105 Win:  1. PO:     1. Path:     23. Gate:    2. TFO:    148. A: 1195.09 ( +4.0 %)  D: 380.24 ps (-22.8 %)  B: 379.92 ps (-22.8 %)    0.03 sec     106 Win:  2. PO:     1. Path:     28. Gate:    1. TFO:    176. A: 1193.69 ( +3.9 %)  D: 392.49 ps (-20.3 %)  B: 379.92 ps (-22.8 %)    0.03 sec     107 Win:  1. PO:     1. Path:     24. Gate:    1. TFO:    146. A: 1194.16 ( +3.9 %)  D: 391.67 ps (-20.5 %)  B: 379.92 ps (-22.8 %)    0.03 sec     108 Win:  4. PO:     1. Path:     38. Gate:    2. TFO:    184. A: 1194.86 ( +4.0 %)  D: 390.12 ps (-20.8 %)  B: 379.92 ps (-22.8 %)    0.03 sec     109 Win: 16. PO:     7. Path:    170. Gate:   17. TFO:    826. A: 1196.49 ( +4.1 %)  D: 390.97 ps (-20.6 %)  B: 379.92 ps (-22.8 %)    0.03 sec     110 Win:  1. PO:     1. Path:     22. Gate:    1. TFO:    152. A: 1196.73 ( +4.2 %)  D: 389.98 ps (-20.8 %)  B: 379.92 ps (-22.8 %)    0.03 sec     111 Win:  2. PO:     1. Path:     24. Gate:    1. TFO:    154. A: 1198.13 ( +4.3 %)  D: 390.04 ps (-20.8 %)  B: 379.92 ps (-22.8 %)    0.03 sec     112 Win:  2. PO:     1. Path:     24. Gate:    1. TFO:    136. A: 1197.66 ( +4.2 %)  D: 390.04 ps (-20.8 %)  B: 379.92 ps (-22.8 %)    0.03 sec     113 Win:  1. PO:     1. Path:     20. Gate:    1. TFO:    161. A: 1198.36 ( +4.3 %)  D: 383.21 ps (-22.2 %)  B: 379.92 ps (-22.8 %)    0.03 sec     114 Win:  1. PO:     1. Path:     20. Gate:    2. TFO:    179. A: 1199.76 ( +4.4 %)  D: 384.82 ps (-21.9 %)  B: 379.92 ps (-22.8 %)    0.03 sec     115 Win:  1. PO:     1. Path:     24. Gate:    1. TFO:    148. A: 1200.22 ( +4.5 %)  D: 382.58 ps (-22.3 %)  B: 379.92 ps (-22.8 %)    0.03 sec     116 Win:  1. PO:     1. Path:     25. Gate:    1. TFO:    169. A: 1198.83 ( +4.3 %)  D: 394.90 ps (-19.8 %)  B: 379.92 ps (-22.8 %)    0.03 sec     117 Win:  1. PO:     1. Path:     22. Gate:    1. TFO:    151. A: 1199.29 ( +4.4 %)  D: 392.84 ps (-20.2 %)  B: 379.92 ps (-22.8 %)    0.03 sec     118 Win:  4. PO:     1. Path:     38. Gate:    1. TFO:     57. A: 1199.29 ( +4.4 %)  D: 392.84 ps (-20.2 %)  B: 379.92 ps (-22.8 %)    0.03 sec     119 Win:  8. PO:     2. Path:     48. Gate:    3. TFO:    170. A: 1196.49 ( +4.1 %)  D: 389.62 ps (-20.9 %)  B: 379.92 ps (-22.8 %)    0.03 sec     120 Win:  8. PO:     2. Path:     48. Gate:    1. TFO:     62. A: 1195.79 ( +4.1 %)  D: 389.62 ps (-20.9 %)  B: 379.92 ps (-22.8 %)    0.03 sec     121 Win:  1. PO:     1. Path:     22. Gate:    1. TFO:    177. A: 1197.19 ( +4.2 %)  D: 385.25 ps (-21.8 %)  B: 379.92 ps (-22.8 %)    0.03 sec     122 Win:  1. PO:     1. Path:     20. Gate:    1. TFO:    150. A: 1196.73 ( +4.2 %)  D: 384.21 ps (-22.0 %)  B: 379.92 ps (-22.8 %)    0.03 sec     123 Win:  2. PO:     1. Path:     25. Gate:    1. TFO:    136. A: 1196.26 ( +4.1 %)  D: 384.21 ps (-22.0 %)  B: 379.92 ps (-22.8 %)    0.03 sec     124 Win:  1. PO:     1. Path:     20. Gate:    1. TFO:    165. A: 1197.19 ( +4.2 %)  D: 385.53 ps (-21.7 %)  B: 379.92 ps (-22.8 %)    0.03 sec     125 Win:  4. PO:     1. Path:     40. Gate:    2. TFO:    139. A: 1196.49 ( +4.1 %)  D: 385.53 ps (-21.7 %)  B: 379.92 ps (-22.8 %)    0.03 sec     126 Win:  1. PO:     1. Path:     25. Gate:    1. TFO:    177. A: 1195.09 ( +4.0 %)  D: 399.47 ps (-18.9 %)  B: 379.92 ps (-22.8 %)    0.03 sec     127 Win:  1. PO:     1. Path:     22. Gate:    1. TFO:    149. A: 1195.56 ( +4.1 %)  D: 395.25 ps (-19.7 %)  B: 379.92 ps (-22.8 %)    0.03 sec     128 Win:  1. PO:     1. Path:     22. Gate:    1. TFO:    151. A: 1196.03 ( +4.1 %)  D: 393.20 ps (-20.1 %)  B: 379.92 ps (-22.8 %)    0.03 sec     129 Win:  4. PO:     1. Path:     39. Gate:    1. TFO:    165. A: 1195.09 ( +4.0 %)  D: 389.63 ps (-20.9 %)  B: 379.92 ps (-22.8 %)    0.03 sec     130 Win: 16. PO:     7. Path:    136. Gate:   13. TFO:    726. A: 1201.39 ( +4.6 %)  D: 389.93 ps (-20.8 %)  B: 379.92 ps (-22.8 %)    0.04 sec     131 Win:  1. PO:     1. Path:     22. Gate:    1. TFO:    178. A: 1202.79 ( +4.7 %)  D: 385.77 ps (-21.7 %)  B: 379.92 ps (-22.8 %)    0.04 sec     132 Win:  2. PO:     1. Path:     23. Gate:    1. TFO:    154. A: 1202.32 ( +4.6 %)  D: 384.82 ps (-21.9 %)  B: 379.92 ps (-22.8 %)    0.04 sec     133 Win:  2. PO:     1. Path:     24. Gate:    1. TFO:     89. A: 1201.86 ( +4.6 %)  D: 384.82 ps (-21.9 %)  B: 379.92 ps (-22.8 %)    0.04 sec     134 Win:  1. PO:     1. Path:     20. Gate:    1. TFO:    165. A: 1202.79 ( +4.7 %)  D: 385.84 ps (-21.6 %)  B: 379.92 ps (-22.8 %)    0.04 sec     135 Win:  1. PO:     1. Path:     25. Gate:    1. TFO:    201. A: 1203.26 ( +4.7 %)  D: 385.55 ps (-21.7 %)  B: 379.92 ps (-22.8 %)    0.04 sec     136 Win:  1. PO:     1. Path:     25. Gate:    1. TFO:    178. A: 1201.86 ( +4.6 %)  D: 399.48 ps (-18.9 %)  B: 379.92 ps (-22.8 %)    0.04 sec     137 Win:  1. PO:     1. Path:     22. Gate:    1. TFO:    165. A: 1202.32 ( +4.6 %)  D: 395.26 ps (-19.7 %)  B: 379.92 ps (-22.8 %)    0.04 sec     138 Win:  1. PO:     1. Path:     22. Gate:    1. TFO:    152. A: 1202.79 ( +4.7 %)  D: 393.21 ps (-20.1 %)  B: 379.92 ps (-22.8 %)    0.04 sec     139 Win:  4. PO:     1. Path:     38. Gate:    1. TFO:    194. A: 1202.32 ( +4.6 %)  D: 392.60 ps (-20.3 %)  B: 379.92 ps (-22.8 %)    0.04 sec     140 Win:  8. PO:     2. Path:     48. Gate:    1. TFO:    165. A: 1201.39 ( +4.6 %)  D: 389.03 ps (-21.0 %)  B: 379.92 ps (-22.8 %)    0.04 sec     141 Win:  1. PO:     1. Path:     22. Gate:    1. TFO:    178. A: 1202.79 ( +4.7 %)  D: 384.87 ps (-21.8 %)  B: 379.92 ps (-22.8 %)    0.04 sec                                                                                                                                                          0 : Try =   829  Over =   577  Fail =   199  Win =    53  A: 1165.93 ( -2.2 %)  D: 378.61 ps ( -0.3 %)      0.00 sec        1 : Try =   577  Over =   385  Fail =   169  Win =    23  A: 1154.74 ( -3.1 %)  D: 378.61 ps ( -0.3 %)      0.00 sec        2 : Try =   385  Over =   278  Fail =    87  Win =    20  A: 1146.81 ( -3.8 %)  D: 378.82 ps ( -0.3 %)      0.00 sec        3 : Try =   278  Over =   213  Fail =    47  Win =    18  A: 1139.34 ( -4.4 %)  D: 378.82 ps ( -0.3 %)      0.00 sec        4 : Try =   213  Over =   141  Fail =    58  Win =    14  A: 1134.21 ( -4.9 %)  D: 377.76 ps ( -0.6 %)      0.01 sec        5 : Try =   141  Over =   107  Fail =    24  Win =    10  A: 1130.24 ( -5.2 %)  D: 378.12 ps ( -0.5 %)      0.01 sec        6 : Try =   107  Over =    66  Fail =    34  Win =     7  A: 1127.91 ( -5.4 %)  D: 378.12 ps ( -0.5 %)      0.01 sec        7 : Try =    66  Over =    45  Fail =    13  Win =     8  A: 1125.11 ( -5.6 %)  D: 378.12 ps ( -0.5 %)      0.01 sec        8 : Try =    45  Over =    35  Fail =     4  Win =     6  A: 1122.78 ( -5.8 %)  D: 378.12 ps ( -0.5 %)      0.01 sec        9 : Try =    35  Over =    28  Fail =     1  Win =     6  A: 1120.91 ( -6.0 %)  D: 378.12 ps ( -0.5 %)      0.01 sec       10 : Try =    28  Over =    22  Fail =     0  Win =     6  A: 1119.05 ( -6.1 %)  D: 378.12 ps ( -0.5 %)      0.01 sec       11 : Try =    22  Over =    17  Fail =     1  Win =     4  A: 1117.65 ( -6.2 %)  D: 378.12 ps ( -0.5 %)      0.01 sec       12 : Try =    17  Over =    13  Fail =     0  Win =     4  A: 1116.25 ( -6.4 %)  D: 378.12 ps ( -0.5 %)      0.01 sec       13 : Try =    13  Over =     8  Fail =     2  Win =     3  A: 1115.55 ( -6.4 %)  D: 378.12 ps ( -0.5 %)      0.01 sec       14 : Try =     8  Over =     4  Fail =     3  Win =     1  A: 1115.31 ( -6.4 %)  D: 378.12 ps ( -0.5 %)      0.01 sec       15 : Try =     4  Over =     2  Fail =     0  Win =     2  A: 1114.85 ( -6.5 %)  D: 378.12 ps ( -0.5 %)      0.01 sec       16 : Try =     2  Over =     1  Fail =     0  Win =     1  A: 1114.61 ( -6.5 %)  D: 378.12 ps ( -0.5 %)      0.01 sec       17 : Try =     1  Over =     0  Fail =     1  Win =     0  A: 1114.61 ( -6.5 %)  D: 378.13 ps ( -0.5 %)      0.01 sec        0 : Try =   829  Over =   253  Fail =   567  Win =     9  A: 1110.88 ( -6.8 %)  D: 378.13 ps ( -0.5 %)      0.01 sec        1 : Try =   253  Over =    87  Fail =   160  Win =     6  A: 1108.55 ( -7.0 %)  D: 378.70 ps ( -0.3 %)      0.01 sec        2 : Try =    87  Over =    28  Fail =    57  Win =     2  A: 1107.85 ( -7.1 %)  D: 378.70 ps ( -0.3 %)      0.01 sec        3 : Try =    28  Over =    16  Fail =    10  Win =     2  A: 1107.38 ( -7.1 %)  D: 378.70 ps ( -0.3 %)      0.01 sec        4 : Try =    16  Over =    11  Fail =     4  Win =     1  A: 1107.15 ( -7.1 %)  D: 378.70 ps ( -0.3 %)      0.01 sec        5 : Try =    11  Over =     0  Fail =    11  Win =     0  A: 1107.15 ( -7.1 %)  D: 378.70 ps ( -0.3 %)      0.01 sec        0 : Try =   829  Over =   102  Fail =   721  Win =     6  A: 1105.28 ( -7.3 %)  D: 378.70 ps ( -0.3 %)      0.01 sec        1 : Try =   102  Over =    25  Fail =    74  Win =     3  A: 1104.58 ( -7.3 %)  D: 378.70 ps ( -0.3 %)      0.01 sec        2 : Try =    25  Over =    12  Fail =    12  Win =     1  A: 1104.35 ( -7.4 %)  D: 378.70 ps ( -0.3 %)      0.01 sec        3 : Try =    12  Over =     0  Fail =    12  Win =     0  A: 1104.35 ( -7.4 %)  D: 378.70 ps ( -0.3 %)      0.01 sec        0 : Try =   829  Over =    80  Fail =   745  Win =     4  A: 1103.41 ( -7.4 %)  D: 378.70 ps ( -0.3 %)      0.02 sec        1 : Try =    80  Over =     4  Fail =    75  Win =     1  A: 1103.18 ( -7.5 %)  D: 378.70 ps ( -0.3 %)      0.02 sec        2 : Try =     4  Over =     3  Fail =     0  Win =     1  A: 1102.95 ( -7.5 %)  D: 378.70 ps ( -0.3 %)      0.02 sec        3 : Try =     3  Over =     0  Fail =     3  Win =     0  A: 1102.95 ( -7.5 %)  D: 378.70 ps ( -0.3 %)      0.02 sec        0 : Try =   829  Over =    61  Fail =   765  Win =     3  A: 1102.25 ( -7.5 %)  D: 378.70 ps ( -0.3 %)      0.02 sec        1 : Try =    61  Over =     4  Fail =    56  Win =     1  A: 1102.01 ( -7.6 %)  D: 378.70 ps ( -0.3 %)      0.02 sec        2 : Try =     4  Over =     0  Fail =     4  Win =     0  A: 1102.01 ( -7.6 %)  D: 378.70 ps ( -0.3 %)      0.02 sec                                                                                                                                                      Read 734 boundary constraints (Virtual Drivers + Side Loads) from "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/subgraphs/subgraph_0.csv".
+WireLoad = "none"  [1;33mGates =    829[0m ( 16.6 %)   [1;32mCap =  3.7 ff[0m (  7.9 %)   [1;36mArea =     1102.01[0m ( 76.6 %)   [1;35mDelay =  3314.16 ps[0m  (  1.3 %)   [1;31mEffort =     5.74[0m            
+Path  0 --     406 : boundary_n11944        0    2 pi/po                  A =   0.00  Df =3021.8  -45.6 ps  S =  19.3 ps  Cin =  0.0 ff  Cout =   1.5 ff  Cmax =   0.0 ff  G =    0  D =3021.8408 ps  Dep =292.3183 ps  Dep+D =3314.1592 ps
+Path  1 --    1528 : n1528                  5    2 OAI311xp33_ASAP7_75t_R A =   1.63  Dr =3050.3  -54.1 ps  S =  43.4 ps  Cin =  0.4 ff  Cout =   0.6 ff  Cmax =  11.5 ff  G =  161  D =3050.2837 ps  Dep =263.8754 ps  Dep+D =3314.1592 ps
+Path  2 --    1538 : n1538                  3    1 NAND3xp33_ASAP7_75t_R  A =   1.17  Df =3072.4  -55.3 ps  S =  26.4 ps  Cin =  0.3 ff  Cout =   0.7 ff  Cmax =  11.5 ff  G =  201  D =3072.3621 ps  Dep =241.7969 ps  Dep+D =3314.1589 ps
+Path  3 --     724 : boundary_n12510        1    0 pi/po                  A =   0.00  Df =3072.4  -55.3 ps  S =   0.0 ps  Cin =  0.0 ff  Cout =   0.7 ff  Cmax =   0.0 ff  G =    0  D =3072.3621 ps  Dep =241.7969 ps  Dep+D =3314.1589 ps
+
+=== Critical Path Optimization Potential ===
+Cells analyzed:        1 (single-drive: 1, multi-drive: 1)
+Min drive average:     0.00
+Max drive average:     2.00
+Cur drive average:     0.00
+Upsize potential:      100.0%
+Load utilization:      5.8%
+Average slew:          26.4 ps
+Drive diversity:       2.00
+Optimization score:    100.0/100
+=============================================
+
+--------------------------------------------------------------------------
+Summary Stats:
+  Avg Gain (Effort):      1.82  (Target ~4.0, <1.0 means underloaded)
+  Max Fanout:             2
+
+Gain Distribution (Why Upsize fails?):
+  [Underloaded] (h < 0.8): 0 cells  <-- These limit Upsize!
+  [Healthy]     (0.8-4.0): 2 cells
+  [Overloaded]  (h > 4.0): 0 cells  <-- These need Upsize
+  [Healthy Ratio]: 100.00%
+=============================================
+
+Start-point = boundary_n11944.  End-point = boundary_n12510.
+WireLoad = "none"  [1;33mGates =    829[0m ( 16.6 %)   [1;32mCap =  0.6 ff[0m (  7.9 %)   [1;36mArea =     1102.01[0m ( 76.6 %)   [1;35mDelay =   378.70 ps[0m  (  3.0 %)   [1;31mEffort =     1.95[0m            
+Merging netlists:
+  /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/subgraphs/subgraph_0.v
+  /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works/EPFL/multiplier/subgraphs/subgraph_1.v
+Finished reading netlists.
+Merging the two netlists...
+WireLoad = "none"  [1;33mGates =  13281[0m (  4.2 %)   [1;32mCap =  1.1 ff[0m ( 15.0 %)   [1;36mArea =    20980.50[0m ( 58.1 %)   [1;35mDelay =  3282.56 ps[0m  (  1.0 %)   [1;31mEffort =     2.64[0m            
+Path  0 --      12 : pi035                  0   58 pi/po                  A =   0.00  Dr =   0.0   -0.0 ps  S =   0.0 ps  Cin =  0.0 ff  Cout =  37.4 ff  Cmax =   0.0 ff  G =    0  D =0.0000 ps  Dep =3282.5601 ps  Dep+D =3282.5601 ps
+
+=== BUFFER TREE ANALYSIS (Node 2541) ===
+  2541: INVx1_ASAP7_75t_R (fanout=29) delay=   107 ps
+└──  11922: INVxp33_ASAP7_75t_R (fanout= 2) delay=   131 ps
+=== END BUFFER TREE ===
+
+Path  1 --    2541 : n2541                  1   29 INVx1_ASAP7_75t_R      A =   0.70  Dr = 107.0  -25.6 ps  S = 232.6 ps  Cin =  0.4 ff  Cout =  16.5 ff  Cmax =  46.1 ff  G = 4138  D =107.0419 ps  Dep =3175.5181 ps  Dep+D =3282.5601 ps
+Path  2 --    2542 : n2542                  4    4 NAND4xp25_ASAP7_75t_R  A =   1.40  Df = 161.2  -21.2 ps  S =  73.7 ps  Cin =  0.3 ff  Cout =   1.2 ff  Cmax =  11.5 ff  G =  352  D =161.2043 ps  Dep =3121.3557 ps  Dep+D =3282.5601 ps
+Path  3 --    3115 : n3115                  2   59 NAND2xp33_ASAP7_75t_R  A =   0.93  Dr = 520.9 -123.3 ps  S = 738.8 ps  Cin =  0.2 ff  Cout =  17.4 ff  Cmax =  11.5 ff  G = 7111  D =520.8993 ps  Dep =2761.6609 ps  Dep+D =3282.5601 ps
+Path  4 --    3116 : n3116                  6    1 AOI222xp33_ASAP7_75t_R A =   2.33  Df = 668.9 -208.2 ps  S = 172.2 ps  Cin =  0.3 ff  Cout =   0.7 ff  Cmax =  11.5 ff  G =  198  D =668.8876 ps  Dep =2613.6726 ps  Dep+D =3282.5601 ps
+Path  5 --    3117 : n3117                  2    1 XNOR2xp5_ASAP7_75t_R   A =   2.10  Df = 714.3 -222.4 ps  S =  50.1 ps  Cin =  0.7 ff  Cout =   0.3 ff  Cmax =  23.0 ff  G =   42  D =714.3110 ps  Dep =2573.9294 ps  Dep+D =3282.5603 ps
+Path  6 --    3120 : n3120                  3    3 AOI21xp33_ASAP7_75t_R  A =   1.17  Dr = 753.6 -227.1 ps  S =  64.3 ps  Cin =  0.3 ff  Cout =   1.3 ff  Cmax =  11.5 ff  G =  453  D =753.6314 ps  Dep =2539.3628 ps  Dep+D =3282.5603 ps
+Path  7 --    3241 : n3241                  3    1 OA21x2_ASAP7_75t_R     A =   1.63  Dr = 785.6 -226.7 ps  S =   9.3 ps  Cin =  0.4 ff  Cout =   0.3 ff  Cmax =  92.2 ff  G =   74  D =785.6469 ps  Dep =2506.9558 ps  Dep+D =3282.5605 ps
+Path  8 --    3242 : n3242                  4    3 AO22x1_ASAP7_75t_R     A =   2.10  Dr = 814.0 -169.4 ps  S =  25.4 ps  Cin =  0.3 ff  Cout =   1.4 ff  Cmax =  46.1 ff  G =  472  D =814.0131 ps  Dep =2473.9004 ps  Dep+D =3282.5605 ps
+Path  9 --    3538 : n3538                  5    8 AOI221xp5_ASAP7_75t_R  A =   1.63  Df = 865.1  -51.7 ps  S = 123.2 ps  Cin =  0.3 ff  Cout =   2.6 ff  Cmax =  23.0 ff  G =  804  D =865.0723 ps  Dep =2417.4883 ps  Dep+D =3282.5605 ps
+Path 10 --    3769 : n3769                  4    3 OA211x2_ASAP7_75t_R    A =   1.87  Df = 917.8  -37.7 ps  S =  18.1 ps  Cin =  0.3 ff  Cout =   1.1 ff  Cmax =  92.2 ff  G =  364  D =917.7834 ps  Dep =2364.7773 ps  Dep+D =3282.5608 ps
+Path 11 --    3770 : n3770                  5    1 AO221x1_ASAP7_75t_R    A =   2.33  Df = 950.9  -49.0 ps  S =  11.9 ps  Cin =  0.3 ff  Cout =   0.3 ff  Cmax =  46.1 ff  G =  101  D =950.8652 ps  Dep =2331.6956 ps  Dep+D =3282.5608 ps
+Path 12 --    3775 : n3775                  5    6 NOR5xp2_ASAP7_75t_R    A =   1.63  Dr =1046.1  -59.7 ps  S = 182.3 ps  Cin =  0.3 ff  Cout =   2.3 ff  Cmax =  11.5 ff  G =  698  D =1046.1289 ps  Dep =2236.4319 ps  Dep+D =3282.5608 ps
+Path 13 --    3975 : n3975                  4    7 OAI22xp33_ASAP7_75t_R  A =   1.40  Df =1138.0  -82.5 ps  S = 125.5 ps  Cin =  0.3 ff  Cout =   2.7 ff  Cmax =  11.5 ff  G =  967  D =1138.0040 ps  Dep =2144.5566 ps  Dep+D =3282.5605 ps
+Path 14 --    4116 : n4116                  3    4 AO21x1_ASAP7_75t_R     A =   1.40  Df =1188.3  -87.5 ps  S =  34.9 ps  Cin =  0.4 ff  Cout =   2.1 ff  Cmax =  46.1 ff  G =  557  D =1188.2662 ps  Dep =2094.2944 ps  Dep+D =3282.5605 ps
+Path 15 --    4250 : n4250                  3    1 OR3x1_ASAP7_75t_R      A =   1.40  Df =1216.9  -97.5 ps  S =  11.3 ps  Cin =  0.4 ff  Cout =   0.3 ff  Cmax =  46.1 ff  G =   86  D =1216.9403 ps  Dep =2065.8025 ps  Dep+D =3282.5605 ps
+Path 16 --    4257 : n4257                  5    4 AOI32xp33_ASAP7_75t_R  A =   1.63  Dr =1277.1  -23.5 ps  S = 114.4 ps  Cin =  0.3 ff  Cout =   2.3 ff  Cmax =  11.5 ff  G =  745  D =1277.1425 ps  Dep =2025.4608 ps  Dep+D =3282.5605 ps
+Path 17 --    4540 : n4540                  4    8 OAI211xp5_ASAP7_75t_R  A =   1.40  Df =1344.4  -15.4 ps  S = 119.0 ps  Cin =  0.3 ff  Cout =   2.5 ff  Cmax =  23.0 ff  G =  775  D =1344.4163 ps  Dep =1950.0145 ps  Dep+D =3282.5605 ps
+Path 18 --    4639 : n4639                  3    1 AO21x1_ASAP7_75t_R     A =   1.40  Df =1377.9  -14.9 ps  S =  11.0 ps  Cin =  0.4 ff  Cout =   0.3 ff  Cmax =  46.1 ff  G =   71  D =1377.8763 ps  Dep =1897.5061 ps  Dep+D =3260.5195 ps
+Path 19 --    4640 : n4640                  4    3 OA211x2_ASAP7_75t_R    A =   1.87  Df =1419.3  -26.7 ps  S =  16.9 ps  Cin =  0.3 ff  Cout =   1.0 ff  Cmax =  92.2 ff  G =  330  D =1419.2875 ps  Dep =1867.9308 ps  Dep+D =3260.5195 ps
+Path 20 --    4968 : n4968                  4    7 OAI31xp33_ASAP7_75t_R  A =   1.40  Dr =1474.1  -19.6 ps  S = 105.6 ps  Cin =  0.3 ff  Cout =   2.3 ff  Cmax =  11.5 ff  G =  735  D =1474.1176 ps  Dep =1827.9969 ps  Dep+D =3282.5605 ps
+Path 21 --    5076 : n5076                  5    5 OAI32xp33_ASAP7_75t_R  A =   1.63  Df =1532.0  -11.9 ps  S = 105.8 ps  Cin =  0.3 ff  Cout =   2.0 ff  Cmax =  11.5 ff  G =  636  D =1531.9631 ps  Dep =1762.5382 ps  Dep+D =3282.5605 ps
+Path 22 --    5719 : n5719                  4    1 AOI211xp5_ASAP7_75t_R  A =   1.40  Dr =1561.0  -13.6 ps  S =  40.9 ps  Cin =  0.3 ff  Cout =   0.3 ff  Cmax =  23.0 ff  G =  101  D =1561.0051 ps  Dep =1715.6449 ps  Dep+D =3263.0522 ps
+Path 23 --    5723 : n5723                  5    5 OR5x1_ASAP7_75t_R      A =   1.87  Df =1624.8  -23.9 ps  S =  36.6 ps  Cin =  0.3 ff  Cout =   2.3 ff  Cmax =  46.1 ff  G =  704  D =1624.8240 ps  Dep =1657.7366 ps  Dep+D =3282.5605 ps
+Path 24 --    6119 : n6119                  5    3 OAI221xp5_ASAP7_75t_R  A =   1.63  Dr =1666.0  -37.4 ps  S =  61.8 ps  Cin =  0.3 ff  Cout =   1.0 ff  Cmax =  23.0 ff  G =  295  D =1666.0111 ps  Dep =1616.5494 ps  Dep+D =3282.5605 ps
+Path 25 --    6330 : n6330                  4    6 NAND4xp25_ASAP7_75t_R  A =   1.40  Df =1716.3  -53.7 ps  S =  75.4 ps  Cin =  0.3 ff  Cout =   1.8 ff  Cmax =  11.5 ff  G =  530  D =1716.2821 ps  Dep =1566.2784 ps  Dep+D =3282.5605 ps
+Path 26 --    6580 : n6580                  4    4 AOI31xp33_ASAP7_75t_R  A =   1.40  Dr =1777.9  -72.1 ps  S =  94.9 ps  Cin =  0.3 ff  Cout =   2.0 ff  Cmax =  11.5 ff  G =  639  D =1777.8771 ps  Dep =1504.6835 ps  Dep+D =3282.5605 ps
+Path 27 --    6876 : n6876                  2    2 NOR2xp33_ASAP7_75t_R   A =   0.93  Df =1818.1  -82.5 ps  S =  40.6 ps  Cin =  0.2 ff  Cout =   0.7 ff  Cmax =  11.5 ff  G =  270  D =1818.1368 ps  Dep =1464.4237 ps  Dep+D =3282.5605 ps
+Path 28 --    6878 : n6878                  5    4 OAI32xp33_ASAP7_75t_R  A =   1.63  Dr =1867.1  -24.0 ps  S =  89.0 ps  Cin =  0.3 ff  Cout =   1.7 ff  Cmax =  11.5 ff  G =  522  D =1867.1483 ps  Dep =1415.4122 ps  Dep+D =3282.5605 ps
+Path 29 --    6955 : n6955                  2    4 OR2x2_ASAP7_75t_R      A =   1.40  Dr =1908.3  -29.4 ps  S =  16.0 ps  Cin =  0.4 ff  Cout =   1.3 ff  Cmax =  92.2 ff  G =  373  D =1908.2766 ps  Dep =1376.4214 ps  Dep+D =3282.5605 ps
+Path 30 --    7084 : n7084                  4    2 AOI31xp33_ASAP7_75t_R  A =   1.40  Df =1935.6  -17.5 ps  S =  65.4 ps  Cin =  0.3 ff  Cout =   1.3 ff  Cmax =  11.5 ff  G =  421  D =1935.5863 ps  Dep =1346.9742 ps  Dep+D =3282.5605 ps
+Path 31 --    7244 : n7244                  3    3 MAJIxp5_ASAP7_75t_R    A =   1.63  Dr =1969.8  -20.9 ps  S =  52.7 ps  Cin =  0.6 ff  Cout =   1.3 ff  Cmax =  23.0 ff  G =  210  D =1969.8169 ps  Dep =1309.7821 ps  Dep+D =3279.5991 ps
+Path 32 --    7245 : n7245                  2    3 XOR2xp5_ASAP7_75t_R    A =   2.10  Dr =2012.0  -30.4 ps  S =  49.6 ps  Cin =  0.7 ff  Cout =   1.3 ff  Cmax =  23.0 ff  G =  194  D =2011.9742 ps  Dep =1267.6248 ps  Dep+D =3279.5991 ps
+Path 33 --    7249 : n7249                  2    2 XOR2xp5_ASAP7_75t_R    A =   2.10  Dr =2051.3  -40.7 ps  S =  44.6 ps  Cin =  0.7 ff  Cout =   1.1 ff  Cmax =  23.0 ff  G =  153  D =2051.3096 ps  Dep =1228.2894 ps  Dep+D =3279.5991 ps
+Path 34 --    7513 : n7513                  2    1 AND2x2_ASAP7_75t_R     A =   1.40  Dr =2079.7  -23.1 ps  S =   9.6 ps  Cin =  0.3 ff  Cout =   0.3 ff  Cmax =  92.2 ff  G =   80  D =2079.7166 ps  Dep =1202.8441 ps  Dep+D =3282.5605 ps
+Path 35 --    7514 : n7514                  4    3 OAI22xp33_ASAP7_75t_R  A =   1.40  Df =2106.0  -13.5 ps  S =  68.6 ps  Cin =  0.3 ff  Cout =   1.3 ff  Cmax =  11.5 ff  G =  472  D =2105.9673 ps  Dep =1176.5935 ps  Dep+D =3282.5608 ps
+Path 36 --    7727 : n7727                  3    2 OAI21xp33_ASAP7_75t_R  A =   1.17  Dr =2148.3  -14.4 ps  S =  64.2 ps  Cin =  0.3 ff  Cout =   1.3 ff  Cmax =  11.5 ff  G =  462  D =2148.3027 ps  Dep =1134.2582 ps  Dep+D =3282.5610 ps
+Path 37 --    7878 : n7878                  2    2 XOR2xp5_ASAP7_75t_R    A =   2.10  Dr =2190.2  -25.2 ps  S =  43.8 ps  Cin =  0.7 ff  Cout =   1.0 ff  Cmax =  23.0 ff  G =  146  D =2190.1729 ps  Dep =1092.3879 ps  Dep+D =3282.5608 ps
+Path 38 --    7879 : n7879                  2    3 XOR2xp5_ASAP7_75t_R    A =   2.10  Dr =2230.6  -36.9 ps  S =  50.0 ps  Cin =  0.7 ff  Cout =   1.3 ff  Cmax =  23.0 ff  G =  187  D =2230.6497 ps  Dep =1051.9110 ps  Dep+D =3282.5605 ps
+Path 39 --    8116 : n8116                  4    3 AOI211xp5_ASAP7_75t_R  A =   1.40  Df =2262.7  -36.3 ps  S =  57.7 ps  Cin =  0.3 ff  Cout =   1.0 ff  Cmax =  23.0 ff  G =  299  D =2262.6943 ps  Dep =1019.8663 ps  Dep+D =3282.5605 ps
+Path 40 --    8246 : n8246                  3    2 OR3x1_ASAP7_75t_R      A =   1.40  Df =2297.5  -42.0 ps  S =  13.6 ps  Cin =  0.4 ff  Cout =   0.7 ff  Cmax =  46.1 ff  G =  172  D =2297.5261 ps  Dep =985.0345 ps  Dep+D =3282.5605 ps
+Path 41 --    8251 : n8251                  3    4 AOI21xp33_ASAP7_75t_R  A =   1.17  Dr =2338.3  -10.8 ps  S =  74.4 ps  Cin =  0.3 ff  Cout =   1.6 ff  Cmax =  11.5 ff  G =  548  D =2338.2502 ps  Dep =950.5435 ps  Dep+D =3282.5605 ps
+Path 42 --    8252 : n8252                  2    3 NOR2xp33_ASAP7_75t_R   A =   0.93  Df =2382.3  -12.9 ps  S =  63.1 ps  Cin =  0.2 ff  Cout =   1.3 ff  Cmax =  11.5 ff  G =  511  D =2382.2944 ps  Dep =908.6404 ps  Dep+D =3282.5608 ps
+Path 43 --    8253 : n8253                  2    3 XOR2xp5_ASAP7_75t_R    A =   2.10  Df =2416.2   -1.9 ps  S =  53.2 ps  Cin =  0.7 ff  Cout =   1.4 ff  Cmax =  23.0 ff  G =  206  D =2416.2012 ps  Dep =866.3595 ps  Dep+D =3282.5605 ps
+Path 44 --    8265 : n8265                  2    5 XNOR2xp5_ASAP7_75t_R   A =   2.10  Df =2458.5   -0.0 ps  S =  66.5 ps  Cin =  0.7 ff  Cout =   2.0 ff  Cmax =  23.0 ff  G =  288  D =2458.4685 ps  Dep =824.0921 ps  Dep+D =3282.5605 ps
+Path 45 --    8294 : n8294                  3    2 OR3x1_ASAP7_75t_R      A =   1.40  Df =2493.5   -7.9 ps  S =  13.4 ps  Cin =  0.4 ff  Cout =   0.6 ff  Cmax =  46.1 ff  G =  157  D =2493.4753 ps  Dep =789.0852 ps  Dep+D =3282.5605 ps
+Path 46 --    8298 : n8298                  5    2 AOI221xp5_ASAP7_75t_R  A =   1.63  Dr =2524.5   -9.2 ps  S =  59.0 ps  Cin =  0.3 ff  Cout =   1.0 ff  Cmax =  23.0 ff  G =  316  D =2524.5200 ps  Dep =758.0405 ps  Dep+D =3282.5605 ps
+Path 47 --    8437 : n8437                  2    3 XOR2xp5_ASAP7_75t_R    A =   2.10  Dr =2572.0  -22.9 ps  S =  55.8 ps  Cin =  0.7 ff  Cout =   1.5 ff  Cmax =  23.0 ff  G =  227  D =2572.0110 ps  Dep =710.5496 ps  Dep+D =3282.5605 ps
+Path 48 --    8446 : n8446                  2    2 NAND2xp33_ASAP7_75t_R  A =   0.93  Df =2597.4  -20.7 ps  S =  35.3 ps  Cin =  0.2 ff  Cout =   0.7 ff  Cmax =  11.5 ff  G =  269  D =2597.4351 ps  Dep =685.1255 ps  Dep+D =3282.5605 ps
+Path 49 --    8724 : n8724                  4    1 OA211x2_ASAP7_75t_R    A =   1.87  Df =2642.3  -20.8 ps  S =  13.2 ps  Cin =  0.3 ff  Cout =   0.3 ff  Cmax =  92.2 ff  G =  106  D =2642.2517 ps  Dep =640.3088 ps  Dep+D =3282.5605 ps
+Path 50 --    8728 : n8728                  4    4 AOI31xp33_ASAP7_75t_R  A =   1.40  Dr =2682.5  -17.0 ps  S =  68.1 ps  Cin =  0.3 ff  Cout =   1.4 ff  Cmax =  11.5 ff  G =  432  D =2682.4553 ps  Dep =600.1053 ps  Dep+D =3282.5605 ps
+Path 51 --    9431 : n9431                  5    2 AOI311xp33_ASAP7_75t_R A =   1.63  Df =2716.0  -19.2 ps  S =  45.2 ps  Cin =  0.4 ff  Cout =   0.7 ff  Cmax =  11.5 ff  G =  194  D =2716.0112 ps  Dep =566.5493 ps  Dep+D =3282.5605 ps
+Path 52 --    9839 : n9839                  4    4 OAI31xp33_ASAP7_75t_R  A =   1.40  Dr =2753.4  -26.5 ps  S =  58.9 ps  Cin =  0.3 ff  Cout =   1.1 ff  Cmax =  11.5 ff  G =  353  D =2753.4336 ps  Dep =529.1270 ps  Dep+D =3282.5605 ps
+Path 53 --   10456 : n10456                 4    2 OAI211xp5_ASAP7_75t_R  A =   1.40  Df =2781.9  -25.3 ps  S =  40.4 ps  Cin =  0.3 ff  Cout =   0.7 ff  Cmax =  23.0 ff  G =  205  D =2781.8635 ps  Dep =500.6971 ps  Dep+D =3282.5605 ps
+Path 54 --   10807 : n10807                 4    5 AOI31xp33_ASAP7_75t_R  A =   1.40  Dr =2835.1  -36.8 ps  S =  94.9 ps  Cin =  0.3 ff  Cout =   2.1 ff  Cmax =  11.5 ff  G =  650  D =2835.1416 ps  Dep =447.4191 ps  Dep+D =3282.5608 ps
+Path 55 --   11231 : n11231                 5    2 AOI311xp33_ASAP7_75t_R A =   1.63  Df =2872.0  -37.3 ps  S =  46.5 ps  Cin =  0.4 ff  Cout =   0.7 ff  Cmax =  11.5 ff  G =  197  D =2871.9668 ps  Dep =410.5939 ps  Dep+D =3282.5605 ps
+Path 56 --   11529 : n11529                 4    2 NOR4xp25_ASAP7_75t_R   A =   1.40  Dr =2906.1  -50.4 ps  S =  57.3 ps  Cin =  0.3 ff  Cout =   0.7 ff  Cmax =  11.5 ff  G =  206  D =2906.1057 ps  Dep =376.4550 ps  Dep+D =3282.5605 ps
+Path 57 --   11726 : n11726                 4    4 OAI31xp33_ASAP7_75t_R  A =   1.40  Df =2946.8  -46.7 ps  S =  80.6 ps  Cin =  0.3 ff  Cout =   1.7 ff  Cmax =  11.5 ff  G =  537  D =2946.8044 ps  Dep =335.7561 ps  Dep+D =3282.5605 ps
+Path 58 --   12224 : n12224                 4    3 OA211x2_ASAP7_75t_R    A =   1.87  Df =2991.8  -45.6 ps  S =  19.3 ps  Cin =  0.3 ff  Cout =   1.5 ff  Cmax =  92.2 ff  G =  490  D =2991.7783 ps  Dep =290.7823 ps  Dep+D =3282.5605 ps
+Path 59 --   12644 : n12644                 5    2 OAI311xp33_ASAP7_75t_R A =   1.63  Dr =3020.6  -54.4 ps  S =  43.6 ps  Cin =  0.4 ff  Cout =   0.6 ff  Cmax =  11.5 ff  G =  161  D =3020.5525 ps  Dep =262.0082 ps  Dep+D =3282.5605 ps
+Path 60 --   12837 : n12837                 3    2 NAND3xp33_ASAP7_75t_R  A =   1.17  Df =3042.7  -55.7 ps  S =  26.4 ps  Cin =  0.3 ff  Cout =   0.7 ff  Cmax =  11.5 ff  G =  201  D =3042.6597 ps  Dep =239.9011 ps  Dep+D =3282.5608 ps
+Path 61 --   13000 : n13000                 4    4 AOI31xp33_ASAP7_75t_R  A =   1.40  Dr =3084.7  -66.5 ps  S =  74.9 ps  Cin =  0.3 ff  Cout =   1.6 ff  Cmax =  11.5 ff  G =  495  D =3084.7305 ps  Dep =200.3636 ps  Dep+D =3282.5608 ps
+Path 62 --   13225 : n13225                 4    3 AOI211xp5_ASAP7_75t_R  A =   1.40  Df =3118.6  -63.3 ps  S =  56.6 ps  Cin =  0.3 ff  Cout =   0.9 ff  Cmax =  23.0 ff  G =  278  D =3118.6289 ps  Dep =163.9319 ps  Dep+D =3282.5608 ps
+Path 63 --   13305 : n13305                 4    4 OAI31xp33_ASAP7_75t_R  A =   1.40  Dr =3156.5  -68.3 ps  S =  60.3 ps  Cin =  0.3 ff  Cout =   1.2 ff  Cmax =  11.5 ff  G =  365  D =3156.5459 ps  Dep =130.3365 ps  Dep+D =3282.5608 ps
+Path 64 --   13450 : n13450                 4    4 OAI211xp5_ASAP7_75t_R  A =   1.40  Df =3194.1  -64.2 ps  S =  64.2 ps  Cin =  0.3 ff  Cout =   1.3 ff  Cmax =  23.0 ff  G =  392  D =3194.1074 ps  Dep =88.7531 ps  Dep+D =3282.5608 ps
+Path 65 --   13502 : n13502                 4    3 AOI31xp33_ASAP7_75t_R  A =   1.40  Dr =3230.0  -67.3 ps  S =  52.7 ps  Cin =  0.3 ff  Cout =   1.0 ff  Cmax =  11.5 ff  G =  305  D =3229.9805 ps  Dep =53.1795 ps  Dep+D =3282.5608 ps
+Path 66 --   13533 : n13533                 5    1 AOI221xp5_ASAP7_75t_R  A =   1.63  Df =3256.6  -61.5 ps  S =  47.8 ps  Cin =  0.3 ff  Cout =   0.7 ff  Cmax =  23.0 ff  G =  216  D =3256.5757 ps  Dep =25.9853 ps  Dep+D =3282.5610 ps
+Path 67 --   13537 : n13537                 2    1 XNOR2xp5_ASAP7_75t_R   A =   2.10  Df =3282.6  -66.7 ps  S =  16.2 ps  Cin =  0.7 ff  Cout =   0.0 ff  Cmax =  23.0 ff  G =    0  D =3282.5610 ps  Dep =0.0000 ps  Dep+D =3282.5610 ps
+Path 68 --     256 : po127                  1    0 pi/po                  A =   0.00  Df =3282.6  -66.7 ps  S =   0.0 ps  Cin =  0.0 ff  Cout =   0.0 ff  Cmax =   0.0 ff  G =    0  D =3282.5610 ps  Dep =0.0000 ps  Dep+D =3282.5610 ps
+
+=== Critical Path Optimization Potential ===
+Cells analyzed:        49 (single-drive: 18, multi-drive: 49)
+Min drive average:     0.00
+Max drive average:     1.88
+Cur drive average:     0.33
+Upsize potential:      82.6%
+Load utilization:      11.1%
+Average slew:          71.3 ps
+Drive diversity:       1.88
+Optimization score:    87.8/100
+=============================================
+
+--------------------------------------------------------------------------
+Summary Stats:
+  Avg Gain (Effort):      4.51  (Target ~4.0, <1.0 means underloaded)
+  Max Fanout:             59
+
+Gain Distribution (Why Upsize fails?):
+  [Underloaded] (h < 0.8): 4 cells  <-- These limit Upsize!
+  [Healthy]     (0.8-4.0): 37 cells
+  [Overloaded]  (h > 4.0): 26 cells  <-- These need Upsize
+  [Healthy Ratio]: 55.22%
+=============================================
+
+Start-point = pi035.  End-point = po127.

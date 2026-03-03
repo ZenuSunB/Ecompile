@@ -74,6 +74,7 @@ static int IoCommandWriteCnf2   ( Abc_Frame_t * pAbc, int argc, char **argv );
 static int IoCommandWriteCex    ( Abc_Frame_t * pAbc, int argc, char **argv );
 static int IoCommandWriteDot    ( Abc_Frame_t * pAbc, int argc, char **argv );
 static int IoCommandWriteEqn    ( Abc_Frame_t * pAbc, int argc, char **argv );
+static int IoCommandWriteChoiceEqn    ( Abc_Frame_t * pAbc, int argc, char **argv );
 static int IoCommandWriteGml    ( Abc_Frame_t * pAbc, int argc, char **argv );
 static int IoCommandWriteList   ( Abc_Frame_t * pAbc, int argc, char **argv );
 static int IoCommandWritePla    ( Abc_Frame_t * pAbc, int argc, char **argv );
@@ -145,6 +146,8 @@ void Io_Init( Abc_Frame_t * pAbc )
     Cmd_CommandAdd( pAbc, "I/O", "&write_cnf",    IoCommandWriteCnf2,    0 );
     Cmd_CommandAdd( pAbc, "I/O", "write_dot",     IoCommandWriteDot,     0 );
     Cmd_CommandAdd( pAbc, "I/O", "write_eqn",     IoCommandWriteEqn,     0 );
+    Cmd_CommandAdd( pAbc, "I/O", "write_choice_eqn",IoCommandWriteChoiceEqn, 0 );
+    
     Cmd_CommandAdd( pAbc, "I/O", "write_gml",     IoCommandWriteGml,     0 );
 //    Cmd_CommandAdd( pAbc, "I/O", "write_list",    IoCommandWriteList,    0 );
     Cmd_CommandAdd( pAbc, "I/O", "write_pla",     IoCommandWritePla,     0 );
@@ -2791,6 +2794,174 @@ usage:
     fprintf( pAbc->Err, "\tfile   : the name of the file to write\n" );
     return 1;
 }
+
+/**
+ * 辅助函数：打印节点名 (修复了常量处理)
+ */
+static void Abc_WriteChoiceEqnNode( FILE * pFile, Abc_Obj_t * pObj, int fCompl )
+{
+    if ( Abc_ObjIsCi(pObj) )
+    {
+        fprintf( pFile, "%s", fCompl ? "!" : "" );
+        fprintf( pFile, "%s", Abc_ObjName(pObj) );
+    }
+    else
+    {
+        if (pObj->Type == AIG_OBJ_CONST1 && fCompl == true){
+            fprintf( pFile, "%s", "0" );
+        } 
+        else if (pObj->Type == AIG_OBJ_CONST1 && fCompl == false){
+            fprintf( pFile, "%s", "1" );
+        }
+        else {
+            fprintf( pFile, "%s", fCompl ? "!" : "" );
+            fprintf( pFile, "new_n%d", Abc_ObjId(pObj) );
+        }
+    }
+}
+/**
+ * 核心工作函数：导出带有 Choice 的 EQN
+ */
+void Abc_NtkWriteChoiceEqn( Abc_Ntk_t * pNtk, char * pFileName )
+{
+    FILE * pFile;
+    Abc_Obj_t * pObj, * pNode;
+    int i;
+
+    // 1. 检查网络类型
+    if ( !Abc_NtkIsStrash(pNtk) )
+    {
+        printf( "Error: WriteChoiceEqn requires a Strashed AIG network (run 'strash' first).\n" );
+        return;
+    }
+
+    pFile = fopen( pFileName, "w" );
+    if ( pFile == NULL )
+    {
+        printf( "Error: Cannot open file %s for writing.\n", pFileName );
+        return;
+    }
+    // 2. 写入 INORDER (使用原始名称)
+    fprintf( pFile, "INORDER =" );
+    Abc_NtkForEachCi( pNtk, pObj, i )
+    {
+        fprintf( pFile, " %s", Abc_ObjName(pObj) );
+    }
+    fprintf( pFile, ";\n" );
+
+    // 3. 写入 OUTORDER (使用原始名称)
+    fprintf( pFile, "OUTORDER =" );
+    Abc_NtkForEachCo( pNtk, pObj, i )
+    {
+        fprintf( pFile, " %s", Abc_ObjName(pObj) );
+    }
+    fprintf( pFile, ";\n" );
+
+    // 4. 写入所有内部节点 (AND Gates) 的方程
+    Abc_NtkForEachNode( pNtk, pObj, i )
+    {
+        // LHS 内部节点名依旧使用 n<ID>, 添加new前缀防止和 PI 重名
+        fprintf( pFile, "new_n%d = ", Abc_ObjId(pObj) );
+        // RHS 使用辅助函数，智能判断是打印 ID 还是 Name
+        Abc_WriteChoiceEqnNode( pFile, Abc_ObjFanin0(pObj), Abc_ObjFaninC0(pObj) );
+        fprintf( pFile, " * " );
+        Abc_WriteChoiceEqnNode( pFile, Abc_ObjFanin1(pObj), Abc_ObjFaninC1(pObj) );
+        fprintf( pFile, ";\n" );
+    }
+
+    // 5. 写入 PO 的方程
+    // AIG 中 PO 是一个独立的对象，指向内部节点
+    Abc_NtkForEachCo( pNtk, pObj, i )
+    {
+        // PO 的名字 = Fanin 的名字/ID
+        fprintf( pFile, "%s = ", Abc_ObjName(pObj) );
+        Abc_WriteChoiceEqnNode( pFile, Abc_ObjFanin0(pObj), Abc_ObjFaninC0(pObj) );
+        fprintf( pFile, ";\n" );
+    }
+
+    // 6. 写入 Choice 等价类信息
+    fprintf( pFile, "# Equivalence Groups (Choices)\n" );
+    Aig_ManCleanMarkA( pNtk );
+
+    Abc_NtkForEachNode( pNtk, pObj, i )
+    {
+        // 检查是否已经处理过该组 (通过 fMark 判断)
+        if ( pObj->fMarkA ) continue;
+
+        if ( Abc_AigNodeIsChoice(pObj) )  
+        {  
+            fprintf( pFile, "# EQUIV: new_n%d", Abc_ObjId(pObj) );  
+            pObj->fMarkA = 1;  
+        
+            for ( pNode = (Abc_Obj_t *)pObj->pData; pNode; pNode = (Abc_Obj_t *)pNode->pData )  
+            {  
+                // 检查相位差异  
+                int fCompl = pObj->fPhase ^ pNode->fPhase;  
+                fprintf( pFile, " %snew_n%d", fCompl ? "!" : "", Abc_ObjId(pNode) );  
+                pNode->fMarkA = 1;  
+            }  
+            fprintf( pFile, "\n" );  
+        }
+    }
+    
+    Aig_ManCleanMarkA( pNtk );
+
+    fclose( pFile );
+    printf( "Successfully wrote choice EQN to %s\n", pFileName );
+}
+
+/**
+ * 命令入口函数
+ */
+int IoCommandWriteChoiceEqn( Abc_Frame_t * pAbc, int argc, char **argv )
+{
+    char * pFileName;
+    int c;
+
+    Extra_UtilGetoptReset();
+    while ( ( c = Extra_UtilGetopt( argc, argv, "h" ) ) != EOF )
+    {
+        switch ( c )
+        {
+            case 'h':
+                goto usage;
+            default:
+                goto usage;
+        }
+    }
+    
+    if ( pAbc->pNtkCur == NULL )
+    {
+        fprintf( pAbc->Out, "Empty network.\n" );
+        return 0;
+    }
+
+    // 关键检查：必须是 Strash AIG
+    if ( !Abc_NtkIsStrash(pAbc->pNtkCur) )
+    {
+        fprintf( pAbc->Out, "This command requires a Strashed AIG network. Run 'strash' first.\n" );
+        return 0;
+    }
+
+    if ( argc != globalUtilOptind + 1 )
+        goto usage;
+
+    // get the output file name
+    pFileName = argv[globalUtilOptind];
+
+    // 调用上面实现的具体逻辑
+    Abc_NtkWriteChoiceEqn( pAbc->pNtkCur, pFileName );
+    
+    return 0;
+
+usage:
+    fprintf( pAbc->Err, "usage: write_choice_eqn [-h] <file>\n" );
+    fprintf( pAbc->Err, "\t         writes the current network with choice in the equation format\n" );
+    fprintf( pAbc->Err, "\t-h     : print the help massage\n" );
+    fprintf( pAbc->Err, "\tfile   : the name of the file to write\n" );
+    return 1;
+}
+
 
 /**Function*************************************************************
 
