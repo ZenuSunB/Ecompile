@@ -199,79 +199,13 @@ ALL_RESULTS_CSV="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/batch_syn
 print_synthesis_report "${target_dir}" "${target_eqn}" "${mode}" "${ALL_RESULTS_CSV}"
 
 
-# ==================== 最大汉明距离搜索与误差仿真 ====================
-# 1. 准备路径变量
-ori_eqn="${work_dir}/ori.eqn"
-best_eqn="${work_dir}/best4cec.eqn"
-miter_blif="${work_dir}/miter_hd.blif"
-test_pat="${work_dir}/max_hd_counterexample.pat" # 最终反例文件
-
-# 2. 获取 PO 数量作为搜索上限 (默认 256)
-po_count=$(abc -c "read_eqn ${ori_eqn}; print_stats" | grep "o/o =" | awk '{print $5}')
-[ -z "$po_count" ] && po_count=256
-
-# 3. 调用二分搜索函数
-# 函数会自动把导致最大误差的 pattern 保存到 $test_pat
-find_max_hd "$ori_eqn" "$best_eqn" "$miter_blif" "$test_pat" "$po_count"
-MAX_HD=$?
-
-echo "------------------------------------------------------------"
-echo "Approximate Max Hamming Distance: $MAX_HD"
-echo "Counterexample saved to: $test_pat"
-echo "------------------------------------------------------------"
-# 4. 只有当发现误差 (MaxHD > 0) 时才进行 VECBEE 仿真
-if [ $MAX_HD -gt 0 ]; then
-    abc -c "read_eqn ${best_eqn}; write_blif ${work_dir}/als2.blif" > /dev/null
-    abc -c "read_eqn ${ori_eqn}; write_blif ${work_dir}/ori.blif" > /dev/null
-    echo "Running VECBEE simulation with the worst-case pattern..."
-    # 调用仿真工具，传入刚才二分搜索得到的 test_pat
-    docker exec als_min_container bash -c "/data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics \
-        ${work_dir}/ori.blif \
-        ${work_dir}/als2.blif \
-        1000000 \
-        -pat ${test_pat} \
-        ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.after_shortnames.poconfig"
-else
-    echo "Circuits are strictly equivalent (Max HD = 0). Skipping simulation."
-fi
-
-# # ==================== 最大误差距离搜索与误差仿真 ====================
-# # 1. 准备路径变量
-# ori_eqn="${work_dir}/ori.eqn"
-# best_eqn="${work_dir}/best4cec.eqn"
-# miter_blif="${work_dir}/miter_ed.blif" # 注意这里用了不同的 miter 文件名
-# test_pat="${work_dir}/max_ed_counterexample.pat"
-# config_file="${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.after_shortnames.poconfig"
-
-# # 2. 确定搜索上限
-# # 用户指定: 0xFFFF * 16
-# # Bash 原生支持十六进制运算，结果会自动转为十进制整数
-# # 0xFFFF = 65535, * 16 = 1,048,560
-# search_limit=$(( 0xFFFF * 16 ))
-# echo "Setting Search Upper Limit: 0xFFFF * 16 = ${search_limit}"
-
-# # 3. 调用二分搜索函数
-# # 使用 $() 捕获 stdout 的输出作为 MAX_ED 的值
-# MAX_ED_STR=$(find_max_ed "$ori_eqn" "$best_eqn" "$miter_blif" "$test_pat" "$config_file" "$search_limit")
-# echo "------------------------------------------------------------"
-# echo "Approximate Max Error Distance: $MAX_ED_STR"
-# echo "Counterexample saved to: $test_pat"
-# echo "------------------------------------------------------------"
-# # 4. 只有当发现误差 (MaxED > 0) 时才进行 VECBEE 仿真
-# if [ "$MAX_ED_STR" != "0" ]; then
-#     # 转换格式供仿真器使用
-#     abc -c "read_eqn ${best_eqn}; write_blif ${work_dir}/als2.blif" > /dev/null
-#     abc -c "read_eqn ${ori_eqn}; write_blif ${work_dir}/ori.blif" > /dev/null
-    
-#     echo "Running VECBEE simulation with the worst-case pattern..."
-    
-#     # 调用仿真工具
-#     docker exec als_min_container bash -c "/data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics \
-#         ${work_dir}/ori.blif \
-#         ${work_dir}/als2.blif \
-#         1000000 \
-#         -pat ${test_pat} \
-#         ${config_file}"
-# else
-#     echo "Circuits are strictly equivalent (Max ED = 0). Skipping simulation."
-# fi
+# ==================== 最大汉明距离 / 最大误差距离 搜索与误差仿真 ====================
+run_hd_ed_search_and_sim \
+  "${work_dir}/ori.eqn" \
+  "${work_dir}/best4cec.eqn" \
+  "${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.after_shortnames.poconfig" \
+  "${work_dir}" \
+  "${max_error_dist}" \
+  100000 \
+  als_min_container \
+  /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics
