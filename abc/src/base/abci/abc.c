@@ -58564,14 +58564,23 @@ static ABC_INT64_T * Sasimi_PrecomputePatternBaseErrorsAny(
         ABC_INT64_T wgt = (fUseErrorDistance ? pMaskIdxWeights[i] : 1);
 
         for ( w = 0; w < nWords; w++ ) {
-            unsigned diff = pSim[w] ^ pGold[w];
+            unsigned valA = pSim[w];
+            unsigned valB = pGold[w];
+            unsigned diff = valA ^ valB;
             if ( diff == 0 ) continue;
             for ( b = 0; b < 32; b++ ) {
                 int patIdx = w * 32 + b;
                 if ( patIdx >= nPatterns ) break;
                 if ( (diff >> b) & 1 ) {
-                    ABC_INT64_T nv = pBase[patIdx] + wgt;
-                    pBase[patIdx] = (nv < pBase[patIdx]) ? (ABC_INT64_T)0x7fffffffffffffffLL : nv;
+                    if ( fUseErrorDistance ) {
+                        int aBit = (valA >> b) & 1;
+                        int bBit = (valB >> b) & 1;
+                        int delta = aBit - bBit; // -1 / +1
+                        pBase[patIdx] += (delta > 0) ? wgt : -wgt;
+                    } else {
+                        ABC_INT64_T nv = pBase[patIdx] + wgt;
+                        pBase[patIdx] = (nv < pBase[patIdx]) ? (ABC_INT64_T)0x7fffffffffffffffLL : nv;
+                    }
                 }
             }
         }
@@ -58792,16 +58801,23 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
                         for ( m = 0; m < Vec_PtrSize(pOdc->vBaseMasks); m++ ) {
                             unsigned * pFlipMask = (unsigned *)Vec_PtrEntry(pOdc->vFlipMasks, m);
                             unsigned * pBaseMask = (unsigned *)Vec_PtrEntry(pOdc->vBaseMasks, m);
-                            int errFlip = (pFlipMask[w] >> b) & 1;
-                            int errBase = (pBaseMask[w] >> b) & 1;
-                            int change = errFlip - errBase; // +1/0/-1
-
-                            if ( change == 0 ) continue;
                             if ( fUseED ) {
                                 ABC_INT64_T ww = pMaskIdxWeights[m];
+                                unsigned * pGoldMask = (unsigned *)Vec_PtrEntry(vGoldPosVals, m);
+                                int errFlip = (pFlipMask[w] >> b) & 1;
+                                int errBase = (pBaseMask[w] >> b) & 1;
+                                int gBit = (pGoldMask[w] >> b) & 1;
+                                int aBase = errBase ^ gBit;
+                                int aFlip = errFlip ^ gBit;
+                                int change = aFlip - aBase; // -1/0/+1 in signed ED domain
+                                if ( change == 0 || ww == 0 ) continue;
                                 if ( flipDir ) deltaDir += (change > 0 ? ww : -ww);
                                 if ( flipInv ) deltaInv += (change > 0 ? ww : -ww);
                             } else {
+                                int errFlip = (pFlipMask[w] >> b) & 1;
+                                int errBase = (pBaseMask[w] >> b) & 1;
+                                int change = errFlip - errBase; // +1/0/-1
+                                if ( change == 0 ) continue;
                                 if ( flipDir ) deltaDir += change;
                                 if ( flipInv ) deltaInv += change;
                             }
@@ -58813,12 +58829,18 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
                         ABC_INT64_T curErrInv = pPatternBaseErrors[patIdx] + deltaInv;
 
                         if ( !pruneDir ) {
-                            if ( curErrDir > nErrLimit ) pruneDir = 1;
-                            else if ( curErrDir > worstErrorDir ) worstErrorDir = curErrDir;
+                            ABC_INT64_T absDir = fUseED
+                                ? (curErrDir < 0 ? -curErrDir : curErrDir)
+                                : curErrDir;
+                            if ( absDir > nErrLimit ) pruneDir = 1;
+                            else if ( absDir > worstErrorDir ) worstErrorDir = absDir;
                         }
                         if ( !pruneInv ) {
-                            if ( curErrInv > nErrLimit ) pruneInv = 1;
-                            else if ( curErrInv > worstErrorInv ) worstErrorInv = curErrInv;
+                            ABC_INT64_T absInv = fUseED
+                                ? (curErrInv < 0 ? -curErrInv : curErrInv)
+                                : curErrInv;
+                            if ( absInv > nErrLimit ) pruneInv = 1;
+                            else if ( absInv > worstErrorInv ) worstErrorInv = absInv;
                         }
                     }
 
@@ -59059,10 +59081,13 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
 
                     if ( !flipDir && !flipInv ) {
                         ABC_INT64_T baseErr = pPatternBaseErrors[patIdx];
-                        if ( !pruneDir && baseErr > nErrLimit ) pruneDir = 1;
-                        if ( !pruneInv && baseErr > nErrLimit ) pruneInv = 1;
-                        if ( !pruneDir && baseErr > worstErrorDir ) worstErrorDir = baseErr;
-                        if ( !pruneInv && baseErr > worstErrorInv ) worstErrorInv = baseErr;
+                        ABC_INT64_T absBase = fUseED
+                            ? (baseErr < 0 ? -baseErr : baseErr)
+                            : baseErr;
+                        if ( !pruneDir && absBase > nErrLimit ) pruneDir = 1;
+                        if ( !pruneInv && absBase > nErrLimit ) pruneInv = 1;
+                        if ( !pruneDir && absBase > worstErrorDir ) worstErrorDir = absBase;
+                        if ( !pruneInv && absBase > worstErrorInv ) worstErrorInv = absBase;
                         if ( pruneDir && pruneInv ) goto NEXT_CAND_EXT;
                         continue;
                     }
@@ -59076,16 +59101,23 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
                             unsigned * pFlipMask = (unsigned *)Vec_PtrEntry(pOdc->vFlipMasks, m);
                             unsigned * pBaseMask = (unsigned *)Vec_PtrEntry(pOdc->vBaseMasks, m);
 
-                            int errFlip = (pFlipMask[w] >> b) & 1;
-                            int errBase = (pBaseMask[w] >> b) & 1;
-                            int change = errFlip - errBase;
-                            if ( change == 0 ) continue;
-
                             if ( fUseED ) {
                                 ABC_INT64_T ww = pMaskIdxWeights[m];
+                                unsigned * pGoldMask = (unsigned *)Vec_PtrEntry(vGoldPosVals, m);
+                                int errFlip = (pFlipMask[w] >> b) & 1;
+                                int errBase = (pBaseMask[w] >> b) & 1;
+                                int gBit = (pGoldMask[w] >> b) & 1;
+                                int aBase = errBase ^ gBit;
+                                int aFlip = errFlip ^ gBit;
+                                int change = aFlip - aBase;
+                                if ( change == 0 || ww == 0 ) continue;
                                 if ( flipDir ) deltaDir += (change > 0 ? ww : -ww);
                                 if ( flipInv ) deltaInv += (change > 0 ? ww : -ww);
                             } else {
+                                int errFlip = (pFlipMask[w] >> b) & 1;
+                                int errBase = (pBaseMask[w] >> b) & 1;
+                                int change = errFlip - errBase;
+                                if ( change == 0 ) continue;
                                 if ( flipDir ) deltaDir += change;
                                 if ( flipInv ) deltaInv += change;
                             }
@@ -59097,12 +59129,18 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
                         ABC_INT64_T curErrInv = pPatternBaseErrors[patIdx] + deltaInv;
 
                         if ( !pruneDir ) {
-                            if ( curErrDir > nErrLimit ) pruneDir = 1;
-                            else if ( curErrDir > worstErrorDir ) worstErrorDir = curErrDir;
+                            ABC_INT64_T absDir = fUseED
+                                ? (curErrDir < 0 ? -curErrDir : curErrDir)
+                                : curErrDir;
+                            if ( absDir > nErrLimit ) pruneDir = 1;
+                            else if ( absDir > worstErrorDir ) worstErrorDir = absDir;
                         }
                         if ( !pruneInv ) {
-                            if ( curErrInv > nErrLimit ) pruneInv = 1;
-                            else if ( curErrInv > worstErrorInv ) worstErrorInv = curErrInv;
+                            ABC_INT64_T absInv = fUseED
+                                ? (curErrInv < 0 ? -curErrInv : curErrInv)
+                                : curErrInv;
+                            if ( absInv > nErrLimit ) pruneInv = 1;
+                            else if ( absInv > worstErrorInv ) worstErrorInv = absInv;
                         }
                     }
 
