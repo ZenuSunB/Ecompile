@@ -36,12 +36,12 @@ abc -c "read_scl ${LIB_FILE}; \
         short_names -p ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.poconfig -o ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.after_shortnames.poconfig; \
         write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; write_eqn ${work_dir}/als.eqn; print_stats;"
 
-for iter in {1..20}; do
+for iter in {1..40}; do
         echo "Iteration: ${iter}"
         abc -c "sasimi_baseline_sat \
                 -m ${max_ham_dist} \
                 -e ${max_error_dist} \
-                -v -R 1024 -k 100 \
+                -v -R 8196 -k 100 \
                 -p ${work_dir}/counterexamples.pat \
                 -g ${work_dir}/ori.eqn \
                 -o ${work_dir}/als.eqn \
@@ -54,16 +54,16 @@ abc -c "read_scl ${LIB_FILE}; \
         read_eqn ${work_dir}/als.eqn; \
         strash; \
         ps; \
-        if -K 6 -g -C 8; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; dch; map; topo; buffer; upsize; dnsize; stime;"
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime;"
 
 
 abc -c "read_eqn ${work_dir}/als.eqn; st; write_eqn ${work_dir}/best4cec.eqn;"

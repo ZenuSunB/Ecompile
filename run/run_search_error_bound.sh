@@ -35,7 +35,7 @@ ALS_BLIF="$2"
 WORK_DIR="$3"
 
 PO_CONFIG="${4:-}"                 # 可选：如果你仍想用 config；为空则走“valid PO 字典序权重”fallback（需你已改 ABC 代码）
-MAX_ERROR_DIST="${5:-0xFFFFF}"      # ED 搜索上界（hex/dec）
+MAX_ERROR_DIST="${5:-0x3750280}"      # ED 搜索上界（hex/dec）
 VECBEE_SAMPLES="${6:-100000}"
 DOCKER_CONTAINER="${7:-als_min_container}"
 CALC_BIN="${8:-/data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics}"
