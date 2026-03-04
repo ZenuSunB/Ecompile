@@ -58472,8 +58472,6 @@ static Sasimi_Odc_t * Sasimi_ComputeGlobalErrorMasks_Full(
 }
 
 // ===================== ED helpers for SASIMI candidate stage =====================
-static Vec_Int_t * ParseBigIntToBits( char * pStr );
-
 static ABC_INT64_T Sasimi_Pow2Weight64( int k )
 {
     if ( k < 0 ) return 0;
@@ -58538,166 +58536,6 @@ static ABC_INT64_T Sasimi_ParseMaxErrDist64( const char * pStr )
     if ( endp == NULL || *endp != '\0' ) return (ABC_INT64_T)0x7fffffffffffffffLL;
     if ( v > (unsigned long long)0x7fffffffffffffffLL ) return (ABC_INT64_T)0x7fffffffffffffffLL;
     return (ABC_INT64_T)v;
-}
-
-// 将每个 mask 下标映射到“数值位位置”，并返回位宽(=maxBit+1)
-// - 无 config: 第 i 个 valid PO 对应 bit i
-// - 有 config: bit 位置由 GetWeightIndex 决定，未配置则为 -1(忽略)
-static int * Sasimi_BuildMaskIdxBitPos(
-    Vec_Ptr_t * vSortedPosInput,
-    char * pPoConfigFile,
-    int * pnErrBits
-)
-{
-    int i;
-    int n = Vec_PtrSize( vSortedPosInput );
-    int maxBit = -1;
-    int * pMap = ABC_ALLOC( int, n );
-    Vec_Ptr_t * vCfg = NULL;
-    Abc_Obj_t * pPo;
-    if ( !pMap ) return NULL;
-
-    for ( i = 0; i < n; i++ ) pMap[i] = -1;
-
-    if ( pPoConfigFile == NULL || pPoConfigFile[0] == '\0' )
-    {
-        for ( i = 0; i < n; i++ ) pMap[i] = i;
-        maxBit = n - 1;
-    }
-    else
-    {
-        vCfg = ReadPoConfig( pPoConfigFile );
-        if ( vCfg ) {
-            Vec_PtrForEachEntry( Abc_Obj_t *, vSortedPosInput, pPo, i ) {
-                int kIdx = GetWeightIndex( vCfg, Abc_ObjName(pPo) );
-                pMap[i] = kIdx;
-                if ( kIdx > maxBit ) maxBit = kIdx;
-            }
-            FreePoConfig( vCfg );
-        }
-    }
-
-    if ( pnErrBits ) *pnErrBits = (maxBit >= 0) ? (maxBit + 1) : 1;
-    return pMap;
-}
-
-// 计算单个 pattern 的精确 ED=|A-B|，其中:
-// B=gold bits, A=(gold xor errorMask)
-// useFlip=0 使用 baseMask；useFlip=1 使用 flipMask。
-// 返回饱和到 INT64_MAX 的 ED 值，并通过 pfAboveThr 返回是否 > 阈值。
-static ABC_INT64_T Sasimi_PatternErrorDistExact64(
-    Sasimi_Odc_t * pOdc,
-    Vec_Ptr_t * vGoldPosVals,
-    int * pMaskIdxBitPos,
-    int nErrBits,
-    int iWord,
-    int iBit,
-    int useFlip,
-    Vec_Int_t * vErrLimitBits,
-    int * pWorkA,
-    int * pWorkB,
-    int * pWorkD,
-    int * pfAboveThr
-)
-{
-    int m, i;
-    int nMasks = Vec_PtrSize( pOdc->vBaseMasks );
-    int fAGeB = 1;
-    int borrow = 0;
-    int nThrBits = vErrLimitBits ? Vec_IntSize(vErrLimitBits) : 0;
-    int nCmpBits = (nErrBits > nThrBits) ? nErrBits : nThrBits;
-    ABC_INT64_T err64 = 0;
-
-    for ( i = 0; i < nErrBits; i++ ) pWorkA[i] = pWorkB[i] = pWorkD[i] = 0;
-
-    for ( m = 0; m < nMasks; m++ ) {
-        int pos = pMaskIdxBitPos[m];
-        unsigned * pGold;
-        unsigned * pErrMask;
-        int gBit, eBit;
-        if ( pos < 0 || pos >= nErrBits ) continue;
-
-        pGold = (unsigned *)Vec_PtrEntry( vGoldPosVals, m );
-        pErrMask = (unsigned *)Vec_PtrEntry( useFlip ? pOdc->vFlipMasks : pOdc->vBaseMasks, m );
-        gBit = (pGold[iWord] >> iBit) & 1;
-        eBit = (pErrMask[iWord] >> iBit) & 1;
-
-        pWorkB[pos] = gBit;
-        pWorkA[pos] = gBit ^ eBit;
-    }
-
-    for ( i = nErrBits - 1; i >= 0; i-- ) {
-        if ( pWorkA[i] == pWorkB[i] ) continue;
-        fAGeB = (pWorkA[i] > pWorkB[i]);
-        break;
-    }
-
-    for ( i = 0; i < nErrBits; i++ ) {
-        int x = fAGeB ? pWorkA[i] : pWorkB[i];
-        int y = fAGeB ? pWorkB[i] : pWorkA[i];
-        int t = x - y - borrow;
-        if ( t >= 0 ) { pWorkD[i] = t; borrow = 0; }
-        else          { pWorkD[i] = t + 2; borrow = 1; }
-    }
-
-    if ( pfAboveThr ) *pfAboveThr = 0;
-    for ( i = nCmpBits - 1; i >= 0; i-- ) {
-        int dBit = (i < nErrBits) ? pWorkD[i] : 0;
-        int tBit = (i < nThrBits) ? Vec_IntEntry(vErrLimitBits, i) : 0;
-        if ( dBit == tBit ) continue;
-        if ( pfAboveThr ) *pfAboveThr = (dBit > tBit);
-        break;
-    }
-
-    for ( i = nErrBits - 1; i >= 63; i-- ) {
-        if ( pWorkD[i] ) return (ABC_INT64_T)0x7fffffffffffffffLL;
-    }
-    for ( i = 0; i < nErrBits && i < 63; i++ ) {
-        if ( pWorkD[i] ) err64 |= (((ABC_INT64_T)1) << i);
-    }
-    return err64;
-}
-
-/**
- * @brief 为 Baseline 准备网表：遍历所有内部节点，强制创建 rc_ 开头的 PO
- * 这样做的目的是模拟 E-graph 导出的 "展平" 结构，使 SASIMI 能够看到网表内部的所有节点。
- */
-static void Abc_NtkInjectBaselinePseudoPos( Abc_Ntk_t * pNtk )
-{
-    Abc_Obj_t * pObj, * pPoNew;
-    int i;
-    char Buffer[2000];
-
-    // 务必确保是在 Logic Network (Netlist) 状态下操作，或者 AIG 状态下
-    // 这里我们遍历所有的 Node (Logic Gates)
-    // 注意：使用 Vec_Ptr 收集现有节点，因为我们将在循环中添加新 PO，这会改变 ObjList
-    Vec_Ptr_t * vNodes = Abc_NtkDfs( pNtk, 0 );
-    
-    Vec_PtrForEachEntry( Abc_Obj_t *, vNodes, pObj, i )
-    {
-        // 跳过 PI, PO, Constant, Box 等，只关注内部逻辑节点
-        if ( !Abc_ObjIsNode(pObj) ) continue;
-
-        // 创建新的 PO
-        pPoNew = Abc_NtkCreatePo( pNtk );
-        // 连接：新 PO 的输入是当前内部节点
-        Abc_ObjAddFanin( pPoNew, pObj );
-
-        // 命名：强制使用 rc_ 前缀 + 原节点名 (或 ID)
-        // 如果原节点有名，用原名；否则用 ID
-        char * pName = Abc_ObjName(pObj);
-        if ( pName )
-            sprintf( Buffer, "rc_%s", pName );
-        else
-            sprintf( Buffer, "rc_n%d", Abc_ObjId(pObj) );
-
-        Abc_ObjAssignName( pPoNew, Buffer, NULL );
-    }
-    
-    Vec_PtrFree( vNodes );
-    
-    // 更新网表的 PI/PO 计数信息等
-    Abc_NtkOrderCisCos( pNtk );
 }
 
 // 预计算每个 pattern 的 Base Error（HD或ED）
@@ -58779,16 +58617,11 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
     int * pCounts = NULL;
     void * pData = NULL;
 
-    // ED 模式参数
+    // 新增：ED模式参数
     int fUseED = (pParams->fUseErrorDistance != 0);
     ABC_INT64_T nErrLimit = fUseED
         ? Sasimi_ParseMaxErrDist64( pParams->pMaxErrorDistStr )
         : (ABC_INT64_T)pParams->nMaxError;
-    Vec_Int_t * vErrLimitBits = NULL;
-    int * pMaskIdxBitPos = NULL;
-    int nErrBits = 1;
-    int * pWorkA = NULL, * pWorkB = NULL, * pWorkD = NULL;
-
     ABC_INT64_T * pMaskIdxWeights = NULL;
     ABC_INT64_T * pPatternBaseErrors = NULL;
 
@@ -58865,33 +58698,11 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
         }
     }
 
-    pMaskIdxBitPos = Sasimi_BuildMaskIdxBitPos( vSortedPosInput, pParams->pPoConfigFile, &nErrBits );
-    if ( !pMaskIdxBitPos ) {
-        Vec_PtrFree(vSortedPosInput);
-        ABC_FREE(pCounts); Vec_PtrFree(vFanoutCounts); Vec_PtrFree(vPseudoPos);
-        return Vec_PtrAlloc(0);
-    }
-
-    if ( fUseED ) {
-        char * pThr = pParams->pMaxErrorDistStr ? pParams->pMaxErrorDistStr : "0";
-        vErrLimitBits = ParseBigIntToBits( pThr );
-        pWorkA = ABC_ALLOC( int, nErrBits );
-        pWorkB = ABC_ALLOC( int, nErrBits );
-        pWorkD = ABC_ALLOC( int, nErrBits );
-        if ( !vErrLimitBits || !pWorkA || !pWorkB || !pWorkD ) {
-            if ( vErrLimitBits ) Vec_IntFree( vErrLimitBits );
-            ABC_FREE( pWorkA ); ABC_FREE( pWorkB ); ABC_FREE( pWorkD );
-            ABC_FREE( pMaskIdxBitPos );
-            Vec_PtrFree(vSortedPosInput);
-            ABC_FREE(pCounts); Vec_PtrFree(vFanoutCounts); Vec_PtrFree(vPseudoPos);
-            return Vec_PtrAlloc(0);
-        }
-    } else {
-        pMaskIdxWeights = Sasimi_BuildMaskIdxWeights( vSortedPosInput, pParams->pPoConfigFile );
-        if ( !pMaskIdxWeights ) {
-            pMaskIdxWeights = ABC_ALLOC( ABC_INT64_T, Vec_PtrSize(vSortedPosInput) );
-            for ( i = 0; i < Vec_PtrSize(vSortedPosInput); i++ ) pMaskIdxWeights[i] = 1;
-        }
+    // ED模式：为每个“mask下标”准备权重
+    pMaskIdxWeights = Sasimi_BuildMaskIdxWeights( vSortedPosInput, pParams->pPoConfigFile );
+    if ( !pMaskIdxWeights ) {
+        pMaskIdxWeights = ABC_ALLOC( ABC_INT64_T, Vec_PtrSize(vSortedPosInput) );
+        for ( i = 0; i < Vec_PtrSize(vSortedPosInput); i++ ) pMaskIdxWeights[i] = (fUseED ? 0 : 1);
     }
 
     // ===========================================================================
@@ -58915,12 +58726,10 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
     Vec_PtrForEachEntry( Abc_Obj_t *, vTopoNodes, pObj, i ) pObj->iTemp = i;
 
     // Base error: HD/ED 二选一
-    if ( !fUseED ) {
-        pPatternBaseErrors = Sasimi_PrecomputePatternBaseErrorsAny(
-            pNtk, vSortedPosInput, vSimInfo, vGoldPosVals, nWords, pParams->nPatterns,
-            0, pMaskIdxWeights
-        );
-    }
+    pPatternBaseErrors = Sasimi_PrecomputePatternBaseErrorsAny(
+        pNtk, vSortedPosInput, vSimInfo, vGoldPosVals, nWords, pParams->nPatterns,
+        fUseED, pMaskIdxWeights
+    );
 
     // ===========================================================================
     // 6. 候选查找 (Double Loop)
@@ -58975,58 +58784,41 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
                     int flipDir = (diffDir >> b) & 1;
                     int flipInv = (diffInv >> b) & 1;
 
-                    if ( fUseED ) {
-                        ABC_INT64_T curErrDir = 0, curErrInv = 0;
-                        int aboveDir = 0, aboveInv = 0;
-                        if ( !pruneDir ) {
-                            curErrDir = Sasimi_PatternErrorDistExact64(
-                                pOdc, vGoldPosVals, pMaskIdxBitPos, nErrBits,
-                                w, b, flipDir, vErrLimitBits,
-                                pWorkA, pWorkB, pWorkD, &aboveDir
-                            );
-                            if ( aboveDir ) pruneDir = 1;
-                            else if ( curErrDir > worstErrorDir ) worstErrorDir = curErrDir;
-                        }
-                        if ( !pruneInv ) {
-                            curErrInv = Sasimi_PatternErrorDistExact64(
-                                pOdc, vGoldPosVals, pMaskIdxBitPos, nErrBits,
-                                w, b, flipInv, vErrLimitBits,
-                                pWorkA, pWorkB, pWorkD, &aboveInv
-                            );
-                            if ( aboveInv ) pruneInv = 1;
-                            else if ( curErrInv > worstErrorInv ) worstErrorInv = curErrInv;
-                        }
-                    } else {
-                        ABC_INT64_T deltaDir = 0;
-                        ABC_INT64_T deltaInv = 0;
+                    ABC_INT64_T deltaDir = 0;
+                    ABC_INT64_T deltaInv = 0;
 
-                        if ( flipDir || flipInv ) {
-                            int m;
-                            for ( m = 0; m < Vec_PtrSize(pOdc->vBaseMasks); m++ ) {
-                                unsigned * pFlipMask = (unsigned *)Vec_PtrEntry(pOdc->vFlipMasks, m);
-                                unsigned * pBaseMask = (unsigned *)Vec_PtrEntry(pOdc->vBaseMasks, m);
-                                int errFlip = (pFlipMask[w] >> b) & 1;
-                                int errBase = (pBaseMask[w] >> b) & 1;
-                                int change = errFlip - errBase; // +1/0/-1
+                    if ( flipDir || flipInv ) {
+                        int m;
+                        for ( m = 0; m < Vec_PtrSize(pOdc->vBaseMasks); m++ ) {
+                            unsigned * pFlipMask = (unsigned *)Vec_PtrEntry(pOdc->vFlipMasks, m);
+                            unsigned * pBaseMask = (unsigned *)Vec_PtrEntry(pOdc->vBaseMasks, m);
+                            int errFlip = (pFlipMask[w] >> b) & 1;
+                            int errBase = (pBaseMask[w] >> b) & 1;
+                            int change = errFlip - errBase; // +1/0/-1
 
-                                if ( change == 0 ) continue;
+                            if ( change == 0 ) continue;
+                            if ( fUseED ) {
+                                ABC_INT64_T ww = pMaskIdxWeights[m];
+                                if ( flipDir ) deltaDir += (change > 0 ? ww : -ww);
+                                if ( flipInv ) deltaInv += (change > 0 ? ww : -ww);
+                            } else {
                                 if ( flipDir ) deltaDir += change;
                                 if ( flipInv ) deltaInv += change;
                             }
                         }
+                    }
 
-                        {
-                            ABC_INT64_T curErrDir = pPatternBaseErrors[patIdx] + deltaDir;
-                            ABC_INT64_T curErrInv = pPatternBaseErrors[patIdx] + deltaInv;
+                    {
+                        ABC_INT64_T curErrDir = pPatternBaseErrors[patIdx] + deltaDir;
+                        ABC_INT64_T curErrInv = pPatternBaseErrors[patIdx] + deltaInv;
 
-                            if ( !pruneDir ) {
-                                if ( curErrDir > nErrLimit ) pruneDir = 1;
-                                else if ( curErrDir > worstErrorDir ) worstErrorDir = curErrDir;
-                            }
-                            if ( !pruneInv ) {
-                                if ( curErrInv > nErrLimit ) pruneInv = 1;
-                                else if ( curErrInv > worstErrorInv ) worstErrorInv = curErrInv;
-                            }
+                        if ( !pruneDir ) {
+                            if ( curErrDir > nErrLimit ) pruneDir = 1;
+                            else if ( curErrDir > worstErrorDir ) worstErrorDir = curErrDir;
+                        }
+                        if ( !pruneInv ) {
+                            if ( curErrInv > nErrLimit ) pruneInv = 1;
+                            else if ( curErrInv > worstErrorInv ) worstErrorInv = curErrInv;
                         }
                     }
 
@@ -59085,11 +58877,6 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
 
     ABC_FREE( pPatternBaseErrors );
     ABC_FREE( pMaskIdxWeights );
-    ABC_FREE( pMaskIdxBitPos );
-    ABC_FREE( pWorkA );
-    ABC_FREE( pWorkB );
-    ABC_FREE( pWorkD );
-    if ( vErrLimitBits ) Vec_IntFree( vErrLimitBits );
     ABC_FREE( pCounts );
     Vec_PtrFree( vFanoutCounts );
     Vec_PtrFree( vPseudoPos );
@@ -59139,11 +58926,6 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
     ABC_INT64_T nErrLimit = fUseED
         ? Sasimi_ParseMaxErrDist64( pParams->pMaxErrorDistStr )
         : (ABC_INT64_T)pParams->nMaxError;
-    Vec_Int_t * vErrLimitBits = NULL;
-    int * pMaskIdxBitPos = NULL;
-    int nErrBits = 1;
-    int * pWorkA = NULL, * pWorkB = NULL, * pWorkD = NULL;
-
     ABC_INT64_T * pMaskIdxWeights = NULL;
     ABC_INT64_T * pPatternBaseErrors = NULL;
 
@@ -59163,35 +58945,10 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
         return Vec_PtrAlloc(0);
     }
 
-    pMaskIdxBitPos = Sasimi_BuildMaskIdxBitPos( vSortedPosInput, pParams->pPoConfigFile, &nErrBits );
-    if ( !pMaskIdxBitPos ) {
-        st__free_table( tName2Po );
-        Vec_PtrFree( vSortedPosInput );
-        Vec_PtrFree( vSortedPosGold );
-        return Vec_PtrAlloc(0);
-    }
-
-    if ( fUseED ) {
-        char * pThr = pParams->pMaxErrorDistStr ? pParams->pMaxErrorDistStr : "0";
-        vErrLimitBits = ParseBigIntToBits( pThr );
-        pWorkA = ABC_ALLOC( int, nErrBits );
-        pWorkB = ABC_ALLOC( int, nErrBits );
-        pWorkD = ABC_ALLOC( int, nErrBits );
-        if ( !vErrLimitBits || !pWorkA || !pWorkB || !pWorkD ) {
-            if ( vErrLimitBits ) Vec_IntFree( vErrLimitBits );
-            ABC_FREE( pWorkA ); ABC_FREE( pWorkB ); ABC_FREE( pWorkD );
-            ABC_FREE( pMaskIdxBitPos );
-            st__free_table( tName2Po );
-            Vec_PtrFree( vSortedPosInput );
-            Vec_PtrFree( vSortedPosGold );
-            return Vec_PtrAlloc(0);
-        }
-    } else {
-        pMaskIdxWeights = Sasimi_BuildMaskIdxWeights( vSortedPosInput, pParams->pPoConfigFile );
-        if ( !pMaskIdxWeights ) {
-            pMaskIdxWeights = ABC_ALLOC( ABC_INT64_T, Vec_PtrSize(vSortedPosInput) );
-            for ( i = 0; i < Vec_PtrSize(vSortedPosInput); i++ ) pMaskIdxWeights[i] = 1;
-        }
+    pMaskIdxWeights = Sasimi_BuildMaskIdxWeights( vSortedPosInput, pParams->pPoConfigFile );
+    if ( !pMaskIdxWeights ) {
+        pMaskIdxWeights = ABC_ALLOC( ABC_INT64_T, Vec_PtrSize(vSortedPosInput) );
+        for ( i = 0; i < Vec_PtrSize(vSortedPosInput); i++ ) pMaskIdxWeights[i] = (fUseED ? 0 : 1);
     }
 
     unsigned seed = (unsigned)time(NULL);
@@ -59214,17 +58971,6 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
     pFile = fopen( pFileNameCands, "r" );
     if ( pFile == NULL ) {
         printf("Error: Cannot open candidate file %s\n", pFileNameCands);
-        ABC_FREE( pPatternBaseErrors );
-        ABC_FREE( pMaskIdxWeights );
-        ABC_FREE( pMaskIdxBitPos );
-        ABC_FREE( pWorkA ); ABC_FREE( pWorkB ); ABC_FREE( pWorkD );
-        if ( vErrLimitBits ) Vec_IntFree( vErrLimitBits );
-        Vec_PtrForEachEntry( void *, vSimInfo, pData, i ) ABC_FREE( pData );
-        Vec_PtrFree( vSimInfo );
-        Vec_PtrForEachEntry( void *, vGoldPosVals, pData, i ) ABC_FREE( pData );
-        Vec_PtrFree( vGoldPosVals );
-        Vec_PtrFree( vTopoNodes );
-        Vec_PtrFree( vSortedPosInput );
         st__free_table( tName2Po );
         return vCands;
     }
@@ -59258,12 +59004,10 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
     fclose( pFile );
 
     int nGroupsProcessed = 0;
-    if ( !fUseED ) {
-        pPatternBaseErrors = Sasimi_PrecomputePatternBaseErrorsAny(
-            pNtk, vSortedPosInput, vSimInfo, vGoldPosVals, nWords, pParams->nPatterns,
-            0, pMaskIdxWeights
-        );
-    }
+    pPatternBaseErrors = Sasimi_PrecomputePatternBaseErrorsAny(
+        pNtk, vSortedPosInput, vSimInfo, vGoldPosVals, nWords, pParams->nPatterns,
+        fUseED, pMaskIdxWeights
+    );
 
     for ( i = 0; i < nObjMax; i++ ) {
         if ( pBuckets[i] == NULL ) continue; 
@@ -59304,6 +59048,8 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
                 unsigned diffDir = valT ^ valS; 
                 unsigned diffInv = valT ^ ~valS; 
 
+                if ( diffDir == 0 && diffInv == 0 ) continue;
+
                 for ( b = 0; b < 32; b++ ) {
                     int patIdx = w * 32 + b;
                     if ( patIdx >= pParams->nPatterns ) break;
@@ -59311,69 +59057,52 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
                     int flipDir = (diffDir >> b) & 1;
                     int flipInv = (diffInv >> b) & 1;
 
-                    if ( fUseED ) {
-                        ABC_INT64_T curErrDir = 0, curErrInv = 0;
-                        int aboveDir = 0, aboveInv = 0;
-                        if ( !pruneDir ) {
-                            curErrDir = Sasimi_PatternErrorDistExact64(
-                                pOdc, vGoldPosVals, pMaskIdxBitPos, nErrBits,
-                                w, b, flipDir, vErrLimitBits,
-                                pWorkA, pWorkB, pWorkD, &aboveDir
-                            );
-                            if ( aboveDir ) pruneDir = 1;
-                            else if ( curErrDir > worstErrorDir ) worstErrorDir = curErrDir;
-                        }
-                        if ( !pruneInv ) {
-                            curErrInv = Sasimi_PatternErrorDistExact64(
-                                pOdc, vGoldPosVals, pMaskIdxBitPos, nErrBits,
-                                w, b, flipInv, vErrLimitBits,
-                                pWorkA, pWorkB, pWorkD, &aboveInv
-                            );
-                            if ( aboveInv ) pruneInv = 1;
-                            else if ( curErrInv > worstErrorInv ) worstErrorInv = curErrInv;
-                        }
-                    } else {
-                        if ( !flipDir && !flipInv ) {
-                            ABC_INT64_T baseErr = pPatternBaseErrors[patIdx];
-                            if ( !pruneDir && baseErr > nErrLimit ) pruneDir = 1;
-                            if ( !pruneInv && baseErr > nErrLimit ) pruneInv = 1;
-                            if ( !pruneDir && baseErr > worstErrorDir ) worstErrorDir = baseErr;
-                            if ( !pruneInv && baseErr > worstErrorInv ) worstErrorInv = baseErr;
-                            if ( pruneDir && pruneInv ) goto NEXT_CAND_EXT;
-                            continue;
-                        }
+                    if ( !flipDir && !flipInv ) {
+                        ABC_INT64_T baseErr = pPatternBaseErrors[patIdx];
+                        if ( !pruneDir && baseErr > nErrLimit ) pruneDir = 1;
+                        if ( !pruneInv && baseErr > nErrLimit ) pruneInv = 1;
+                        if ( !pruneDir && baseErr > worstErrorDir ) worstErrorDir = baseErr;
+                        if ( !pruneInv && baseErr > worstErrorInv ) worstErrorInv = baseErr;
+                        if ( pruneDir && pruneInv ) goto NEXT_CAND_EXT;
+                        continue;
+                    }
 
-                        ABC_INT64_T deltaDir = 0;
-                        ABC_INT64_T deltaInv = 0;
+                    ABC_INT64_T deltaDir = 0;
+                    ABC_INT64_T deltaInv = 0;
 
-                        {
-                            int m;
-                            for ( m = 0; m < Vec_PtrSize(pOdc->vBaseMasks); m++ ) {
-                                unsigned * pFlipMask = (unsigned *)Vec_PtrEntry(pOdc->vFlipMasks, m);
-                                unsigned * pBaseMask = (unsigned *)Vec_PtrEntry(pOdc->vBaseMasks, m);
+                    {
+                        int m;
+                        for ( m = 0; m < Vec_PtrSize(pOdc->vBaseMasks); m++ ) {
+                            unsigned * pFlipMask = (unsigned *)Vec_PtrEntry(pOdc->vFlipMasks, m);
+                            unsigned * pBaseMask = (unsigned *)Vec_PtrEntry(pOdc->vBaseMasks, m);
 
-                                int errFlip = (pFlipMask[w] >> b) & 1;
-                                int errBase = (pBaseMask[w] >> b) & 1;
-                                int change = errFlip - errBase;
-                                if ( change == 0 ) continue;
+                            int errFlip = (pFlipMask[w] >> b) & 1;
+                            int errBase = (pBaseMask[w] >> b) & 1;
+                            int change = errFlip - errBase;
+                            if ( change == 0 ) continue;
 
+                            if ( fUseED ) {
+                                ABC_INT64_T ww = pMaskIdxWeights[m];
+                                if ( flipDir ) deltaDir += (change > 0 ? ww : -ww);
+                                if ( flipInv ) deltaInv += (change > 0 ? ww : -ww);
+                            } else {
                                 if ( flipDir ) deltaDir += change;
                                 if ( flipInv ) deltaInv += change;
                             }
                         }
+                    }
 
-                        {
-                            ABC_INT64_T curErrDir = pPatternBaseErrors[patIdx] + deltaDir;
-                            ABC_INT64_T curErrInv = pPatternBaseErrors[patIdx] + deltaInv;
+                    {
+                        ABC_INT64_T curErrDir = pPatternBaseErrors[patIdx] + deltaDir;
+                        ABC_INT64_T curErrInv = pPatternBaseErrors[patIdx] + deltaInv;
 
-                            if ( !pruneDir ) {
-                                if ( curErrDir > nErrLimit ) pruneDir = 1;
-                                else if ( curErrDir > worstErrorDir ) worstErrorDir = curErrDir;
-                            }
-                            if ( !pruneInv ) {
-                                if ( curErrInv > nErrLimit ) pruneInv = 1;
-                                else if ( curErrInv > worstErrorInv ) worstErrorInv = curErrInv;
-                            }
+                        if ( !pruneDir ) {
+                            if ( curErrDir > nErrLimit ) pruneDir = 1;
+                            else if ( curErrDir > worstErrorDir ) worstErrorDir = curErrDir;
+                        }
+                        if ( !pruneInv ) {
+                            if ( curErrInv > nErrLimit ) pruneInv = 1;
+                            else if ( curErrInv > worstErrorInv ) worstErrorInv = curErrInv;
                         }
                     }
 
@@ -59435,11 +59164,6 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
 
     ABC_FREE( pPatternBaseErrors );
     ABC_FREE( pMaskIdxWeights );
-    ABC_FREE( pMaskIdxBitPos );
-    ABC_FREE( pWorkA );
-    ABC_FREE( pWorkB );
-    ABC_FREE( pWorkD );
-    if ( vErrLimitBits ) Vec_IntFree( vErrLimitBits );
     st__free_table( tName2Po );
     Vec_PtrFree( vSortedPosInput );
     Vec_PtrForEachEntry( void *, vSimInfo, pData, i ) ABC_FREE( pData );
@@ -59816,6 +59540,48 @@ usage:
     Abc_Print( -2, "\t-M <str> : max ED threshold (decimal or 0xHEX)\n" );
     Abc_Print( -2, "\t-v       : verbose output\n" );
     return 1;
+}
+
+/**
+ * @brief 为 Baseline 准备网表：遍历所有内部节点，强制创建 rc_ 开头的 PO
+ * 这样做的目的是模拟 E-graph 导出的 "展平" 结构，使 SASIMI 能够看到网表内部的所有节点。
+ */
+static void Abc_NtkInjectBaselinePseudoPos( Abc_Ntk_t * pNtk )
+{
+    Abc_Obj_t * pObj, * pPoNew;
+    int i;
+    char Buffer[2000];
+
+    // 务必确保是在 Logic Network (Netlist) 状态下操作，或者 AIG 状态下
+    // 这里我们遍历所有的 Node (Logic Gates)
+    // 注意：使用 Vec_Ptr 收集现有节点，因为我们将在循环中添加新 PO，这会改变 ObjList
+    Vec_Ptr_t * vNodes = Abc_NtkDfs( pNtk, 0 );
+    
+    Vec_PtrForEachEntry( Abc_Obj_t *, vNodes, pObj, i )
+    {
+        // 跳过 PI, PO, Constant, Box 等，只关注内部逻辑节点
+        if ( !Abc_ObjIsNode(pObj) ) continue;
+
+        // 创建新的 PO
+        pPoNew = Abc_NtkCreatePo( pNtk );
+        // 连接：新 PO 的输入是当前内部节点
+        Abc_ObjAddFanin( pPoNew, pObj );
+
+        // 命名：强制使用 rc_ 前缀 + 原节点名 (或 ID)
+        // 如果原节点有名，用原名；否则用 ID
+        char * pName = Abc_ObjName(pObj);
+        if ( pName )
+            sprintf( Buffer, "rc_%s", pName );
+        else
+            sprintf( Buffer, "rc_n%d", Abc_ObjId(pObj) );
+
+        Abc_ObjAssignName( pPoNew, Buffer, NULL );
+    }
+    
+    Vec_PtrFree( vNodes );
+    
+    // 更新网表的 PI/PO 计数信息等
+    Abc_NtkOrderCisCos( pNtk );
 }
 
 // ===========================================================================

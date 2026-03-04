@@ -41,7 +41,7 @@ for iter in {1..20}; do
         abc -c "sasimi_baseline_sat \
                 -m ${max_ham_dist} \
                 -e ${max_error_dist} \
-                -v -R 128 -k 100 \
+                -v -R 1024 -k 100 \
                 -p ${work_dir}/counterexamples.pat \
                 -g ${work_dir}/ori.eqn \
                 -o ${work_dir}/als.eqn \
