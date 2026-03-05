@@ -785,6 +785,7 @@ fn sanitize_op(op: &str) -> String {
         "^" | "xor" => "xor",
         "!" | "not" => "not",
         "&" | "concat" => "cat",
+        "Apx" | "apx" => "apx",
         "0" | "false" => "zero",
         "1" | "true"  => "one",
         _ => op, // 变量名保持原样
@@ -1623,7 +1624,6 @@ impl TimingAnalysisContext {
 // ============================================================================
 // Part 3: 主函数 - 导出 EQN 并进行 Union 候选探索
 // ============================================================================
-
 pub fn saturated_egraph_to_eqn_with_cycles(
     egraph: &egg::EGraph<Prop, ()>,
     po_mapping: &HashMap<String, Id>,
@@ -1825,7 +1825,7 @@ pub fn saturated_egraph_to_eqn_with_cycles(
         // C. 加权随机采样
         let mut candidates: Vec<(String, String, i32)> = Vec::new(); 
         let mut rng = rand::thread_rng();
-        let max_attempts = target_count * 20; // 稍微增加尝试上限
+        let max_attempts = target_count * 2; // 稍微增加尝试上限
         let mut attempts = 0;
         let mut seen_pairs: HashSet<(Id, Id)> = HashSet::new();
 

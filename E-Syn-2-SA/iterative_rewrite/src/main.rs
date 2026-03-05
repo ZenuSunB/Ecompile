@@ -170,7 +170,6 @@ struct Args {
     // 近似综合参数, 最大误差距离
     #[arg(long, default_value = "40")]
     max_error_dist: String,
-
 }
 
 // 将原有逻辑提取到单独函数

@@ -58159,6 +58159,23 @@ static int Sasimi_CompareCand( const void * a, const void * b ) {
     return 0;
 }
 
+// static int Sasimi_CompareCand( const void * a, const void * b ) {
+//     // qsort 传入的是指向指针的指针，需要两次解引用
+//     Sasimi_Cand_t * p1 = *(Sasimi_Cand_t **)a;
+//     Sasimi_Cand_t * p2 = *(Sasimi_Cand_t **)b;
+
+//     // 1. 第一优先级
+//     if ( p1->Gain > p2->Gain ) return -1; // p1 排在前面
+//     if ( p1->Gain < p2->Gain ) return 1;  // p2 排在前面
+
+//     // 2. 第二优先级
+//     if ( p1->ErrorVal < p2->ErrorVal ) return -1; // p1 排在前面
+//     if ( p1->ErrorVal > p2->ErrorVal ) return 1;  // p2 排在前面
+
+//     return 0;
+// }
+
+
 // ===========================================================================
 // 2. MFFC (Maximum Fanout Free Cone) 计算 - 针对 "Pseudo-PO" 优化
 // ===========================================================================
@@ -59240,7 +59257,6 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
 
     Vec_PtrForEachEntry( void *, vGoldPosVals, pData, i ) ABC_FREE( pData );
     Vec_PtrFree( vGoldPosVals );
-
     Vec_PtrFree( vSortedPosInput );
 
     return vCands;
@@ -59797,6 +59813,8 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheck(Abc_Frame_t * pAbc, int argc, ch
         }
         if ( Params.pPoConfigFile == NULL || Params.pPoConfigFile[0] == '\0' ) {
             Abc_Print( 1, "Info: ED mode without -P. Using lexicographic PO order weights: 2^0,2^1,...\n" );
+        } else {
+            Abc_Print( 1, "Info: ED mode with -P %s. Using custom PO order weights from file.\n", Params.pPoConfigFile );
         }
     }
 
@@ -59864,10 +59882,10 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheck(Abc_Frame_t * pAbc, int argc, ch
     Vec_Ptr_t * vCands;
     abctime clk = Abc_Clock();
     if ( pFileNameCands ) {
-        if ( fVerbose ) printf("Running SASIMI in Verification Mode (Cands=%s)...\n", pFileNameCands);
+        if ( fVerbose ) printf("Running SASIMI in Verification Mode (Cands = %s)...\n", pFileNameCands);
         vCands = Abc_NtkSasimiGetExtCandidates( pNtkInput, pNtkGold, &Params, pFileNameCands );
     } else {
-        if ( fVerbose ) printf("Running SASIMI (Pats=%d, Ext=%d, Gain=%d, Err=%d)...\n",
+        if ( fVerbose ) printf("Running SASIMI (Pats = %d, Ext = %d, Gain = %d, Err = %d)...\n",
                                Params.nPatterns, Params.nExtPatNum, Params.nMinGain, Params.nMaxError);
         vCands = Abc_NtkSasimiFindCandidates( pNtkInput, pNtkGold, &Params );
     }

@@ -1658,19 +1658,34 @@ pub fn run_iterative_rewrite_modestrV2(mut config: IterativeRewriteConfig) -> Re
         if 0 <= config.current_mode && config.current_mode <= 2  {
             println!("{}", "  >> [执行] 开始近似等价语义等价检查...".yellow());    
             // - step1: 生成带所有allpo的eqn文件
-            let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&saturated.egraph, &current_po_mapping, None).unwrap();
+            // let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&saturated.egraph, &current_po_mapping, None).unwrap();
+            let union_lac_path = config.work_dir.join("union_lac_cands.txt"); 
+            let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&saturated.egraph, &current_po_mapping, Some((&union_lac_path, 10000))).unwrap();
+
             let all_po_eqn_content = format!("OUTORDER = {} {};\n{}", real_po_outorder, all_po_outorder, eqn_content);
             let saturated_eqn_path = config.work_dir.join("saturated.allpo.eqn");
             std::fs::write(&saturated_eqn_path, all_po_eqn_content).context("  保存 saturated.allpo.eqn 失败")?;
             {
                 // - step2: 调用abc进行近似等价类划分文件，并读取反例文件
-                let abc_command: String = format!(
-                    "get_sasimi_classes -v -R 256 -m {error_bound} -k 100 -p {dir}/counterexamples.pat -g {dir}/ori.eqn {dir}/saturated.allpo.eqn {dir}/saturated.txt;", 
-                    error_bound = config.max_ham_dist,
-                    dir=config.work_dir.display(),
-                );
-                // debug print abc command
-                // println!("  >> [调试] ABC 命令: {}", abc_command);
+                let abc_command;
+                if config.error_mode == "ham" {
+                    abc_command = format!(
+                                "get_sasimi_classes -v -R 8196 -m {error_bound} -k 100 -p {dir}/counterexamples.pat -g {dir}/ori.eqn -c {ulp} {dir}/saturated.allpo.eqn {dir}/saturated.txt;", 
+                                error_bound = config.max_ham_dist,
+                                ulp = union_lac_path.display(),
+                                dir=config.work_dir.display(),
+                            );
+                } else {
+                    abc_command = format!(
+                                "get_sasimi_classes -v -R 8196 -M {error_bound} -k 100 -p {dir}/counterexamples.pat -g {dir}/ori.eqn -E -P {poconfig} -c {ulp} {dir}/saturated.allpo.eqn {dir}/saturated.txt;", 
+                                error_bound = config.max_error_dist,
+                                poconfig = config.poconfig,
+                                ulp = union_lac_path.display(),
+                                dir=config.work_dir.display(),
+                            );
+                }
+        
+
                 match call_abc_external_with_mode_with_command(&abc_command, Some("get_log")) { 
                     Ok((_, log)) => {  
                         println!("     {}", log);
@@ -1771,7 +1786,7 @@ pub fn run_iterative_rewrite_modestrV2(mut config: IterativeRewriteConfig) -> Re
         println!("提取完成，成本: {}", format!("{:.2}", current_cost).yellow());    
 
         // ---------------------------- 4.8 检查是否改进 ----------------------------    
-        if current_cost < *best_cost || ((current_cost - *best_cost) / *best_cost < 0.000) || is_update_best {
+        if current_cost < *best_cost || ((current_cost - *best_cost) / *best_cost < 0.050) || is_update_best {
             // 替换abc_read_command中的best关键字为rewrite_result
             let abc_read_command = abc_read_command.replace("best", "rewrite_result");
             let sat_passed = perform_sat_check(&config, &abc_read_command)?;
@@ -2397,16 +2412,32 @@ fn perform_sat_check(config: &IterativeRewriteConfig, abc_read_command: &String)
 
     // 2. 生成 CNF
     // 注意：使用 rewrite_result.v 生成临时 eqn 用于比较
-    let abc_cmd_cnf = format!(
-        "{}; write_eqn {}; \
-         get_hamming_distance_check_cnf -e {} -d {} {} {};",
-        abc_read_command,
-        temp_eqn_path.display(),
-        config.max_ham_dist,
-        miter_cnf_file_path.display(),
-        ori_eqn_path.display(),
-        temp_eqn_path.display()
-    );
+    let abc_cmd_cnf: String;
+    if config.error_mode == "ham" {
+        abc_cmd_cnf = format!(
+            "{}; write_eqn {}; \
+            get_hamming_distance_check_cnf -e {} -d {} {} {};",
+            abc_read_command,
+            temp_eqn_path.display(),
+            config.max_ham_dist,
+            miter_cnf_file_path.display(),
+            ori_eqn_path.display(),
+            temp_eqn_path.display()
+        );
+    } else {
+        abc_cmd_cnf = format!(
+            "{}; write_eqn {}; \
+            get_error_distance_check_cnf -e {} -p {} -d {} {} {};",
+            abc_read_command,
+            temp_eqn_path.display(),
+            config.max_error_dist,
+            config.poconfig,
+            miter_cnf_file_path.display(),
+            ori_eqn_path.display(),
+            temp_eqn_path.display()
+        );
+    }
+
     call_abc_external_with_mode_with_command(&abc_cmd_cnf,None);
 
     // 3. 求解
