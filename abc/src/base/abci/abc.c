@@ -59268,13 +59268,15 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
     char NameA[500], NameB[500];
     int EstGain;
 
-    int nWords, i, k, w, b;
+    int nWords, i, k, w;
     int fComplT, fComplS;
     int bestType;
     ABC_INT64_T bestErr64;
+    unsigned lastMask;
 
     Sasimi_Odc_t * pOdc = NULL;
-    unsigned * pSimT = NULL; 
+    Sasimi_DeltaTab_t * pTab = NULL;
+    unsigned * pSimT = NULL;
     unsigned * pSimS = NULL;
     unsigned * pSrc = NULL;
     unsigned * pDst = NULL;
@@ -59305,12 +59307,15 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
 
     Abc_NtkLevel( pNtk );
     nWords = Abc_BitWordNum( pParams->nPatterns );
+    lastMask = Sasimi_LastWordMask( pParams->nPatterns );
 
     vSortedPosInput = Abc_NtkCollectAndSortValidPos( pNtk );
     vSortedPosGold  = Abc_NtkCollectAndSortValidPos( pNtkGold );
     if ( Vec_PtrSize(vSortedPosInput) != Vec_PtrSize(vSortedPosGold) ) {
         printf("Error: Mismatch in valid PO count.\n");
         st__free_table( tName2Po );
+        Vec_PtrFree( vSortedPosInput );
+        Vec_PtrFree( vSortedPosGold );
         return Vec_PtrAlloc(0);
     }
 
@@ -59320,223 +59325,207 @@ static Vec_Ptr_t * Abc_NtkSasimiGetExtCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * 
         for ( i = 0; i < Vec_PtrSize(vSortedPosInput); i++ ) pMaskIdxWeights[i] = (fUseED ? 0 : 1);
     }
 
-    unsigned seed = (unsigned)time(NULL);
-    vSimGold = Sasimi_RunRandomSim( pNtkGold, pParams, seed );
-    vGoldPosVals = Vec_PtrAlloc( Vec_PtrSize(vSortedPosGold) );
-    Vec_PtrForEachEntry( Abc_Obj_t *, vSortedPosGold, pPoGold, i ) {
-        pSrc = (unsigned*)Vec_PtrEntry(vSimGold, Abc_ObjId(pPoGold));
-        pDst = ABC_ALLOC( unsigned, nWords );
-        memcpy( pDst, pSrc, sizeof(unsigned) * nWords );
-        Vec_PtrPush( vGoldPosVals, pDst );
-    }
-    Vec_PtrForEachEntry( void *, vSimGold, pData, i ) ABC_FREE( pData );
-    Vec_PtrFree( vSimGold );
-    Vec_PtrFree( vSortedPosGold ); 
+    {
+        unsigned seed = (unsigned)time(NULL);
+        vSimGold = Sasimi_RunRandomSim( pNtkGold, pParams, seed );
+        vGoldPosVals = Vec_PtrAlloc( Vec_PtrSize(vSortedPosGold) );
+        Vec_PtrForEachEntry( Abc_Obj_t *, vSortedPosGold, pPoGold, i ) {
+            pSrc = (unsigned*)Vec_PtrEntry(vSimGold, Abc_ObjId(pPoGold));
+            pDst = ABC_ALLOC( unsigned, nWords );
+            memcpy( pDst, pSrc, sizeof(unsigned) * nWords );
+            Vec_PtrPush( vGoldPosVals, pDst );
+        }
+        Vec_PtrForEachEntry( void *, vSimGold, pData, i ) ABC_FREE( pData );
+        Vec_PtrFree( vSimGold );
+        Vec_PtrFree( vSortedPosGold );
 
-    vSimInfo = Sasimi_RunRandomSim( pNtk, pParams, seed );
-    vTopoNodes = Abc_NtkDfs( pNtk, 0 ); 
+        vSimInfo = Sasimi_RunRandomSim( pNtk, pParams, seed );
+    }
+
+    vTopoNodes = Abc_NtkDfs( pNtk, 0 );
     Vec_PtrForEachEntry( Abc_Obj_t *, vTopoNodes, pObj, i ) pObj->iTemp = i;
 
     pFile = fopen( pFileNameCands, "r" );
     if ( pFile == NULL ) {
         printf("Error: Cannot open candidate file %s\n", pFileNameCands);
         st__free_table( tName2Po );
+        ABC_FREE( pMaskIdxWeights );
+        Vec_PtrFree( vSortedPosInput );
+        Vec_PtrForEachEntry( void *, vSimInfo, pData, i ) ABC_FREE( pData );
+        Vec_PtrFree( vSimInfo );
+        Vec_PtrForEachEntry( void *, vGoldPosVals, pData, i ) ABC_FREE( pData );
+        Vec_PtrFree( vGoldPosVals );
+        Vec_PtrFree( vTopoNodes );
         return vCands;
     }
 
-    int nObjMax = Abc_NtkObjNumMax(pNtk);
-    Vec_Ptr_t ** pBuckets = ABC_CALLOC( Vec_Ptr_t *, nObjMax );
+    {
+        int nObjMax = Abc_NtkObjNumMax(pNtk);
+        Vec_Ptr_t ** pBuckets = ABC_CALLOC( Vec_Ptr_t *, nObjMax );
+        int nGroupsProcessed = 0;
 
-    printf("Loading and grouping candidates from %s...\n", pFileNameCands);
-    while ( fgets( Buffer, 1000, pFile ) ) {
-        Abc_Obj_t * pObjA = NULL;
-        Abc_Obj_t * pObjB = NULL;
-        if ( sscanf( Buffer, "%s %s %d", NameA, NameB, &EstGain ) != 3 ) continue;
-        if ( !st__lookup( tName2Po, NameA, (char **)&pObjA ) ) pObjA = NULL;
-        if ( !st__lookup( tName2Po, NameB, (char **)&pObjB ) ) pObjB = NULL;
-        if ( !pObjA || !pObjB ) continue;
+        printf("Loading and grouping candidates from %s...\n", pFileNameCands);
+        while ( fgets( Buffer, 1000, pFile ) ) {
+            Abc_Obj_t * pObjA = NULL;
+            Abc_Obj_t * pObjB = NULL;
+            if ( sscanf( Buffer, "%s %s %d", NameA, NameB, &EstGain ) != 3 ) continue;
+            if ( !st__lookup( tName2Po, NameA, (char **)&pObjA ) ) pObjA = NULL;
+            if ( !st__lookup( tName2Po, NameB, (char **)&pObjB ) ) pObjB = NULL;
+            if ( !pObjA || !pObjB ) continue;
 
-        if ( !pBuckets[Abc_ObjId(pObjA)] ) pBuckets[Abc_ObjId(pObjA)] = Vec_PtrAlloc(4);
-        {
-            Sasimi_RawCand_t * pRaw1 = ABC_ALLOC( Sasimi_RawCand_t, 1 );
-            pRaw1->pObj = pObjB; pRaw1->Gain = EstGain;
-            Vec_PtrPush( pBuckets[Abc_ObjId(pObjA)], pRaw1 );
+            if ( !pBuckets[Abc_ObjId(pObjA)] ) pBuckets[Abc_ObjId(pObjA)] = Vec_PtrAlloc(4);
+            {
+                Sasimi_RawCand_t * pRaw1 = ABC_ALLOC( Sasimi_RawCand_t, 1 );
+                pRaw1->pObj = pObjB; pRaw1->Gain = EstGain;
+                Vec_PtrPush( pBuckets[Abc_ObjId(pObjA)], pRaw1 );
+            }
+
+            if ( !pBuckets[Abc_ObjId(pObjB)] ) pBuckets[Abc_ObjId(pObjB)] = Vec_PtrAlloc(4);
+            {
+                Sasimi_RawCand_t * pRaw2 = ABC_ALLOC( Sasimi_RawCand_t, 1 );
+                pRaw2->pObj = pObjA; pRaw2->Gain = EstGain;
+                Vec_PtrPush( pBuckets[Abc_ObjId(pObjB)], pRaw2 );
+            }
         }
+        fclose( pFile );
 
-        if ( !pBuckets[Abc_ObjId(pObjB)] ) pBuckets[Abc_ObjId(pObjB)] = Vec_PtrAlloc(4);
-        {
-            Sasimi_RawCand_t * pRaw2 = ABC_ALLOC( Sasimi_RawCand_t, 1 );
-            pRaw2->pObj = pObjA; pRaw2->Gain = EstGain;
-            Vec_PtrPush( pBuckets[Abc_ObjId(pObjB)], pRaw2 );
-        }
-    }
-    fclose( pFile );
-
-    int nGroupsProcessed = 0;
-    pPatternBaseErrors = Sasimi_PrecomputePatternBaseErrorsAny(
-        pNtk, vSortedPosInput, vSimInfo, vGoldPosVals, nWords, pParams->nPatterns,
-        fUseED, pMaskIdxWeights
-    );
-
-    for ( i = 0; i < nObjMax; i++ ) {
-        if ( pBuckets[i] == NULL ) continue; 
-        if ( Vec_PtrSize(pBuckets[i]) == 0 ) continue;
-
-        pPoTarg = Abc_NtkObj( pNtk, i ); 
-        pTargDriver = Abc_ObjFanin0(pPoTarg);
-        nGroupsProcessed++;
-
-        pOdc = Sasimi_ComputeGlobalErrorMasks_Full( 
-            pNtk, pTargDriver, vSimInfo, nWords, vTopoNodes, vGoldPosVals, vSortedPosInput 
+        pPatternBaseErrors = Sasimi_PrecomputePatternBaseErrorsAny(
+            pNtk, vSortedPosInput, vSimInfo, vGoldPosVals, nWords, pParams->nPatterns,
+            fUseED, pMaskIdxWeights
         );
 
-        pSimT = (unsigned*)Vec_PtrEntry( vSimInfo, Abc_ObjId(pTargDriver) );
-        fComplT = Abc_ObjFaninC0(pPoTarg);
+        for ( i = 0; i < nObjMax; i++ ) {
+            if ( pBuckets[i] == NULL || Vec_PtrSize(pBuckets[i]) == 0 ) continue;
 
-        Sasimi_RawCand_t * pRawCand;
-        Vec_PtrForEachEntry( Sasimi_RawCand_t *, pBuckets[i], pRawCand, k ) {
-            pPoSub = pRawCand->pObj;
-            pSubDriver = Abc_ObjFanin0(pPoSub);
-            EstGain = pRawCand->Gain;
+            pPoTarg = Abc_NtkObj( pNtk, i );
+            if ( !pPoTarg || Abc_ObjFaninNum(pPoTarg) == 0 ) continue;
+            pTargDriver = Abc_ObjFanin0(pPoTarg);
+            nGroupsProcessed++;
 
-            if ( pTargDriver == pSubDriver ) continue;
-            if ( Abc_ObjLevel(pSubDriver) >= Abc_ObjLevel(pTargDriver) ) continue;
+            pOdc = Sasimi_ComputeGlobalErrorMasks_Full(
+                pNtk, pTargDriver, vSimInfo, nWords, vTopoNodes, vGoldPosVals, vSortedPosInput
+            );
+            pTab = Sasimi_BuildTargetDeltaTable(
+                pOdc, vGoldPosVals, nWords, pParams->nPatterns, fUseED, pMaskIdxWeights
+            );
 
-            fComplS = Abc_ObjFaninC0(pPoSub);
-            pSimS = (unsigned*)Vec_PtrEntry( vSimInfo, Abc_ObjId(pSubDriver) );
+            pSimT = (unsigned*)Vec_PtrEntry( vSimInfo, Abc_ObjId(pTargDriver) );
+            fComplT = Abc_ObjFaninC0(pPoTarg);
 
-            ABC_INT64_T worstErrorDir = 0;
-            ABC_INT64_T worstErrorInv = 0;
-            int pruneDir = 0;
-            int pruneInv = 0;
+            {
+                Sasimi_RawCand_t * pRawCand;
+                Vec_PtrForEachEntry( Sasimi_RawCand_t *, pBuckets[i], pRawCand, k ) {
+                    int pruneDir = 0, pruneInv = 0;
+                    ABC_INT64_T worstErrorDir = 0, worstErrorInv = 0;
 
-            for ( w = 0; w < nWords; w++ ) {
-                unsigned valT = fComplT ? ~pSimT[w] : pSimT[w];
-                unsigned valS = fComplS ? ~pSimS[w] : pSimS[w];
+                    pPoSub = pRawCand->pObj;
+                    pSubDriver = Abc_ObjFanin0(pPoSub);
+                    EstGain = pRawCand->Gain;
 
-                unsigned diffDir = valT ^ valS; 
-                unsigned diffInv = valT ^ ~valS; 
+                    if ( pTargDriver == pSubDriver ) continue;
+                    if ( Abc_ObjLevel(pSubDriver) >= Abc_ObjLevel(pTargDriver) ) continue;
 
-                if ( diffDir == 0 && diffInv == 0 ) continue;
+                    fComplS = Abc_ObjFaninC0(pPoSub);
+                    pSimS = (unsigned*)Vec_PtrEntry( vSimInfo, Abc_ObjId(pSubDriver) );
 
-                for ( b = 0; b < 32; b++ ) {
-                    int patIdx = w * 32 + b;
-                    if ( patIdx >= pParams->nPatterns ) break;
+                    for ( w = 0; w < nWords; w++ ) {
+                        unsigned valT = fComplT ? ~pSimT[w] : pSimT[w];
+                        unsigned valS = fComplS ? ~pSimS[w] : pSimS[w];
+                        unsigned diffDir = valT ^ valS;
+                        unsigned diffInv = valT ^ ~valS;
 
-                    int flipDir = (diffDir >> b) & 1;
-                    int flipInv = (diffInv >> b) & 1;
-
-                    if ( !flipDir && !flipInv ) {
-                        ABC_INT64_T baseErr = pPatternBaseErrors[patIdx];
-                        ABC_INT64_T absBase = fUseED
-                            ? (baseErr < 0 ? -baseErr : baseErr)
-                            : baseErr;
-                        if ( !pruneDir && absBase > nErrLimit ) pruneDir = 1;
-                        if ( !pruneInv && absBase > nErrLimit ) pruneInv = 1;
-                        if ( !pruneDir && absBase > worstErrorDir ) worstErrorDir = absBase;
-                        if ( !pruneInv && absBase > worstErrorInv ) worstErrorInv = absBase;
-                        if ( pruneDir && pruneInv ) goto NEXT_CAND_EXT;
-                        continue;
-                    }
-
-                    ABC_INT64_T deltaDir = 0;
-                    ABC_INT64_T deltaInv = 0;
-
-                    {
-                        int m;
-                        for ( m = 0; m < Vec_PtrSize(pOdc->vBaseMasks); m++ ) {
-                            unsigned * pFlipMask = (unsigned *)Vec_PtrEntry(pOdc->vFlipMasks, m);
-                            unsigned * pBaseMask = (unsigned *)Vec_PtrEntry(pOdc->vBaseMasks, m);
-
-                            if ( fUseED ) {
-                                ABC_INT64_T ww = pMaskIdxWeights[m];
-                                unsigned * pGoldMask = (unsigned *)Vec_PtrEntry(vGoldPosVals, m);
-                                int errFlip = (pFlipMask[w] >> b) & 1;
-                                int errBase = (pBaseMask[w] >> b) & 1;
-                                int gBit = (pGoldMask[w] >> b) & 1;
-                                int aBase = errBase ^ gBit;
-                                int aFlip = errFlip ^ gBit;
-                                int change = aFlip - aBase;
-                                if ( change == 0 || ww == 0 ) continue;
-                                if ( flipDir ) deltaDir += (change > 0 ? ww : -ww);
-                                if ( flipInv ) deltaInv += (change > 0 ? ww : -ww);
-                            } else {
-                                int errFlip = (pFlipMask[w] >> b) & 1;
-                                int errBase = (pBaseMask[w] >> b) & 1;
-                                int change = errFlip - errBase;
-                                if ( change == 0 ) continue;
-                                if ( flipDir ) deltaDir += change;
-                                if ( flipInv ) deltaInv += change;
-                            }
+                        if ( w == nWords - 1 ) {
+                            diffDir &= lastMask;
+                            diffInv &= lastMask;
                         }
-                    }
-
-                    {
-                        ABC_INT64_T curErrDir = pPatternBaseErrors[patIdx] + deltaDir;
-                        ABC_INT64_T curErrInv = pPatternBaseErrors[patIdx] + deltaInv;
 
                         if ( !pruneDir ) {
-                            ABC_INT64_T absDir = fUseED
-                                ? (curErrDir < 0 ? -curErrDir : curErrDir)
-                                : curErrDir;
-                            if ( absDir > nErrLimit ) pruneDir = 1;
-                            else if ( absDir > worstErrorDir ) worstErrorDir = absDir;
+                            int b;
+                            for ( b = 0; b < 32; b++ ) {
+                                int patIdx = w * 32 + b;
+                                ABC_INT64_T curErr, absErr;
+                                if ( patIdx >= pParams->nPatterns ) break;
+
+                                if ( (diffDir >> b) & 1 ) {
+                                    ABC_INT64_T delta = fUseED ? pTab->pDeltaED[w*32 + b] : (ABC_INT64_T)pTab->pDeltaHD[w*32 + b];
+                                    curErr = pPatternBaseErrors[patIdx] + delta;
+                                } else {
+                                    curErr = pPatternBaseErrors[patIdx];
+                                }
+                                absErr = fUseED ? (curErr < 0 ? -curErr : curErr) : curErr;
+                                if ( absErr > nErrLimit ) { pruneDir = 1; break; }
+                                if ( absErr > worstErrorDir ) worstErrorDir = absErr;
+                            }
                         }
+
+                        if ( pruneDir && pruneInv ) goto NEXT_CAND_EXT;
+
                         if ( !pruneInv ) {
-                            ABC_INT64_T absInv = fUseED
-                                ? (curErrInv < 0 ? -curErrInv : curErrInv)
-                                : curErrInv;
-                            if ( absInv > nErrLimit ) pruneInv = 1;
-                            else if ( absInv > worstErrorInv ) worstErrorInv = absInv;
+                            int b;
+                            for ( b = 0; b < 32; b++ ) {
+                                int patIdx = w * 32 + b;
+                                ABC_INT64_T curErr, absErr;
+                                if ( patIdx >= pParams->nPatterns ) break;
+
+                                if ( (diffInv >> b) & 1 ) {
+                                    ABC_INT64_T delta = fUseED ? pTab->pDeltaED[w*32 + b] : (ABC_INT64_T)pTab->pDeltaHD[w*32 + b];
+                                    curErr = pPatternBaseErrors[patIdx] + delta;
+                                } else {
+                                    curErr = pPatternBaseErrors[patIdx];
+                                }
+                                absErr = fUseED ? (curErr < 0 ? -curErr : curErr) : curErr;
+                                if ( absErr > nErrLimit ) { pruneInv = 1; break; }
+                                if ( absErr > worstErrorInv ) worstErrorInv = absErr;
+                            }
                         }
+
+                        if ( pruneDir && pruneInv ) goto NEXT_CAND_EXT;
                     }
 
-                    if ( pruneDir && pruneInv ) goto NEXT_CAND_EXT;
+                    NEXT_CAND_EXT: ;
+                    bestType = -1;
+                    bestErr64 = (ABC_INT64_T)0x7fffffffffffffffLL;
+
+                    if ( !pruneDir ) { bestType = 2; bestErr64 = worstErrorDir; }
+                    if ( !pruneInv && (bestType == -1 || worstErrorInv < bestErr64) ) {
+                        bestType = 3;
+                        bestErr64 = worstErrorInv;
+                    }
+
+                    if ( bestType != -1 ) {
+                        int bestErrInt;
+                        Sasimi_Cand_t * pCand;
+                        if ( bestErr64 > 0x7fffffffLL ) bestErrInt = 0x7fffffff;
+                        else if ( bestErr64 < 0 ) bestErrInt = 0;
+                        else bestErrInt = (int)bestErr64;
+
+                        pCand = ABC_ALLOC( Sasimi_Cand_t, 1 );
+                        pCand->pTarg = pPoTarg;
+                        pCand->pSub  = pPoSub;
+                        pCand->Type  = bestType;
+                        pCand->Gain  = EstGain;
+                        pCand->ErrorVal = bestErrInt;
+                        pCand->Score = (double)pCand->Gain / (double)(bestErrInt + 1);
+                        Vec_PtrPush( vCands, pCand );
+                    }
                 }
             }
 
-            NEXT_CAND_EXT: ;
-            bestType = -1; 
-            bestErr64 = (ABC_INT64_T)0x7fffffffffffffffLL;
-
-            if ( !pruneDir ) { bestType = 2; bestErr64 = worstErrorDir; }
-            if ( !pruneInv ) {
-                if ( bestType == -1 || worstErrorInv < bestErr64 ) {
-                    bestType = 3; bestErr64 = worstErrorInv;
-                }
-            }
-
-            if ( bestType != -1 ) {
-                int bestErrInt;
-                if ( bestErr64 > 0x7fffffffLL ) bestErrInt = 0x7fffffff;
-                else if ( bestErr64 < 0 ) bestErrInt = 0;
-                else bestErrInt = (int)bestErr64;
-
-                Sasimi_Cand_t * pCand = ABC_ALLOC( Sasimi_Cand_t, 1 );
-                pCand->pTarg = pPoTarg; 
-                pCand->pSub  = pPoSub;
-                pCand->Type  = bestType;
-                pCand->Gain  = EstGain; 
-                pCand->ErrorVal = bestErrInt;
-                pCand->Score = (double)pCand->Gain / (double)(bestErrInt + 1);
-                Vec_PtrPush( vCands, pCand );
-            }
+            if ( pTab ) { Sasimi_FreeTargetDeltaTable( pTab ); pTab = NULL; }
+            if ( pOdc ) { Sasimi_OdcFree( pOdc ); pOdc = NULL; }
         }
 
-        if ( pOdc ) { Sasimi_OdcFree( pOdc ); pOdc = NULL; }
-
-    }
-
-    for ( i = 0; i < nObjMax; i++ ) {
-        if ( pBuckets[i] ) {
-            Sasimi_RawCand_t * pRaw;
-            Vec_PtrForEachEntry( Sasimi_RawCand_t *, pBuckets[i], pRaw, k ) ABC_FREE( pRaw );
-            Vec_PtrFree( pBuckets[i] );
+        for ( i = 0; i < nObjMax; i++ ) {
+            if ( pBuckets[i] ) {
+                Sasimi_RawCand_t * pRaw;
+                Vec_PtrForEachEntry( Sasimi_RawCand_t *, pBuckets[i], pRaw, k ) ABC_FREE( pRaw );
+                Vec_PtrFree( pBuckets[i] );
+            }
         }
-    }
-    ABC_FREE( pBuckets );
+        ABC_FREE( pBuckets );
 
-    printf("Info: Processed %d target groups. Found %d candidates.\n", nGroupsProcessed, Vec_PtrSize(vCands));
+        printf("Info: Processed %d target groups. Found %d candidates.\n", nGroupsProcessed, Vec_PtrSize(vCands));
+    }
 
     if ( Vec_PtrSize(vCands) > 0 ) {
         qsort( Vec_PtrArray(vCands), Vec_PtrSize(vCands), sizeof(void*), Sasimi_CompareCand );
