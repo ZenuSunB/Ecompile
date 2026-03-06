@@ -1,0 +1,141 @@
+ 
+****************************************
+Report : area
+Design : netlist
+Version: O-2018.06-SP1
+Date   : Thu Sep 25 16:18:23 2025
+****************************************
+
+Information: Updating design information... (UID-85)
+Library(s) Used:
+
+    NangateOpenCellLibrary (File: /mnt/input/standard-cell/NangateOpenCellLibrary.db)
+
+Number of ports:                           24
+Number of nets:                            96
+Number of cells:                           80
+Number of combinational cells:             80
+Number of sequential cells:                 0
+Number of macros/black boxes:               0
+Number of buf/inv:                         21
+Number of references:                      11
+
+Combinational area:                 87.248000
+Buf/Inv area:                       11.172000
+Noncombinational area:               0.000000
+Macro/Black Box area:                0.000000
+Net Interconnect area:      undefined  (Wire load has zero net area)
+
+Total cell area:                    87.248000
+Total area:                 undefined
+1
+ 
+****************************************
+Report : timing
+        -path full
+        -delay max
+        -max_paths 1
+Design : netlist
+Version: O-2018.06-SP1
+Date   : Thu Sep 25 16:18:23 2025
+****************************************
+
+Operating Conditions: typical   Library: NangateOpenCellLibrary
+Wire Load Model Mode: enclosed
+
+  Startpoint: ys__n1 (input port)
+  Endpoint: ys__n110 (output port)
+  Path Group: default
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  netlist            5K_hvratio_1_1        NangateOpenCellLibrary
+
+  Point                                    Incr       Path
+  -----------------------------------------------------------
+  input external delay                     0.00       0.00 r
+  ys__n1 (in)                              0.00       0.00 r
+  g01/ZN (INV_X1)                          0.02       0.02 f
+  g12/ZN (OAI22_X1)                        0.08       0.11 r
+  g13/ZN (INV_X1)                          0.04       0.14 f
+  g47/ZN (OAI22_X1)                        0.08       0.22 r
+  g48/ZN (INV_X1)                          0.03       0.25 f
+  g57/ZN (OAI222_X1)                       0.09       0.34 r
+  g58/ZN (INV_X1)                          0.03       0.37 f
+  g67/ZN (OAI221_X1)                       0.07       0.43 r
+  g68/ZN (INV_X1)                          0.02       0.46 f
+  g74/ZN (OAI22_X1)                        0.06       0.52 r
+  g75/Z (XOR2_X1)                          0.07       0.59 r
+  g78/ZN (OAI22_X1)                        0.05       0.64 f
+  ys__n110 (out)                           0.04       0.68 f
+  data arrival time                                   0.68
+
+  max_delay                              500.00     500.00
+  output external delay                    0.00     500.00
+  data required time                                500.00
+  -----------------------------------------------------------
+  data required time                                500.00
+  data arrival time                                  -0.68
+  -----------------------------------------------------------
+  slack (MET)                                       499.32
+
+
+1
+Information: Propagating switching activity (low effort zero delay simulation). (PWR-6)
+Warning: There is no defined clock in the design. (PWR-80)
+Warning: Design has unannotated primary inputs. (PWR-414)
+ 
+****************************************
+Report : power
+        -analysis_effort low
+Design : netlist
+Version: O-2018.06-SP1
+Date   : Thu Sep 25 16:18:23 2025
+****************************************
+
+
+Library(s) Used:
+
+    NangateOpenCellLibrary (File: /mnt/input/standard-cell/NangateOpenCellLibrary.db)
+
+
+Operating Conditions: typical   Library: NangateOpenCellLibrary
+Wire Load Model Mode: enclosed
+
+Design        Wire Load Model            Library
+------------------------------------------------
+netlist                5K_hvratio_1_1    NangateOpenCellLibrary
+
+
+Global Operating Voltage = 1.1  
+Power-specific unit information :
+    Voltage Units = 1V
+    Capacitance Units = 1.000000ff
+    Time Units = 1ns
+    Dynamic Power Units = 1uW    (derived from V,C,T units)
+    Leakage Power Units = 1nW
+
+
+  Cell Internal Power  =  34.8329 uW   (44%)
+  Net Switching Power  =  43.8976 uW   (56%)
+                         ---------
+Total Dynamic Power    =  78.7305 uW  (100%)
+
+Cell Leakage Power     =   2.1713 uW
+
+Information: report_power power group summary does not include estimated clock tree power. (PWR-789)
+
+                 Internal         Switching           Leakage            Total
+Power Group      Power            Power               Power              Power   (   %    )  Attrs
+--------------------------------------------------------------------------------------------------
+io_pad             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+memory             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+black_box          0.0000            0.0000            0.0000            0.0000  (   0.00%)
+clock_network      0.0000            0.0000            0.0000            0.0000  (   0.00%)
+register           0.0000            0.0000            0.0000            0.0000  (   0.00%)
+sequential         0.0000            0.0000            0.0000            0.0000  (   0.00%)
+combinational     34.8329           43.8976        2.1713e+03           80.9018  ( 100.00%)
+--------------------------------------------------------------------------------------------------
+Total             34.8329 uW        43.8976 uW     2.1713e+03 nW        80.9018 uW
+1

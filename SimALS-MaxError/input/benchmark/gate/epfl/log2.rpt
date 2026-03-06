@@ -1,0 +1,444 @@
+ 
+****************************************
+Report : area
+Design : log2
+Version: O-2018.06-SP1
+Date   : Thu Sep 25 16:15:06 2025
+****************************************
+
+Information: Updating design information... (UID-85)
+Library(s) Used:
+
+    NangateOpenCellLibrary (File: /mnt/input/standard-cell/NangateOpenCellLibrary.db)
+
+Number of ports:                           64
+Number of nets:                         19632
+Number of cells:                        19600
+Number of combinational cells:          19600
+Number of sequential cells:                 0
+Number of macros/black boxes:               0
+Number of buf/inv:                       2433
+Number of references:                      26
+
+Combinational area:              21480.564004
+Buf/Inv area:                     1294.356013
+Noncombinational area:               0.000000
+Macro/Black Box area:                0.000000
+Net Interconnect area:      undefined  (Wire load has zero net area)
+
+Total cell area:                 21480.564004
+Total area:                 undefined
+1
+ 
+****************************************
+Report : timing
+        -path full
+        -delay max
+        -max_paths 1
+Design : log2
+Version: O-2018.06-SP1
+Date   : Thu Sep 25 16:15:07 2025
+****************************************
+
+Operating Conditions: typical   Library: NangateOpenCellLibrary
+Wire Load Model Mode: enclosed
+
+  Startpoint: pi29 (input port)
+  Endpoint: po31 (output port)
+  Path Group: default
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  log2               5K_hvratio_1_1        NangateOpenCellLibrary
+
+  Point                                    Incr       Path
+  -----------------------------------------------------------
+  input external delay                     0.00       0.00 f
+  pi29 (in)                                0.00       0.00 f
+  g00028/ZN (INV_X1)                       0.79       0.79 r
+  g00049/ZN (NOR2_X1)                      1.55       2.34 f
+  g00050/ZN (INV_X1)                       1.44       3.78 r
+  g00085/ZN (NOR2_X1)                      0.07       3.85 f
+  g00086/ZN (INV_X1)                       0.17       4.02 r
+  g00403/ZN (NOR2_X1)                      0.12       4.14 f
+  g01388/ZN (OR2_X1)                       0.09       4.23 f
+  g01391/ZN (OR3_X1)                       0.09       4.32 f
+  g01392/ZN (OR4_X1)                       0.13       4.44 f
+  g01989/ZN (OR4_X1)                       0.13       4.57 f
+  g02009/ZN (OR4_X1)                       0.13       4.70 f
+  g02010/ZN (NOR4_X1)                      0.78       5.48 r
+  g02011/ZN (INV_X1)                       0.23       5.71 f
+  g04996/ZN (NOR2_X1)                      0.13       5.84 r
+  g05010/Z (XOR2_X1)                       0.23       6.07 r
+  g07073/ZN (OAI221_X1)                    0.09       6.16 f
+  g07074/ZN (INV_X1)                       0.07       6.23 r
+  g07084/ZN (NOR2_X1)                      0.03       6.26 f
+  g07086/ZN (NOR2_X1)                      0.04       6.30 r
+  g07087/ZN (NOR3_X1)                      0.03       6.33 f
+  g07088/ZN (OR2_X1)                       0.09       6.42 f
+  g07093/ZN (NOR2_X1)                      0.05       6.47 r
+  g07097/ZN (OAI21_X1)                     0.04       6.51 f
+  g07098/ZN (NOR2_X1)                      0.06       6.57 r
+  g07104/ZN (NOR2_X1)                      0.03       6.60 f
+  g07105/ZN (NOR2_X1)                      0.06       6.66 r
+  g07112/ZN (XNOR2_X1)                     0.08       6.73 r
+  g07114/ZN (OAI22_X1)                     0.06       6.79 f
+  g07117/ZN (NOR2_X1)                      0.06       6.85 r
+  g07122/ZN (NOR2_X1)                      0.03       6.87 f
+  g07123/ZN (AOI21_X1)                     0.08       6.95 r
+  g07124/ZN (NAND2_X1)                     0.04       6.99 f
+  g07125/ZN (INV_X1)                       0.03       7.02 r
+  g07129/ZN (OAI22_X1)                     0.04       7.06 f
+  g07130/ZN (NAND2_X1)                     0.05       7.11 r
+  g07131/ZN (INV_X1)                       0.02       7.13 f
+  g07135/ZN (OAI22_X1)                     0.06       7.19 r
+  g07136/ZN (INV_X1)                       0.03       7.22 f
+  g07137/ZN (NOR2_X1)                      0.06       7.28 r
+  g07144/ZN (OAI22_X1)                     0.04       7.32 f
+  g07145/ZN (OAI21_X1)                     0.07       7.39 r
+  g07147/ZN (NOR2_X1)                      0.03       7.42 f
+  g07150/ZN (OAI21_X1)                     0.06       7.49 r
+  g07154/ZN (NOR2_X1)                      0.03       7.52 f
+  g07158/ZN (OAI21_X1)                     0.06       7.58 r
+  g07160/ZN (NOR2_X1)                      0.03       7.61 f
+  g07163/ZN (OAI21_X1)                     0.07       7.67 r
+  g07164/ZN (NAND2_X1)                     0.04       7.71 f
+  g07165/ZN (OAI221_X1)                    0.04       7.75 r
+  g07166/ZN (OAI21_X1)                     0.05       7.80 f
+  g07167/ZN (NAND2_X1)                     0.05       7.84 r
+  g07168/ZN (INV_X1)                       0.02       7.86 f
+  g07172/ZN (OAI22_X1)                     0.07       7.93 r
+  g07173/ZN (NAND2_X1)                     0.04       7.98 f
+  g07176/ZN (NAND2_X1)                     0.04       8.01 r
+  g07177/ZN (OAI21_X1)                     0.04       8.05 f
+  g07178/ZN (NAND2_X1)                     0.05       8.10 r
+  g07179/ZN (INV_X1)                       0.02       8.12 f
+  g07183/ZN (OAI22_X1)                     0.07       8.19 r
+  g07184/ZN (NAND2_X1)                     0.04       8.24 f
+  g07185/ZN (INV_X1)                       0.03       8.27 r
+  g07192/ZN (OAI22_X1)                     0.04       8.31 f
+  g07193/ZN (NAND2_X1)                     0.05       8.35 r
+  g07194/ZN (INV_X1)                       0.02       8.38 f
+  g07197/ZN (OAI22_X1)                     0.07       8.45 r
+  g07199/ZN (NOR2_X1)                      0.03       8.48 f
+  g07203/ZN (OAI21_X1)                     0.06       8.54 r
+  g07204/ZN (NAND2_X1)                     0.04       8.58 f
+  g07205/ZN (INV_X1)                       0.03       8.61 r
+  g07208/ZN (OAI22_X1)                     0.04       8.65 f
+  g07209/ZN (AND2_X1)                      0.05       8.71 f
+  g07213/ZN (OAI22_X1)                     0.05       8.76 r
+  g07214/ZN (INV_X1)                       0.03       8.78 f
+  g07216/ZN (NOR2_X1)                      0.05       8.84 r
+  g07222/ZN (OAI21_X1)                     0.05       8.88 f
+  g07634/ZN (AOI21_X1)                     0.07       8.95 r
+  g07635/ZN (INV_X1)                       0.02       8.97 f
+  g07636/ZN (OAI21_X1)                     0.04       9.01 r
+  g07642/ZN (NAND2_X1)                     0.03       9.05 f
+  g07643/ZN (OAI211_X1)                    0.04       9.08 r
+  g07644/ZN (OAI21_X1)                     0.05       9.13 f
+  g07650/ZN (AND2_X1)                      0.05       9.18 f
+  g07654/ZN (OAI21_X1)                     0.05       9.23 r
+  g07656/ZN (OAI21_X1)                     0.04       9.26 f
+  g07658/ZN (OAI211_X1)                    0.04       9.30 r
+  g07659/ZN (OAI221_X1)                    0.05       9.35 f
+  g07669/ZN (AOI21_X1)                     0.06       9.41 r
+  g07670/ZN (NOR2_X1)                      0.03       9.43 f
+  g07671/ZN (AOI21_X1)                     0.05       9.48 r
+  g07672/ZN (NOR2_X1)                      0.04       9.52 f
+  g07673/ZN (NAND2_X1)                     0.04       9.56 r
+  g07674/ZN (INV_X1)                       0.02       9.58 f
+  g07677/ZN (OAI22_X1)                     0.07       9.65 r
+  g07678/ZN (NAND2_X1)                     0.04       9.70 f
+  g07679/ZN (INV_X1)                       0.03       9.73 r
+  g07687/ZN (OAI22_X1)                     0.04       9.77 f
+  g07688/ZN (OAI21_X1)                     0.07       9.84 r
+  g07689/ZN (NAND2_X1)                     0.04       9.88 f
+  g07690/ZN (INV_X1)                       0.03       9.91 r
+  g07699/ZN (OAI22_X1)                     0.04       9.95 f
+  g07740/ZN (NOR2_X1)                      0.05      10.00 r
+  g07741/ZN (INV_X1)                       0.04      10.04 f
+  g07745/ZN (OAI211_X1)                    0.04      10.08 r
+  g07746/ZN (OAI221_X1)                    0.06      10.14 f
+  g07749/ZN (NOR2_X1)                      0.06      10.20 r
+  g07753/ZN (AOI21_X1)                     0.03      10.23 f
+  g07815/ZN (NOR2_X1)                      0.07      10.30 r
+  g07816/ZN (INV_X1)                       0.04      10.34 f
+  g08377/ZN (NAND2_X1)                     0.04      10.39 r
+  g08378/ZN (AOI211_X1)                    0.03      10.42 f
+  g08380/ZN (OAI33_X1)                     0.48      10.90 r
+  g08381/ZN (INV_X1)                       0.27      11.17 f
+  g09898/ZN (NAND2_X1)                     0.10      11.27 r
+  g09900/ZN (OAI22_X1)                     0.04      11.31 f
+  g09903/ZN (AOI221_X1)                    0.13      11.44 r
+  g09904/ZN (INV_X1)                       0.07      11.51 f
+  g09906/ZN (NOR2_X1)                      0.06      11.57 r
+  g09907/ZN (OAI21_X1)                     0.05      11.62 f
+  g09909/ZN (OAI22_X1)                     0.12      11.74 r
+  g12296/ZN (OAI221_X1)                    0.07      11.80 f
+  g12297/ZN (XNOR2_X1)                     0.09      11.89 f
+  g12298/ZN (OAI21_X1)                     0.07      11.97 r
+  g12299/ZN (NAND2_X1)                     0.04      12.01 f
+  g12305/ZN (NAND2_X1)                     0.03      12.04 r
+  g12306/ZN (OAI21_X1)                     0.04      12.08 f
+  g12307/ZN (XNOR2_X1)                     0.07      12.15 f
+  g12311/ZN (OAI22_X1)                     0.08      12.23 r
+  g12315/ZN (NAND2_X1)                     0.04      12.27 f
+  g12319/ZN (AOI21_X1)                     0.06      12.33 r
+  g12322/ZN (NAND2_X1)                     0.04      12.37 f
+  g12323/ZN (INV_X1)                       0.03      12.41 r
+  g12327/ZN (OAI22_X1)                     0.04      12.44 f
+  g12328/ZN (NOR2_X1)                      0.06      12.50 r
+  g12335/ZN (AOI21_X1)                     0.03      12.53 f
+  g12336/ZN (AOI211_X1)                    0.08      12.61 r
+  g12347/ZN (AOI221_X1)                    0.04      12.65 f
+  g12353/ZN (NAND2_X1)                     0.05      12.70 r
+  g12354/ZN (INV_X1)                       0.02      12.73 f
+  g12357/ZN (OAI22_X1)                     0.07      12.80 r
+  g12358/ZN (NAND2_X1)                     0.04      12.84 f
+  g12368/ZN (NAND2_X1)                     0.04      12.88 r
+  g12375/ZN (NOR2_X1)                      0.03      12.91 f
+  g12379/ZN (OAI21_X1)                     0.06      12.97 r
+  g12380/ZN (AOI22_X1)                     0.05      13.02 f
+  g12381/ZN (NAND2_X1)                     0.04      13.07 r
+  g12382/ZN (INV_X1)                       0.02      13.09 f
+  g12385/ZN (OAI22_X1)                     0.07      13.16 r
+  g12388/ZN (NAND2_X1)                     0.04      13.20 f
+  g12392/ZN (NAND2_X1)                     0.03      13.24 r
+  g12393/ZN (OAI21_X1)                     0.04      13.28 f
+  g12395/ZN (NOR2_X1)                      0.05      13.33 r
+  g12398/ZN (OAI21_X1)                     0.04      13.38 f
+  g12400/ZN (NOR2_X1)                      0.05      13.43 r
+  g12403/ZN (OAI21_X1)                     0.04      13.47 f
+  g12405/ZN (NOR2_X1)                      0.05      13.52 r
+  g12409/ZN (OAI21_X1)                     0.04      13.56 f
+  g12410/ZN (NAND2_X1)                     0.04      13.60 r
+  g12411/ZN (INV_X1)                       0.02      13.63 f
+  g12414/ZN (OAI22_X1)                     0.06      13.69 r
+  g12415/ZN (OAI22_X1)                     0.05      13.74 f
+  g12416/ZN (OAI22_X1)                     0.08      13.82 r
+  g12417/ZN (NAND2_X1)                     0.04      13.87 f
+  g12430/ZN (NAND2_X1)                     0.03      13.90 r
+  g12431/ZN (OAI21_X1)                     0.04      13.94 f
+  g12446/ZN (NAND2_X1)                     0.04      13.99 r
+  g12448/ZN (OAI21_X1)                     0.04      14.02 f
+  g12449/Z (XOR2_X1)                       0.08      14.10 f
+  g12456/ZN (NAND2_X1)                     0.04      14.14 r
+  g12457/ZN (OAI21_X1)                     0.05      14.19 f
+  g12736/ZN (NOR2_X1)                      0.06      14.25 r
+  g12737/ZN (NAND2_X1)                     0.04      14.29 f
+  g12742/ZN (OAI211_X1)                    0.05      14.35 r
+  g12764/ZN (NAND2_X1)                     0.04      14.39 f
+  g12765/ZN (OAI21_X1)                     0.04      14.43 r
+  g12766/Z (XOR2_X1)                       0.11      14.54 r
+  g12767/ZN (INV_X1)                       0.03      14.57 f
+  g13180/ZN (OAI21_X1)                     0.05      14.62 r
+  g13181/ZN (INV_X1)                       0.02      14.65 f
+  g13182/ZN (NOR3_X1)                      0.06      14.70 r
+  g13183/ZN (OAI22_X1)                     0.05      14.75 f
+  g13189/ZN (AND2_X1)                      0.05      14.80 f
+  g13221/ZN (OAI22_X1)                     0.06      14.86 r
+  g13223/ZN (NOR2_X1)                      0.03      14.89 f
+  g13258/ZN (OAI21_X1)                     0.11      15.00 r
+  g13284/ZN (OAI21_X1)                     0.06      15.06 f
+  g13287/ZN (OAI211_X1)                    0.08      15.14 r
+  g13288/ZN (INV_X1)                       0.03      15.17 f
+  g13343/ZN (NOR2_X1)                      0.08      15.25 r
+  g13347/ZN (AOI21_X1)                     0.05      15.29 f
+  g13349/ZN (OAI22_X1)                     0.07      15.37 r
+  g13360/ZN (NAND2_X1)                     0.04      15.41 f
+  g13361/ZN (INV_X1)                       0.04      15.44 r
+  g13362/ZN (OAI21_X1)                     0.03      15.48 f
+  g13363/ZN (OAI211_X1)                    0.04      15.52 r
+  g13367/ZN (OAI211_X1)                    0.05      15.57 f
+  g13386/ZN (NOR2_X1)                      0.07      15.64 r
+  g13390/ZN (OAI22_X1)                     0.04      15.68 f
+  g13391/ZN (AOI21_X1)                     0.08      15.75 r
+  g13398/ZN (NAND2_X1)                     0.04      15.79 f
+  g13402/ZN (OAI21_X1)                     0.04      15.84 r
+  g13409/ZN (NAND2_X1)                     0.04      15.87 f
+  g13410/ZN (INV_X1)                       0.04      15.91 r
+  g13414/ZN (AOI21_X1)                     0.03      15.94 f
+  g13415/ZN (OAI22_X1)                     0.08      16.02 r
+  g13419/ZN (NOR2_X1)                      0.03      16.05 f
+  g13422/ZN (OAI22_X1)                     0.09      16.14 r
+  g13423/ZN (INV_X1)                       0.04      16.18 f
+  g13427/ZN (NOR2_X1)                      0.06      16.24 r
+  g13428/ZN (INV_X1)                       0.04      16.28 f
+  g13442/ZN (OAI221_X1)                    0.08      16.35 r
+  g13444/ZN (NAND2_X1)                     0.05      16.40 f
+  g13445/ZN (INV_X1)                       0.05      16.45 r
+  g13455/ZN (NOR2_X1)                      0.03      16.48 f
+  g13463/ZN (OAI21_X1)                     0.07      16.55 r
+  g13464/ZN (INV_X1)                       0.03      16.58 f
+  g13489/ZN (NOR2_X1)                      0.05      16.63 r
+  g13496/ZN (OAI21_X1)                     0.03      16.66 f
+  g13498/ZN (AOI221_X1)                    0.13      16.80 r
+  g13499/ZN (NOR2_X1)                      0.04      16.83 f
+  g13582/ZN (OAI221_X1)                    0.05      16.88 r
+  g13583/ZN (INV_X1)                       0.02      16.91 f
+  g13584/ZN (AOI211_X1)                    0.11      17.02 r
+  g13637/ZN (NOR2_X1)                      0.03      17.05 f
+  g13645/ZN (OAI21_X1)                     0.05      17.10 r
+  g13646/ZN (OAI221_X1)                    0.05      17.15 f
+  g13647/ZN (OAI211_X1)                    0.05      17.21 r
+  g13663/ZN (NAND2_X1)                     0.05      17.26 f
+  g13744/ZN (OAI21_X1)                     0.05      17.30 r
+  g13745/ZN (AOI211_X1)                    0.03      17.34 f
+  g13746/ZN (AOI21_X1)                     0.06      17.40 r
+  g13747/Z (XOR2_X1)                       0.45      17.85 r
+  g13748/ZN (INV_X1)                       0.16      18.01 f
+  g14041/ZN (NOR2_X1)                      0.10      18.11 r
+  g14120/ZN (NOR2_X1)                      0.04      18.15 f
+  g14122/ZN (OAI211_X1)                    0.04      18.19 r
+  g14125/ZN (OAI21_X1)                     0.04      18.23 f
+  g14126/ZN (AOI221_X1)                    0.37      18.60 r
+  g14127/ZN (INV_X1)                       0.08      18.67 f
+  g14129/ZN (NOR2_X1)                      0.09      18.77 r
+  g14130/ZN (OAI21_X1)                     0.08      18.85 f
+  g14131/ZN (INV_X1)                       0.08      18.93 r
+  g14135/ZN (NOR2_X1)                      0.06      18.98 f
+  g14136/ZN (OAI21_X1)                     0.06      19.05 r
+  g14138/ZN (OAI21_X1)                     0.04      19.09 f
+  g14139/ZN (INV_X1)                       0.04      19.13 r
+  g14140/ZN (OAI22_X1)                     0.04      19.17 f
+  g14141/ZN (INV_X1)                       0.07      19.23 r
+  g15747/ZN (NAND2_X1)                     0.04      19.27 f
+  g16033/ZN (AOI22_X1)                     0.07      19.34 r
+  g16034/ZN (INV_X1)                       0.03      19.37 f
+  g16035/ZN (NOR2_X1)                      0.06      19.42 r
+  g16706/ZN (OAI22_X1)                     0.05      19.47 f
+  g16770/ZN (AOI21_X1)                     0.07      19.54 r
+  g16771/ZN (NAND2_X1)                     0.05      19.59 f
+  g17005/ZN (NAND2_X1)                     0.04      19.63 r
+  g17006/ZN (OAI22_X1)                     0.03      19.66 f
+  g17007/ZN (INV_X1)                       0.03      19.69 r
+  g17008/ZN (OAI21_X1)                     0.03      19.73 f
+  g17009/ZN (INV_X1)                       0.03      19.76 r
+  g17010/ZN (NOR2_X1)                      0.03      19.79 f
+  g17025/ZN (AOI21_X1)                     0.07      19.86 r
+  g17138/ZN (NOR2_X1)                      0.03      19.89 f
+  g17139/ZN (AOI21_X1)                     0.08      19.97 r
+  g17140/ZN (NAND2_X1)                     0.04      20.01 f
+  g17142/ZN (OAI21_X1)                     0.06      20.07 r
+  g17143/ZN (INV_X1)                       0.03      20.11 f
+  g17154/ZN (OAI221_X1)                    0.07      20.17 r
+  g17155/ZN (INV_X1)                       0.03      20.20 f
+  g17163/ZN (NOR2_X1)                      0.06      20.26 r
+  g17280/ZN (NOR2_X1)                      0.03      20.29 f
+  g17281/ZN (AOI21_X1)                     0.06      20.36 r
+  g17282/ZN (XNOR2_X1)                     0.06      20.42 f
+  g17388/ZN (NOR3_X1)                      0.10      20.52 r
+  g17530/ZN (NAND2_X1)                     0.05      20.57 f
+  g17655/ZN (NOR2_X1)                      0.07      20.64 r
+  g17656/ZN (INV_X1)                       0.04      20.67 f
+  g17662/ZN (NOR2_X1)                      0.05      20.72 r
+  g17663/ZN (INV_X1)                       0.03      20.75 f
+  g17665/ZN (NAND2_X1)                     0.03      20.78 r
+  g17772/Z (XOR2_X1)                       0.10      20.88 r
+  g17773/ZN (INV_X1)                       0.03      20.91 f
+  g18016/ZN (OAI21_X1)                     0.05      20.96 r
+  g18018/ZN (NOR2_X1)                      0.04      21.01 f
+  g18020/ZN (AOI21_X1)                     0.07      21.07 r
+  g18021/Z (XOR2_X1)                       0.05      21.12 f
+  g18133/ZN (NOR2_X1)                      0.05      21.18 r
+  g18239/ZN (NAND2_X1)                     0.04      21.22 f
+  g18350/ZN (NOR2_X1)                      0.05      21.27 r
+  g18351/ZN (INV_X1)                       0.03      21.30 f
+  g18543/ZN (OR2_X1)                       0.06      21.36 f
+  g18646/ZN (NOR3_X1)                      0.11      21.47 r
+  g18647/ZN (INV_X1)                       0.04      21.51 f
+  g18739/ZN (NOR3_X1)                      0.10      21.62 r
+  g18898/ZN (AOI22_X1)                     0.05      21.67 f
+  g18905/ZN (OR2_X1)                       0.08      21.74 f
+  g18979/ZN (AND2_X1)                      0.04      21.79 f
+  g18980/ZN (OR2_X1)                       0.06      21.85 f
+  g18981/ZN (XNOR2_X1)                     0.07      21.92 f
+  g19120/ZN (NOR2_X1)                      0.06      21.98 r
+  g19121/ZN (INV_X1)                       0.04      22.02 f
+  g19212/ZN (NOR3_X1)                      0.06      22.09 r
+  g19215/ZN (NAND2_X1)                     0.04      22.13 f
+  g19330/ZN (NOR2_X1)                      0.05      22.18 r
+  g19332/ZN (AOI21_X1)                     0.03      22.22 f
+  g19335/ZN (OR3_X1)                       0.09      22.31 f
+  g19336/ZN (OAI21_X1)                     0.04      22.35 r
+  g19337/ZN (INV_X1)                       0.04      22.39 f
+  g19394/ZN (NOR3_X1)                      0.10      22.49 r
+  g19457/ZN (NAND2_X1)                     0.05      22.54 f
+  g19518/ZN (NOR2_X1)                      0.07      22.60 r
+  g19521/ZN (NAND2_X1)                     0.04      22.65 f
+  g19596/Z (XOR2_X1)                       0.07      22.72 f
+  g19597/ZN (OAI21_X1)                     0.04      22.76 r
+  g19598/ZN (NOR2_X1)                      0.03      22.78 f
+  g19599/ZN (AOI21_X1)                     0.08      22.86 r
+  po31 (out)                               0.04      22.91 r
+  data arrival time                                  22.91
+
+  max_delay                              500.00     500.00
+  output external delay                    0.00     500.00
+  data required time                                500.00
+  -----------------------------------------------------------
+  data required time                                500.00
+  data arrival time                                 -22.91
+  -----------------------------------------------------------
+  slack (MET)                                       477.09
+
+
+1
+Information: Propagating switching activity (low effort zero delay simulation). (PWR-6)
+Warning: There is no defined clock in the design. (PWR-80)
+Warning: Design has unannotated primary inputs. (PWR-414)
+ 
+****************************************
+Report : power
+        -analysis_effort low
+Design : log2
+Version: O-2018.06-SP1
+Date   : Thu Sep 25 16:15:08 2025
+****************************************
+
+
+Library(s) Used:
+
+    NangateOpenCellLibrary (File: /mnt/input/standard-cell/NangateOpenCellLibrary.db)
+
+
+Operating Conditions: typical   Library: NangateOpenCellLibrary
+Wire Load Model Mode: enclosed
+
+Design        Wire Load Model            Library
+------------------------------------------------
+log2                   5K_hvratio_1_1    NangateOpenCellLibrary
+
+
+Global Operating Voltage = 1.1  
+Power-specific unit information :
+    Voltage Units = 1V
+    Capacitance Units = 1.000000ff
+    Time Units = 1ns
+    Dynamic Power Units = 1uW    (derived from V,C,T units)
+    Leakage Power Units = 1nW
+
+
+  Cell Internal Power  =  17.7861 mW   (45%)
+  Net Switching Power  =  22.0698 mW   (55%)
+                         ---------
+Total Dynamic Power    =  39.8558 mW  (100%)
+
+Cell Leakage Power     = 554.1547 uW
+
+Information: report_power power group summary does not include estimated clock tree power. (PWR-789)
+
+                 Internal         Switching           Leakage            Total
+Power Group      Power            Power               Power              Power   (   %    )  Attrs
+--------------------------------------------------------------------------------------------------
+io_pad             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+memory             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+black_box          0.0000            0.0000            0.0000            0.0000  (   0.00%)
+clock_network      0.0000            0.0000            0.0000            0.0000  (   0.00%)
+register           0.0000            0.0000            0.0000            0.0000  (   0.00%)
+sequential         0.0000            0.0000            0.0000            0.0000  (   0.00%)
+combinational  1.7786e+04        2.2070e+04        5.5415e+05        4.0410e+04  ( 100.00%)
+--------------------------------------------------------------------------------------------------
+Total          1.7786e+04 uW     2.2070e+04 uW     5.5415e+05 nW     4.0410e+04 uW
+1

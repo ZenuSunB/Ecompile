@@ -1,0 +1,258 @@
+SimALS Batch Run Start: Sat Jan 31 21:28:25 CST 2026
+========================================
+CMD: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c880.blif /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c880/c880_MAXHD2_final.blif 1000000
+>> Calculating Metrics (ER, HD, ED, MRED)...
+
+========================================
+           Error Analysis Report        
+========================================
+Circuits: 
+  Original:    /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c880.blif
+  Approximate: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c880/c880_MAXHD2_final.blif
+Simulation Frames: 1000000
+Config File:       None (ED/RED Skipped)
+----------------------------------------
+Error Rate (ER):          26.280000%
+Mean Hamming Distance:    0.262852
+Max Hamming Distance:     2
+Error Distances:          N/A
+========================================
+CMD: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c880.blif /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c880/c880_MAXHD5_final.blif 1000000
+>> Calculating Metrics (ER, HD, ED, MRED)...
+
+========================================
+           Error Analysis Report        
+========================================
+Circuits: 
+  Original:    /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c880.blif
+  Approximate: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c880/c880_MAXHD5_final.blif
+Simulation Frames: 1000000
+Config File:       None (ED/RED Skipped)
+----------------------------------------
+Error Rate (ER):          90.787600%
+Mean Hamming Distance:    1.763678
+Max Hamming Distance:     5
+Error Distances:          N/A
+========================================
+CMD: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c1355.blif /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c1355/c1355_MAXHD3_final.blif 1000000
+>> Calculating Metrics (ER, HD, ED, MRED)...
+
+========================================
+           Error Analysis Report        
+========================================
+Circuits: 
+  Original:    /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c1355.blif
+  Approximate: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c1355/c1355_MAXHD3_final.blif
+Simulation Frames: 1000000
+Config File:       None (ED/RED Skipped)
+----------------------------------------
+Error Rate (ER):          77.935800%
+Mean Hamming Distance:    1.117529
+Max Hamming Distance:     3
+Error Distances:          N/A
+========================================
+CMD: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c1355.blif /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c1355/c1355_MAXHD6_final.blif 1000000
+>> Calculating Metrics (ER, HD, ED, MRED)...
+
+========================================
+           Error Analysis Report        
+========================================
+Circuits: 
+  Original:    /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c1355.blif
+  Approximate: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c1355/c1355_MAXHD6_final.blif
+Simulation Frames: 1000000
+Config File:       None (ED/RED Skipped)
+----------------------------------------
+Error Rate (ER):          97.187500%
+Mean Hamming Distance:    2.606685
+Max Hamming Distance:     6
+Error Distances:          N/A
+========================================
+CMD: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c1908.blif /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c1908/c1908_MAXHD2_final.blif 1000000
+>> Calculating Metrics (ER, HD, ED, MRED)...
+
+========================================
+           Error Analysis Report        
+========================================
+Circuits: 
+  Original:    /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c1908.blif
+  Approximate: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c1908/c1908_MAXHD2_final.blif
+Simulation Frames: 1000000
+Config File:       None (ED/RED Skipped)
+----------------------------------------
+Error Rate (ER):          65.313900%
+Mean Hamming Distance:    0.945577
+Max Hamming Distance:     2
+Error Distances:          N/A
+========================================
+CMD: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c1908.blif /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c1908/c1908_MAXHD5_final.blif 1000000
+>> Calculating Metrics (ER, HD, ED, MRED)...
+
+========================================
+           Error Analysis Report        
+========================================
+Circuits: 
+  Original:    /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c1908.blif
+  Approximate: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c1908/c1908_MAXHD5_final.blif
+Simulation Frames: 1000000
+Config File:       None (ED/RED Skipped)
+----------------------------------------
+Error Rate (ER):          97.403800%
+Mean Hamming Distance:    2.894990
+Max Hamming Distance:     5
+Error Distances:          N/A
+========================================
+CMD: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c2670.blif /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c2670/c2670_MAXHD14_final.blif 1000000
+>> Calculating Metrics (ER, HD, ED, MRED)...
+
+========================================
+           Error Analysis Report        
+========================================
+Circuits: 
+  Original:    /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c2670.blif
+  Approximate: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c2670/c2670_MAXHD14_final.blif
+Simulation Frames: 1000000
+Config File:       None (ED/RED Skipped)
+----------------------------------------
+Error Rate (ER):          99.998800%
+Mean Hamming Distance:    6.164918
+Max Hamming Distance:     12
+Error Distances:          N/A
+========================================
+CMD: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c2670.blif /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c2670/c2670_MAXHD28_final.blif 1000000
+>> Calculating Metrics (ER, HD, ED, MRED)...
+
+========================================
+           Error Analysis Report        
+========================================
+Circuits: 
+  Original:    /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c2670.blif
+  Approximate: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c2670/c2670_MAXHD28_final.blif
+Simulation Frames: 1000000
+Config File:       None (ED/RED Skipped)
+----------------------------------------
+Error Rate (ER):          100.000000%
+Mean Hamming Distance:    12.397623
+Max Hamming Distance:     23
+Error Distances:          N/A
+========================================
+CMD: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c3540.blif /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c3540/c3540_MAXHD2_final.blif 1000000
+>> Calculating Metrics (ER, HD, ED, MRED)...
+
+========================================
+           Error Analysis Report        
+========================================
+Circuits: 
+  Original:    /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c3540.blif
+  Approximate: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c3540/c3540_MAXHD2_final.blif
+Simulation Frames: 1000000
+Config File:       None (ED/RED Skipped)
+----------------------------------------
+Error Rate (ER):          84.880100%
+Mean Hamming Distance:    1.020429
+Max Hamming Distance:     2
+Error Distances:          N/A
+========================================
+CMD: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c3540.blif /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c3540/c3540_MAXHD4_final.blif 1000000
+>> Calculating Metrics (ER, HD, ED, MRED)...
+
+========================================
+           Error Analysis Report        
+========================================
+Circuits: 
+  Original:    /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c3540.blif
+  Approximate: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c3540/c3540_MAXHD4_final.blif
+Simulation Frames: 1000000
+Config File:       None (ED/RED Skipped)
+----------------------------------------
+Error Rate (ER):          94.128300%
+Mean Hamming Distance:    2.300368
+Max Hamming Distance:     4
+Error Distances:          N/A
+========================================
+Error: Approximate file not found: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c5315/c5315_MAXHD12_final.blif
+CMD: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c5315.blif /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c5315/c5315_MAXHD24_final.blif 1000000
+>> Calculating Metrics (ER, HD, ED, MRED)...
+
+========================================
+           Error Analysis Report        
+========================================
+Circuits: 
+  Original:    /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c5315.blif
+  Approximate: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c5315/c5315_MAXHD24_final.blif
+Simulation Frames: 1000000
+Config File:       None (ED/RED Skipped)
+----------------------------------------
+Error Rate (ER):          99.999800%
+Mean Hamming Distance:    9.224631
+Max Hamming Distance:     19
+Error Distances:          N/A
+========================================
+CMD: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c6288.blif /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c6288/c6288_MAXHD6_final.blif 1000000
+>> Calculating Metrics (ER, HD, ED, MRED)...
+
+========================================
+           Error Analysis Report        
+========================================
+Circuits: 
+  Original:    /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c6288.blif
+  Approximate: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c6288/c6288_MAXHD6_final.blif
+Simulation Frames: 1000000
+Config File:       None (ED/RED Skipped)
+----------------------------------------
+Error Rate (ER):          98.489600%
+Mean Hamming Distance:    3.016486
+Max Hamming Distance:     6
+Error Distances:          N/A
+========================================
+CMD: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c6288.blif /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c6288/c6288_MAXHD16_final.blif 1000000
+>> Calculating Metrics (ER, HD, ED, MRED)...
+
+========================================
+           Error Analysis Report        
+========================================
+Circuits: 
+  Original:    /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c6288.blif
+  Approximate: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c6288/c6288_MAXHD16_final.blif
+Simulation Frames: 1000000
+Config File:       None (ED/RED Skipped)
+----------------------------------------
+Error Rate (ER):          99.999700%
+Mean Hamming Distance:    8.016684
+Max Hamming Distance:     16
+Error Distances:          N/A
+========================================
+CMD: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c7552.blif /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c7552/c7552_MAXHD10_final.blif 1000000
+>> Calculating Metrics (ER, HD, ED, MRED)...
+
+========================================
+           Error Analysis Report        
+========================================
+Circuits: 
+  Original:    /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c7552.blif
+  Approximate: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c7552/c7552_MAXHD10_final.blif
+Simulation Frames: 1000000
+Config File:       None (ED/RED Skipped)
+----------------------------------------
+Error Rate (ER):          100.000000%
+Mean Hamming Distance:    6.377092
+Max Hamming Distance:     10
+Error Distances:          N/A
+========================================
+CMD: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c7552.blif /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c7552/c7552_MAXHD21_final.blif 1000000
+>> Calculating Metrics (ER, HD, ED, MRED)...
+
+========================================
+           Error Analysis Report        
+========================================
+Circuits: 
+  Original:    /data1/home/sunbin/workspace/E-Graph-Syn/ALS/benchmark/ISCAS85/c7552.blif
+  Approximate: /data1/home/sunbin/workspace/E-Graph-Syn/ALS/SimALS-MaxError/tmp/c7552/c7552_MAXHD21_final.blif
+Simulation Frames: 1000000
+Config File:       None (ED/RED Skipped)
+----------------------------------------
+Error Rate (ER):          100.000000%
+Mean Hamming Distance:    6.342107
+Max Hamming Distance:     16
+Error Distances:          N/A
+========================================

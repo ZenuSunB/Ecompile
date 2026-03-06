@@ -1,0 +1,153 @@
+ 
+****************************************
+Report : area
+Design : c3540
+Version: O-2018.06-SP1
+Date   : Thu Sep 25 16:18:09 2025
+****************************************
+
+Information: Updating design information... (UID-85)
+Library(s) Used:
+
+    NangateOpenCellLibrary (File: /mnt/input/standard-cell/NangateOpenCellLibrary.db)
+
+Number of ports:                           72
+Number of nets:                           530
+Number of cells:                          480
+Number of combinational cells:            480
+Number of sequential cells:                 0
+Number of macros/black boxes:               0
+Number of buf/inv:                        109
+Number of references:                      23
+
+Combinational area:                521.094001
+Buf/Inv area:                       57.988001
+Noncombinational area:               0.000000
+Macro/Black Box area:                0.000000
+Net Interconnect area:      undefined  (Wire load has zero net area)
+
+Total cell area:                   521.094001
+Total area:                 undefined
+1
+ 
+****************************************
+Report : timing
+        -path full
+        -delay max
+        -max_paths 1
+Design : c3540
+Version: O-2018.06-SP1
+Date   : Thu Sep 25 16:18:09 2025
+****************************************
+
+Operating Conditions: typical   Library: NangateOpenCellLibrary
+Wire Load Model Mode: enclosed
+
+  Startpoint: G33 (input port)
+  Endpoint: G405 (output port)
+  Path Group: default
+  Path Type: max
+
+  Des/Clust/Port     Wire Load Model       Library
+  ------------------------------------------------
+  c3540              5K_hvratio_1_1        NangateOpenCellLibrary
+
+  Point                                    Incr       Path
+  -----------------------------------------------------------
+  input external delay                     0.00       0.00 f
+  G33 (in)                                 0.00       0.00 f
+  g002/ZN (INV_X1)                         0.13       0.13 r
+  g093/ZN (OAI21_X1)                       0.10       0.24 f
+  g116/ZN (NAND4_X1)                       0.07       0.31 r
+  g118/ZN (OAI21_X1)                       0.04       0.35 f
+  g119/ZN (AOI21_X1)                       0.09       0.43 r
+  g120/ZN (INV_X1)                         0.04       0.47 f
+  g121/ZN (OAI221_X1)                      0.10       0.57 r
+  g124/ZN (OAI21_X1)                       0.05       0.62 f
+  g125/ZN (OR2_X1)                         0.07       0.69 f
+  g210/ZN (AOI211_X1)                      0.08       0.77 r
+  g212/ZN (AOI21_X1)                       0.04       0.81 f
+  g233/ZN (NOR2_X1)                        0.08       0.89 r
+  g324/ZN (AOI22_X1)                       0.06       0.95 f
+  g403/Z (XOR2_X1)                         0.08       1.03 f
+  g408/ZN (OAI21_X1)                       0.07       1.10 r
+  g409/ZN (NOR2_X1)                        0.03       1.13 f
+  g410/ZN (INV_X1)                         0.03       1.17 r
+  g411/ZN (NOR2_X1)                        0.03       1.19 f
+  g431/ZN (OAI211_X1)                      0.05       1.24 r
+  g445/ZN (OAI221_X1)                      0.08       1.32 f
+  g462/ZN (NOR2_X1)                        0.08       1.40 r
+  g476/ZN (AOI21_X1)                       0.04       1.44 f
+  g477/ZN (AOI22_X1)                       0.07       1.51 r
+  g478/Z (XOR2_X1)                         0.09       1.60 r
+  G405 (out)                               0.04       1.65 r
+  data arrival time                                   1.65
+
+  max_delay                              500.00     500.00
+  output external delay                    0.00     500.00
+  data required time                                500.00
+  -----------------------------------------------------------
+  data required time                                500.00
+  data arrival time                                  -1.65
+  -----------------------------------------------------------
+  slack (MET)                                       498.35
+
+
+1
+Information: Propagating switching activity (low effort zero delay simulation). (PWR-6)
+Warning: There is no defined clock in the design. (PWR-80)
+Warning: Design has unannotated primary inputs. (PWR-414)
+ 
+****************************************
+Report : power
+        -analysis_effort low
+Design : c3540
+Version: O-2018.06-SP1
+Date   : Thu Sep 25 16:18:09 2025
+****************************************
+
+
+Library(s) Used:
+
+    NangateOpenCellLibrary (File: /mnt/input/standard-cell/NangateOpenCellLibrary.db)
+
+
+Operating Conditions: typical   Library: NangateOpenCellLibrary
+Wire Load Model Mode: enclosed
+
+Design        Wire Load Model            Library
+------------------------------------------------
+c3540                  5K_hvratio_1_1    NangateOpenCellLibrary
+
+
+Global Operating Voltage = 1.1  
+Power-specific unit information :
+    Voltage Units = 1V
+    Capacitance Units = 1.000000ff
+    Time Units = 1ns
+    Dynamic Power Units = 1uW    (derived from V,C,T units)
+    Leakage Power Units = 1nW
+
+
+  Cell Internal Power  = 160.0309 uW   (41%)
+  Net Switching Power  = 231.3088 uW   (59%)
+                         ---------
+Total Dynamic Power    = 391.3397 uW  (100%)
+
+Cell Leakage Power     =  13.0902 uW
+
+Information: report_power power group summary does not include estimated clock tree power. (PWR-789)
+
+                 Internal         Switching           Leakage            Total
+Power Group      Power            Power               Power              Power   (   %    )  Attrs
+--------------------------------------------------------------------------------------------------
+io_pad             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+memory             0.0000            0.0000            0.0000            0.0000  (   0.00%)
+black_box          0.0000            0.0000            0.0000            0.0000  (   0.00%)
+clock_network      0.0000            0.0000            0.0000            0.0000  (   0.00%)
+register           0.0000            0.0000            0.0000            0.0000  (   0.00%)
+sequential         0.0000            0.0000            0.0000            0.0000  (   0.00%)
+combinational    160.0310          231.3088        1.3090e+04          404.4301  ( 100.00%)
+--------------------------------------------------------------------------------------------------
+Total            160.0310 uW       231.3088 uW     1.3090e+04 nW       404.4301 uW
+1
