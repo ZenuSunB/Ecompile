@@ -1658,9 +1658,9 @@ pub fn run_iterative_rewrite_modestrV2(mut config: IterativeRewriteConfig) -> Re
         if 0 <= config.current_mode && config.current_mode <= 2  {
             println!("{}", "  >> [执行] 开始近似等价语义等价检查...".yellow());    
             // - step1: 生成带所有allpo的eqn文件
-            // let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&saturated.egraph, &current_po_mapping, None).unwrap();
-            let union_lac_path = config.work_dir.join("union_lac_cands.txt"); 
-            let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&saturated.egraph, &current_po_mapping, Some((&union_lac_path, 10000))).unwrap();
+            let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&saturated.egraph, &current_po_mapping, None).unwrap();
+            // let union_lac_path = config.work_dir.join("union_lac_cands.txt"); 
+            // let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&saturated.egraph, &current_po_mapping, Some((&union_lac_path, 10000))).unwrap();
 
             let all_po_eqn_content = format!("OUTORDER = {} {};\n{}", real_po_outorder, all_po_outorder, eqn_content);
             let saturated_eqn_path = config.work_dir.join("saturated.allpo.eqn");
@@ -1670,17 +1670,17 @@ pub fn run_iterative_rewrite_modestrV2(mut config: IterativeRewriteConfig) -> Re
                 let abc_command;
                 if config.error_mode == "ham" {
                     abc_command = format!(
-                                "get_sasimi_classes -v -R 8196 -m {error_bound} -k 100 -p {dir}/counterexamples.pat -g {dir}/ori.eqn -c {ulp} {dir}/saturated.allpo.eqn {dir}/saturated.txt;", 
+                                "get_sasimi_classes -v -R 256 -m {error_bound} -k 100 -p {dir}/counterexamples.pat -g {dir}/ori.eqn {dir}/saturated.allpo.eqn {dir}/saturated.txt;", 
                                 error_bound = config.max_ham_dist,
-                                ulp = union_lac_path.display(),
+                                // ulp = union_lac_path.display(),
                                 dir=config.work_dir.display(),
                             );
                 } else {
                     abc_command = format!(
-                                "get_sasimi_classes -v -R 8196 -M {error_bound} -k 100 -p {dir}/counterexamples.pat -g {dir}/ori.eqn -E -P {poconfig} -c {ulp} {dir}/saturated.allpo.eqn {dir}/saturated.txt;", 
+                                "get_sasimi_classes -v -R 256 -M {error_bound} -k 100 -p {dir}/counterexamples.pat -g {dir}/ori.eqn -E -P {poconfig} {dir}/saturated.allpo.eqn {dir}/saturated.txt;", 
                                 error_bound = config.max_error_dist,
                                 poconfig = config.poconfig,
-                                ulp = union_lac_path.display(),
+                                // ulp = union_lac_path.display(),
                                 dir=config.work_dir.display(),
                             );
                 }

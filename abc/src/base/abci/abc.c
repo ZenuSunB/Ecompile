@@ -58759,6 +58759,8 @@ static ABC_INT64_T Sasimi_ParseMaxErrDist64( const char * pStr )
 
     if ( endp == NULL || *endp != '\0' ) return (ABC_INT64_T)0x7fffffffffffffffLL;
     if ( v > (unsigned long long)0x7fffffffffffffffLL ) return (ABC_INT64_T)0x7fffffffffffffffLL;
+    // print
+    Abc_Print( 1, "Parsed MaxErrorDist: %llu (0x%llx)\n", v, v );
     return (ABC_INT64_T)v;
 }
 
@@ -58965,7 +58967,7 @@ static Vec_Ptr_t * Abc_NtkSasimiFindCandidates( Abc_Ntk_t * pNtk, Abc_Ntk_t * pN
         }
     }
 
-    // ED模式：mask index 权重（你说基本不会为0）
+    // ED模式：mask index 权重（如果没有配置文件，则默认按 PO 列表顺序赋权；如果配置文件有缺失，则对应 PO 权重为0）
     pMaskIdxWeights = Sasimi_BuildMaskIdxWeights( vSortedPosInput, pParams->pPoConfigFile );
     if ( !pMaskIdxWeights )
     {
@@ -60735,7 +60737,7 @@ static Vec_Int_t * ParseBigIntToBits( char * pStr )
     // 2. 处理十进制 (默认)
     else 
     {
-        Abc_Print(-1, "Debug: Parsing decimal big integer: %s\n", pStr);
+        // Abc_Print(-1, "Debug: Parsing decimal big integer: %s\n", pStr);
         // 复制一份字符串，因为除法算法会修改它
         char * pTemp = Extra_UtilStrsav( pStr );
         

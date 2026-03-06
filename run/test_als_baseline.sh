@@ -24,7 +24,7 @@ mkdir -p ${work_dir}
 rm -rf ${work_dir}/*
 # 近似综合参数
 max_ham_dist=21
-max_error_dist="0x1db0"
+max_error_dist="58000000"
 
 # -------------------------------------- 复制数据 ----------------------------------------
 ori_eqn="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/${DATAFOLD}/${target}"
@@ -36,18 +36,19 @@ abc -c "read_scl ${LIB_FILE}; \
         short_names -p ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.poconfig -o ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.after_shortnames.poconfig; \
         write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; write_eqn ${work_dir}/als.eqn; print_stats;"
 
-for iter in {1..40}; do
+for iter in {1..100}; do
         echo "Iteration: ${iter}"
         abc -c "sasimi_baseline_sat \
                 -m ${max_ham_dist} \
                 -e ${max_error_dist} \
-                -v -R 8196 -k 100 \
+                -v -R 256 -k 100 \
                 -p ${work_dir}/counterexamples.pat \
                 -g ${work_dir}/ori.eqn \
                 -o ${work_dir}/als.eqn \
                 -P ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.after_shortnames.poconfig \
                 ${work_dir}/als.eqn \
                 ${work_dir}/saturated.txt;"
+        abc -c "read_eqn ${work_dir}/als.eqn; strash; ps"
 done
 
 abc -c "read_scl ${LIB_FILE}; \

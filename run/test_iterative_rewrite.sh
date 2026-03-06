@@ -37,7 +37,7 @@ rm -rf ${work_dir}/*
 
 # -------------------------------------- 算法参数设置 ----------------------------------------
 # 提取模式和提取器
-mode_str="20f;10iff"
+mode_str="40f;10iff"
 echo "Mode String: ${mode_str}"
 mode="delay"
 EXTRACTIONS=("fastest-greedy-delay" "fastest-greedy-slewdelay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
@@ -64,7 +64,7 @@ ann_iterations=20
 delay_weight=0.1
 # 近似综合参数
 max_ham_dist=21
-max_error_dist="0x1db0"
+max_error_dist="58000000"
 error_mode="error" # "ham" or "error"
 
 if [ "${mode}" == "delay" ]; then
