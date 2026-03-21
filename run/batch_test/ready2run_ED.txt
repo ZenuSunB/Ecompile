@@ -1,0 +1,37 @@
+# target_dir target_eqn error_mode max_error_dist max_ham_dist node_limit_ratio test_times
+# EPFL adder.eqn error 7600 0 0 10
+# EPFL adder.eqn error 58000000 0 0 10
+# bacs abs_diff.eqn error 1 0 0 10
+# bacs abs_diff.eqn error 3 0 0 10
+# bacs adder32.eqn error 9 0 0 10
+# bacs adder32.eqn error 97 0 0 10
+# bacs buttfly.eqn error 10 0 0 10
+# bacs buttfly.eqn error 111 0 0 10
+# bacs mac.eqn error 1 0 0 10
+# bacs mac.eqn error 2 0 0 10
+# bacs mult8.eqn error 3 0 0 10
+# bacs mult8.eqn error 9 0 0 10
+# bacs mult16.eqn error 9 0 0 10
+# bacs mult16.eqn error 84 0 0 10
+# EPFL bar.eqn error 7100 0 0 10
+# EPFL bar.eqn error 51000000 0 0 10
+# EPFL max.eqn error 8200 0 0 10
+# EPFL max.eqn error 67000000 0 0 10
+EPFL multiplier.eqn error 7100 0 0 10
+EPFL multiplier.eqn error 51000000 0 0 10
+EPFL square.eqn error 7100 0 0 10
+EPFL square.eqn error 51000000 0 0 10
+EPFL sin.eqn error 5 0 0 10
+EPFL sin.eqn error 32 0 0 10
+EPFL sqrt.eqn error 84 0 0 10
+EPFL sqrt.eqn error 7100 0 0 10
+
+
+
+
+
+
+
+
+
+

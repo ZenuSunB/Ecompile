@@ -8,3 +8,6 @@ set_load 2.308 [get_ports -filter {direction == out}]
   
 # 最大延迟约束 - 所有输入到输出路径  
 set_max_delay 0 -from [all_inputs] -to [all_outputs]
+
+# 最大面积约束
+set_max_area 0 

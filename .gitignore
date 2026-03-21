@@ -19,3 +19,5 @@ tmp/
 /abc/third
 pdk/
 *.a
+*.poconfig
+sc_works/

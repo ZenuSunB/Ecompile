@@ -14,6 +14,8 @@ use anyhow::Result;
 use colored::*;
 use std::collections::HashMap;  
 use rayon::prelude::*;
+use rustc_hash::FxHashMap;
+
 // 从 e-rewriter 导入
 use e_rewriter::utils::language::make_rules;
 use e_rewriter::utils::language::Prop;
@@ -32,6 +34,8 @@ use extraction_gym::extract::faster_greedy_dag::FasterGreedyDagExtractor;
 use extraction_gym::extract::fastest_slewdelay_greedy::FastestInteractionSA;
 use extraction_gym::extract::fastest_slewdelay_greedy::SAParams;  
 use extraction_gym::extract::fastest_delay_greedy::FastestDelayGreedyExtractor;  
+use extraction_gym::extract::fastest_delay_greedy_constrain::PrefixConstrainedFastestDelayGreedyExtractor;  
+use extraction_gym::extract::fastest_delay_greedy_constrain::OrderedApx;  
 use extraction_gym::extract::cost_conversion::call_abc_external_area;
 use extraction_gym::extract::cost_conversion::call_abc_external_delay;
 use extraction_gym::extract::cost_conversion::call_abc_external_aigADP;
@@ -67,8 +71,11 @@ use crate::utils::utils::{
     saturated_egraph_to_eqn_with_cycles_with_allpo,
     apply_semantic_eqclass,
     apply_apx_semantic_eqclass,
+    apply_apx_semantic_eqclassV2,
     read_approx_eqclass,
-    solve_and_save_pattern
+    solve_and_save_pattern,
+    OriginalChoice,
+    collect_original_structure
 };
 
 // -----------------------------------------------------------------
@@ -207,7 +214,7 @@ pub fn run_iterative_rewrite(mut config: IterativeRewriteConfig) -> Result<()> {
         (extracted_egraph, extracted_roots, current_cost, extract_timing) = extract_best_circuit(    
             &saturated.egraph,    
             &saturated.roots,    
-            &config,    
+            &mut config,    
         )?;    
         // debug, 打印current_egraph深度信息
         // let extracted_cost_depth = calculate_egraph_depth(&extracted_egraph, &extracted_roots, &config);
@@ -641,7 +648,7 @@ pub fn run_iterative_rewrite_new(mut config: IterativeRewriteConfig) -> Result<(
         (extracted_egraph, extracted_roots, current_cost, extract_timing) = extract_best_circuit(    
             &saturated.egraph,    
             &saturated.roots,    
-            &config,    
+            &mut config,    
         )?;    
         // debug, 打印current_egraph深度信息
         // let extracted_cost_depth = calculate_egraph_depth(&extracted_egraph, &extracted_roots, &config);
@@ -1167,7 +1174,7 @@ pub fn run_iterative_rewrite_modestr(mut config: IterativeRewriteConfig) -> Resu
             (temp_extracted_egraph, temp_extracted_roots, current_cost, extract_timing) = extract_best_circuit(    
                 &saturated.egraph,    
                 &saturated.roots,    
-                &config,    
+                &mut config,    
             )?;    
             extracted_egraph = Ok(temp_extracted_egraph);
             extracted_roots = Ok(temp_extracted_roots);
@@ -1391,7 +1398,6 @@ pub fn run_iterative_rewrite_modestr(mut config: IterativeRewriteConfig) -> Resu
     println!("{}", "\n迭代式重写-提取流程完成".green());    
     Ok(())    
 }
-
 pub fn run_iterative_rewrite_modestrV2(mut config: IterativeRewriteConfig) -> Result<()> {    
     let total_start_time = Instant::now();
     let mut stats: RewriteStats = RewriteStats::default(); // 初始化统计信息的结构体
@@ -1433,14 +1439,12 @@ pub fn run_iterative_rewrite_modestrV2(mut config: IterativeRewriteConfig) -> Re
     let mut rewrite_dur: Duration = Duration::ZERO;
     let mut rewrite_report = Report::default();
     let mut is_update_best = false;
-    let mut is_touch_error_bound = false;
+    let mut num_continuous_touch_error_bound = 0;
     // ---------------------------- 4. 迭代循环 ----------------------------
     for outer_iter in 0..config.outer_iterations {    
-
         let iter_start_time = Instant::now();
         let header = format!("\n========== 外层迭代 {}/{} ==========", outer_iter + 1, config.outer_iterations);
         println!("{}", header.blue().bold());    
-        
         let last_rewrite_mode = config.rewrite_mode.clone();
         let abc_read_command;
         if last_rewrite_mode.contains("aig") {
@@ -1454,10 +1458,15 @@ pub fn run_iterative_rewrite_modestrV2(mut config: IterativeRewriteConfig) -> Re
         match config.current_mode {
             0 => {
                 config.use_subgraph = false;
-                config.rewrite_mode = "aigADP".to_string();
+                config.rewrite_mode = "aigArea".to_string();
                 config.extract_mode = "fastest-greedy-delay".to_string(); 
-                if is_touch_error_bound {
-                    println!("{}", "已触及误差界限，跳过近似".red().bold());
+                config.extract_mode = "fastest-greedy-delay-constrain".to_string(); 
+                if num_continuous_touch_error_bound >= 3 {
+                    println!("{}", "触及误差界限超过上限，跳过近似".red().bold());
+                    continue;
+                }
+                if last_update >= 100 {
+                    println!("{}", "连续多轮未改进，跳过近似".red().bold());
                     continue;
                 }
             }
@@ -1556,8 +1565,9 @@ pub fn run_iterative_rewrite_modestrV2(mut config: IterativeRewriteConfig) -> Re
                     current_egraph = subgraph_egraph;  
                     current_roots = subgraph_root_ids.iter().map(|&id| Id::from(id)).collect();  
                     current_po_mapping = subgraph_po_mapping;
+
+
                     let read_elapsed = read_start.elapsed();  
-                    
                     // 累计总IO时间  
                     stats.io_time += split_elapsed + convert_elapsed + read_elapsed;  
                     println!("  >> [统计] 读取子图eqn IO时间: {}", format!("{:?}", read_elapsed).yellow());  
@@ -1566,7 +1576,7 @@ pub fn run_iterative_rewrite_modestrV2(mut config: IterativeRewriteConfig) -> Re
                     println!("{}", "进行全局优化...".cyan());   
                     // ------------------------- 转换全图 -------------------------  
                     let convert_start = Instant::now();
-                    let abc_command = format!("{read_commd}; write_eqn {dir}/circuit0_opt.eqn", read_commd = abc_read_command, dir = config.work_dir.display());  
+                    let abc_command = format!("{read_commd}; st; write_eqn {dir}/circuit0_opt.eqn", read_commd = abc_read_command, dir = config.work_dir.display());  
                     // let abc_command = format!("{read_commd}; st; fraig_store; \
                     //                             choice2; \
                     //                             write_choice_eqn {dir}/circuit0_opt.eqn", read_commd = abc_read_command, dir = config.work_dir.display());  
@@ -1586,11 +1596,21 @@ pub fn run_iterative_rewrite_modestrV2(mut config: IterativeRewriteConfig) -> Re
                     current_egraph = egraph;  
                     current_roots = root_ids.iter().map(|&id| Id::from(id)).collect();  
                     current_po_mapping = po_mapping;
+
+                    // 关键：按 PO 名字排序，形成稳定的 (po_name, root_id) 列表
+                    let mut sorted_po_entries: Vec<(String, Id)> = current_po_mapping
+                        .iter()
+                        .map(|(name, &id)| (name.clone(), id))
+                        .collect();
+                    sorted_po_entries.sort_by(|a, b| a.0.cmp(&b.0));
+
+                    config.original_choice = collect_original_structure(&current_egraph, &sorted_po_entries);
                     let read_elapsed = read_start.elapsed();  
                     // 累计总IO时间  
                     stats.io_time += convert_elapsed + read_elapsed;  
                     println!("  >> [统计] 读取全图eqn IO时间: {}", format!("{:?}", read_elapsed).yellow());  
                 }
+                
                 // ---------------------------- 4.2 饱和阶段 ----------------------------
                 println!("{}", "开始饱和阶段...".cyan());    
                 if config.is_semantic_eq_check {
@@ -1655,77 +1675,126 @@ pub fn run_iterative_rewrite_modestrV2(mut config: IterativeRewriteConfig) -> Re
         }
 
         // ---------------------------- 4.3 近似语义等价检查和提取阶段 ----------------------------
-        if 0 <= config.current_mode && config.current_mode <= 2  {
-            println!("{}", "  >> [执行] 开始近似等价语义等价检查...".yellow());    
-            // - step1: 生成带所有allpo的eqn文件
-            let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&saturated.egraph, &current_po_mapping, None).unwrap();
-            // let union_lac_path = config.work_dir.join("union_lac_cands.txt"); 
-            // let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&saturated.egraph, &current_po_mapping, Some((&union_lac_path, 10000))).unwrap();
-
-            let all_po_eqn_content = format!("OUTORDER = {} {};\n{}", real_po_outorder, all_po_outorder, eqn_content);
-            let saturated_eqn_path = config.work_dir.join("saturated.allpo.eqn");
-            std::fs::write(&saturated_eqn_path, all_po_eqn_content).context("  保存 saturated.allpo.eqn 失败")?;
-            {
-                // - step2: 调用abc进行近似等价类划分文件，并读取反例文件
-                let abc_command;
-                if config.error_mode == "ham" {
-                    abc_command = format!(
-                                "get_sasimi_classes -v -R 256 -m {error_bound} -k 100 -p {dir}/counterexamples.pat -g {dir}/ori.eqn {dir}/saturated.allpo.eqn {dir}/saturated.txt;", 
-                                error_bound = config.max_ham_dist,
-                                // ulp = union_lac_path.display(),
-                                dir=config.work_dir.display(),
-                            );
+        if 1==1 && 0 <= config.current_mode && config.current_mode <= 2 {
+            if (!(config.max_ham_dist <= 0 && config.error_mode == "ham") && !(config.max_error_dist == "0".to_string() && config.error_mode == "error")) {
+                println!("{}", "  >> [执行] 开始近似等价语义等价检查...".yellow());    
+                // - step1: 生成带所有allpo的eqn文件
+                let const_extract_start = Instant::now();  
+                let eqn_content;
+                let real_po_outorder;
+                let all_po_outorder;
+                if num_continuous_touch_error_bound == 0 {
+                    (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&saturated.egraph, &current_po_mapping, Some(&config.original_choice), None, false).unwrap();
                 } else {
-                    abc_command = format!(
-                                "get_sasimi_classes -v -R 256 -M {error_bound} -k 100 -p {dir}/counterexamples.pat -g {dir}/ori.eqn -E -P {poconfig} {dir}/saturated.allpo.eqn {dir}/saturated.txt;", 
-                                error_bound = config.max_error_dist,
-                                poconfig = config.poconfig,
-                                // ulp = union_lac_path.display(),
-                                dir=config.work_dir.display(),
-                            );
+                    (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&saturated.egraph, &current_po_mapping, None, None, false).unwrap();
                 }
-        
+                // let union_lac_path = config.work_dir.join("union_lac_cands.txt"); 
+                // let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&saturated.egraph, &current_po_mapping, Some((&union_lac_path, 10000))).unwrap();
+                let all_po_eqn_content = format!("OUTORDER = {} {};\n{}", real_po_outorder, all_po_outorder, eqn_content);
+                let saturated_eqn_path = config.work_dir.join("saturated.allpo.eqn");
+                let const_extract_elapsed = const_extract_start.elapsed();
+                println!("  >> [统计] 提取时间: {}", format!("{:?}", const_extract_elapsed).yellow());  
 
-                match call_abc_external_with_mode_with_command(&abc_command, Some("get_log")) { 
-                    Ok((_, log)) => {  
-                        println!("     {}", log);
-                        // 从abc_command中捕获所有包含[Accept]的行，并打印出来
-                        is_touch_error_bound = true;
-                        for line in log.lines() {
-                            if line.contains("[Accept]") {
-                                is_touch_error_bound = false;
-                                // println!("     {}", line.trim());
-                                // line : [Accept] Candidate 0 (638<rc_1525> <- 303<rc_30>, INV, Gain: 3, Error: 0) applied.
-                                // 使用正则匹配，从line中捕获Error: 后面的数字，并判断是否等于config.max_ham_dist
-                                // let re = regex::Regex::new(r"Error:\s*(\d+)").unwrap();
-                                // if let Some(caps) = re.captures(line) {
-                                //     let error_value = caps.get(1).unwrap().as_str().parse::<usize>().unwrap();
-                                //     if error_value < config.max_ham_dist {
-                                //     }
-                                // }
+                std::fs::write(&saturated_eqn_path, all_po_eqn_content).context("  保存 saturated.allpo.eqn 失败")?;
+                {
+                    // - step2: 调用abc进行近似等价类划分文件，并读取反例文件
+                    let abc_command = format!(
+                                "get_sasimi_classes -v {is_const_lac_option} -t 1 -R 8196 {error_mode_option} {error_bound} -k 100 -p {dir}/counterexamples.pat -g {dir}/ori.eqn -o {dir}/circuit0_opt.eqn -P {poconfig} -B {dir}/blacklist.txt {dir}/saturated.allpo.eqn {dir}/saturated.txt;", 
+                                error_bound = if config.error_mode == "ham" { config.max_ham_dist.clone().to_string() } else { config.max_error_dist.clone() },
+                                poconfig = config.poconfig,
+                                dir=config.work_dir.display(),
+                                error_mode_option = if config.error_mode == "ham" { "-m" } else { "-E -M" },
+                                is_const_lac_option = if config.is_const_lac { "-C" } else { "" },
+                                // ulp = union_lac_path.display(),
+                        );
+                            
+                    match call_abc_external_with_mode_with_command(&abc_command, Some("get_log")) { 
+                        Ok((_, log)) => {  
+                            // 如果 Found 0 Raw SASIMI candidates. 则立刻认为触及误差界限,使得 num_continuous_touch_error_bound = 10000
+                            if log.contains("Final Valid Candidates (SAT Verified): 0 / 0") {
+                                if config.is_const_lac {
+                                    println!("{}", "  >> [信息] ABC未找到近似等价类，触及常数LAC误差界限".red().bold());
+                                    // config.is_const_lac = false; // 直接关闭常数LAC选项，继续进行普通的近似等价类划分
+                                    // if config.node_limit_ratio == 1 {
+                                    //     println!("{}", "  >> [信息] ABC未找到近似等价类，触及1-SASIMI误差界限".red().bold());
+                                    //     config.node_limit_ratio = 2; // 直接将节点限制比例提升到2，继续进行近似等价类划分
+                                    // } else if config.node_limit_ratio == 2 {
+                                    //     println!("{}", "  >> [信息] ABC未找到近似等价类，触及2-SASIMI误差界限".red().bold());
+                                    //     config.node_limit_ratio = 4; // 直接将节点限制比例提升到4，继续进行近似等价类划分
+                                    // } else if config.node_limit_ratio == 4 {
+                                    //     println!("{}", "  >> [信息] ABC未找到近似等价类，触及4-SASIMI误差界限".red().bold());
+                                    //     config.node_limit_ratio = 8; // 直接将节点限制比例提升到8，继续进行近似等价类划分
+                                    // } else {
+                                    //     println!("{}", "  >> [信息] ABC未找到近似等价类，触及SASIMI误差界限".red().bold());
+                                    //     num_continuous_touch_error_bound = 10000;
+                                    // }
+                                    num_continuous_touch_error_bound += 1;
+
+                                } else {
+                                    // if config.node_limit_ratio == 1 {
+                                    //     println!("{}", "  >> [信息] ABC未找到近似等价类，触及1-SASIMI误差界限".red().bold());
+                                    //     config.node_limit_ratio = 2; // 直接将节点限制比例提升到2，继续进行近似等价类划分
+                                    // } else if config.node_limit_ratio == 2 {
+                                    //     println!("{}", "  >> [信息] ABC未找到近似等价类，触及2-SASIMI误差界限".red().bold());
+                                    //     config.node_limit_ratio = 4; // 直接将节点限制比例提升到4，继续进行近似等价类划分
+                                    // } else if config.node_limit_ratio == 4 {
+                                    //     println!("{}", "  >> [信息] ABC未找到近似等价类，触及4-SASIMI误差界限".red().bold());
+                                    //     config.node_limit_ratio = 8; // 直接将节点限制比例提升到8，继续进行近似等价类划分
+                                    // } else {
+                                    //     println!("{}", "  >> [信息] ABC未找到近似等价类，触及SASIMI误差界限".red().bold());
+                                    //     num_continuous_touch_error_bound = 10000;
+                                    // }
+                                    println!("{}", "  >> [信息] ABC未找到近似等价类，触及SASIMI误差界限".red().bold());
+                                    num_continuous_touch_error_bound = 10000;
+                                }
+
+                            } else {
+                                num_continuous_touch_error_bound = 0; // 只要找到至少一个近似等价类，就重置连续触及误差界限的计数
                             }
-                        }
+                        }  
+                        Err(e) => {  
+                            return Err(anyhow::anyhow!("ABC 合并失败: {}", e));  
+                        }  
                     }  
-                    Err(e) => {  
-                        return Err(anyhow::anyhow!("ABC 合并失败: {}", e));  
-                    }  
-                }  
-                let class_map_path = config.work_dir.join("saturated.txt");
-                apply_apx_semantic_eqclass(&mut saturated.egraph, &class_map_path).context("  读取 saturated.eqn 进行语义检查失败")?;
+                    // let class_map_path = config.work_dir.join("saturated.txt");
+                    // apply_apx_semantic_eqclass(&mut saturated.egraph, &class_map_path).context("  读取 saturated.eqn 进行语义检查失败")?;
+                    // config.prefix_apx_egg = apply_apx_semantic_eqclassV2(&mut saturated.egraph, &class_map_path).context("  读取 saturated.eqn 进行语义检查失败")?;
+                }
             }
+
             // -------------------------------------------------------------------------------------------------------
             // -                                       提取阶段                                                       -
             // -------------------------------------------------------------------------------------------------------
-            println!("{}", "开始提取阶段...".cyan());    
-            let temp_extracted_egraph;
-            let temp_extracted_roots;
-            (temp_extracted_egraph, temp_extracted_roots, current_cost, extract_timing) = extract_best_circuit(    
-                &saturated.egraph,    
-                &saturated.roots,    
-                &config,    
-            )?;    
-            extracted_egraph = Ok(temp_extracted_egraph);
-            extracted_roots = Ok(temp_extracted_roots);
+            // 复制{dir}/circuit0_opt.eqn为{dir}/rewrite.eqn
+            std::fs::copy(&config.work_dir.join("circuit0_opt.eqn"), &config.work_dir.join("rewrite_result.eqn")).context("  复制改写后的.eqn文件失败")?;
+            let call_abc_func = if config.rewrite_mode == "node_sum_cost" {
+                            call_abc_external_area
+                        } else if config.rewrite_mode == "node_depth_cost" {
+                            call_abc_external_delay
+                        } else if config.rewrite_mode == "aigArea" {
+                            call_abc_external_aigArea
+                        } else if config.rewrite_mode == "aigDepth" {
+                            call_abc_external_aigDepth
+                        } else {
+                            call_abc_external_aigADP
+                        };
+            let eqn_content = std::fs::read_to_string(&config.work_dir.join("rewrite_result.eqn")).context("  读取改写后的.eqn文件失败")?;
+            if let Ok((abc_metric, v_file)) = call_abc_func(&eqn_content, config.work_dir.clone(), false) {  
+                current_cost = abc_metric as f64;  
+                println!("{}", format!("  >> [信息] 真实成本: {:.2}", current_cost).blue().bold()); 
+
+            }  
+
+            // println!("{}", "开始提取阶段...".cyan());    
+            // let temp_extracted_egraph;
+            // let temp_extracted_roots;
+            // (temp_extracted_egraph, temp_extracted_roots, current_cost, extract_timing) = extract_best_circuit(    
+            //     &saturated.egraph,    
+            //     &saturated.roots,    
+            //     &mut config,    
+            // )?;    
+            // extracted_egraph = Ok(temp_extracted_egraph);
+            // extracted_roots = Ok(temp_extracted_roots);
         }
 
         // ---------------------------- 4.4 提取合并阶段 ----------------------------  
@@ -1756,12 +1825,6 @@ pub fn run_iterative_rewrite_modestrV2(mut config: IterativeRewriteConfig) -> Re
             println!("  >> [统计] 合并netlist IO时间: {}", format!("{:?}", io_start.elapsed()).yellow());  
         }
 
-        // -----------------------------打印一下aig信息
-        {
-            let abc_command: String = format!("read_eqn {dir}/rewrite_result.eqn; strash; ps;", dir = config.work_dir.display());  
-            call_abc_external_with_mode_with_command(&abc_command, None);
-        }
-
         // ---------------------------- 4.5 引用绑定阶段 ----------------------------
         let best_cost;
         if config.rewrite_mode == "aigADP" {
@@ -1783,29 +1846,31 @@ pub fn run_iterative_rewrite_modestrV2(mut config: IterativeRewriteConfig) -> Re
         stats.extract_time += extract_timing.extract;
         stats.synthesis_time += extract_timing.synthesis;
         stats.rebuild_time += extract_timing.rebuild;
-        println!("提取完成，成本: {}", format!("{:.2}", current_cost).yellow());    
+        // println!("提取完成，成本: {}", format!("{:.2}", current_cost).yellow());    
 
         // ---------------------------- 4.8 检查是否改进 ----------------------------    
-        if current_cost < *best_cost || ((current_cost - *best_cost) / *best_cost < 0.050) || is_update_best {
+        if current_cost < *best_cost || ((current_cost - *best_cost) / *best_cost <= 0.5) || is_update_best {
             // 替换abc_read_command中的best关键字为rewrite_result
-            let abc_read_command = abc_read_command.replace("best", "rewrite_result");
-            let sat_passed = perform_sat_check(&config, &abc_read_command)?;
-            if !sat_passed { 
-                last_update += 1;
-                println!("{}", "✗ 警告: SAT 检查未通过，跳过本次改进结果的保存".red().bold());
-                continue;
-            }
+            // let abc_read_command = abc_read_command.replace("best", "rewrite_result");
+            // let sat_passed = perform_sat_check(&config, &abc_read_command)?;
+            // if !sat_passed { 
+            //     last_update += 1;
+            //     println!("{}", "✗ 警告: SAT 检查未通过，跳过本次改进结果的保存".red().bold());
+            //     continue;
+            // }
 
             let improv_msg;
             if *best_cost == f64::MAX {
                 improv_msg = format!(
-                    "✓ 首次提取，成本: {:.2}, 延迟-深度比: {:.2}",      
+                    "✓ 首次提取，{} 成本: {:.2}, 延迟-深度比: {:.2}",      
+                    config.rewrite_mode,
                     current_cost,
                     current_cost / 100.0
                 );
             } else {        
                 improv_msg = format!(
-                    "✓ 改进: {:.2}% ({:.2}) -> {:.2})",      
+                    "✓ {} 改进: {:.2}% ({:.2}) -> {:.2})",      
+                    config.rewrite_mode,
                     (*best_cost - current_cost) / *best_cost * 100.0,    
                     *best_cost,    
                     current_cost,
@@ -1847,20 +1912,20 @@ pub fn run_iterative_rewrite_modestrV2(mut config: IterativeRewriteConfig) -> Re
         } else {    
             last_update += 1;
             let degen_msg = format!(
-                "✗ 退化: {:.2}% ({:.2}) -> {:.2})",      
+                "✗ {} 退化: {:.2}% ({:.2}) -> {:.2})",      
+                config.rewrite_mode,
                 (current_cost - *best_cost) / *best_cost * 100.0,    
                 *best_cost,    
                 current_cost,
             );
             println!("{}", degen_msg.red());    
         }    
-        last_update  = 0;
         println!("本轮迭代总耗时: {}", format!("{:?}", iter_start_time.elapsed()).blue());
     }    
         
     // ---------------------------- 5. 保存最终结果 ----------------------------    
-    println!("{}", "\n========== 保存最终结果 ==========".blue().bold());    
-    println!("最佳成本: {}", format!("{:.2}", best_delay).green().bold());
+    // println!("{}", "\n========== 保存最终结果 ==========".blue().bold());    
+    // println!("最佳成本: {}", format!("{:.2}", best_delay).green().bold());
     let total_duration = total_start_time.elapsed();
 
     // ---------------------------- 6. 打印时间统计汇总表 ----------------------------    
@@ -2161,7 +2226,7 @@ pub fn saturate_circuit_with_exact_semantic_check(
         // -------------------------------------------------------------------------------------------------------
         {
             // - step1: 生成带所有allpo的eqn文件
-            let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&runner_result.egraph, &po_mapping, None).unwrap();
+            let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&runner_result.egraph, &po_mapping, None, None, true).unwrap();
             let all_po_eqn_content = format!("OUTORDER = {} {};\n{}", real_po_outorder, all_po_outorder, eqn_content);
             let saturated_eqn_path = config.work_dir.join("saturated.allpo.eqn");
             std::fs::write(&saturated_eqn_path, all_po_eqn_content).context("  保存 saturated.allpo.eqn 失败")?;
@@ -2251,7 +2316,7 @@ pub fn saturate_circuit_with_appr_semantic_check(
         let exact_semantic_check_start = Instant::now();
         {
             // - step1: 生成带所有allpo的eqn文件
-            let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&runner_result.egraph, &po_mapping, None).unwrap();
+            let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&runner_result.egraph, &po_mapping, None, None, true).unwrap();
             let all_po_eqn_content = format!("OUTORDER = {} {};\n{}", real_po_outorder, all_po_outorder, eqn_content);
             let saturated_eqn_path = config.work_dir.join("saturated.allpo.eqn");
             std::fs::write(&saturated_eqn_path, all_po_eqn_content).context("  保存 saturated.allpo.eqn 失败")?;
@@ -2275,7 +2340,7 @@ pub fn saturate_circuit_with_appr_semantic_check(
             // - step1: 生成带所有allpo的eqn文件
             let union_lac_path = config.work_dir.join("union_lac_cands.txt"); 
             // let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&current_egraph, &po_mapping, Some((&union_lac_path, 10000))).unwrap();
-            let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&current_egraph, &po_mapping, None).unwrap();
+            let (eqn_content, real_po_outorder, all_po_outorder)  = saturated_egraph_to_eqn_with_cycles(&current_egraph, &po_mapping, None, None, true).unwrap();
             let all_po_eqn_content = format!("OUTORDER = {} {};\n{}", real_po_outorder, all_po_outorder, eqn_content);
             let saturated_eqn_path = config.work_dir.join("saturated.allpo.eqn");
             std::fs::write(&saturated_eqn_path, all_po_eqn_content).context("  保存 saturated.allpo.eqn 失败")?;
@@ -2356,10 +2421,10 @@ fn extract_result(
 pub fn extract_best_circuit(  
     egraph: &egg::EGraph<Prop, ()>,  
     roots: &[Id],  
-    config: &IterativeRewriteConfig,  
+    config: &mut IterativeRewriteConfig,  
 ) -> Result<(egg::EGraph<Prop, ()>, Vec<Id>, f64, ExtractionTiming)> {  
     info!("开始提取阶段，使用算法: {}", config.extract_mode);  
-      
+
     // 1. 序列化 E-graph  
     let (serialized_egraph, root_eclasses, serialize_time) =  
         serialize_egraph_with_costs_fast_json(egraph, roots, config)?;  
@@ -2367,7 +2432,7 @@ pub fn extract_best_circuit(
     // 2. 执行提取  
     let (extraction_result, extract_time, synthesis_time) =    
         perform_extraction(config, &serialized_egraph, &root_eclasses)?;
-      
+
     // 3. 提取成本  
     let cost = extraction_result.abc_cost.unwrap_or_else(|| {  
         warn!("{}", "提取结果缺少 ABC 成本，使用节点数量作为替代".yellow());  
@@ -2468,63 +2533,132 @@ fn perform_sat_check(config: &IterativeRewriteConfig, abc_read_command: &String)
     }
 }
 
+// pub fn serialize_egraph_with_costs_fast_json(
+//     egraph: &egg::EGraph<Prop, ()>,
+//     roots: &[Id],
+//     config: &IterativeRewriteConfig,
+// ) -> Result<(egraph_serialize::EGraph, Vec<ClassId>, Duration)> {
+//     let start_total = Instant::now();
+//     use egraph_serialize::*;
+//     // --- 阶段 1: ID 规范化 (Roots Normalization) ---
+//     // 这部分极快 (1µs)，保持原样
+//     let root_eclasses: Vec<ClassId> = roots
+//         .iter()
+//         .map(|id| ClassId::from(format!("{}", egraph.find(*id))))
+//         .collect();
+//     // --- 阶段 2 & 3 融合: 生成图的同时计算 Cost ---
+//     let mut out = EGraph::default();
+//     // 1. 预分配内存 (防止 Map 扩容)
+//     let total_nodes = egraph.total_number_of_nodes();
+//     out.nodes.reserve(total_nodes); 
+//     // 2. 收集 Class 引用，避免 par_bridge 锁竞争
+//     let classes: Vec<&egg::EClass<Prop, ()>> = egraph.classes().collect();
+//     // 3. 并行生成节点 + 计算 Cost
+//     let all_nodes: Vec<(NodeId, Node)> = classes
+//         .par_iter() // 使用 par_iter (分治)，无锁竞争，极快
+//         .flat_map_iter(|class| {
+//             let class_id_str = class.id.to_string(); 
+//             let class_id_obj = ClassId::from(class_id_str.clone());
+
+//             class.nodes.iter().enumerate().map(move |(i, node)| {
+//                 // key = "{class_id}.{i}"
+//                 let mut node_key_str = class_id_str.clone();
+//                 node_key_str.push('.');
+//                 node_key_str.push_str(&i.to_string());
+//                 let node_key = NodeId::from(node_key_str);
+
+//                 // children = "{child_id}.0"
+//                 let children: Vec<NodeId> = node.children()
+//                     .iter()
+//                     .map(|child_id| {
+//                         let mut s = child_id.to_string();
+//                         s.push_str(".0"); 
+//                         NodeId::from(s)
+//                     })
+//                     .collect();
+
+//                 // op string
+//                 let op_str = node.to_string();
+//                 // 【关键优化点】在此处直接计算 Cost！
+//                 // 利用已经生成的 op_str，不需要再次 match 或遍历
+//                 let cost_val = config.cost_agent.get_cost_by_name(&op_str);
+//                 // debug test
+//                 // println!("Node: {}, Cost: {}", op_str, cost_val);
+                
+//                 let serialized_node = Node {
+//                     op: op_str, 
+//                     children,
+//                     eclass: class_id_obj.clone(),
+//                     cost: Cost::new(cost_val).unwrap(), // 直接写入正确 Cost
+//                 };
+
+//                 (node_key, serialized_node)
+//             })
+//         })
+//         .collect();
+
+//     // 4. 批量插入
+//     for (key, value) in all_nodes {
+//         out.nodes.insert(key, value);
+//     }
+
+//     // 设置 roots
+//     out.root_eclasses = root_eclasses.clone();
+//     let total_duration = start_total.elapsed();
+//     println!("  >> [统计] 序列化耗时: {:?}", total_duration);
+//     Ok((out, root_eclasses, total_duration))
+// }
+
 pub fn serialize_egraph_with_costs_fast_json(
     egraph: &egg::EGraph<Prop, ()>,
     roots: &[Id],
-    config: &IterativeRewriteConfig,
+    config: &mut IterativeRewriteConfig,
 ) -> Result<(egraph_serialize::EGraph, Vec<ClassId>, Duration)> {
     let start_total = Instant::now();
     use egraph_serialize::*;
+
     // --- 阶段 1: ID 规范化 (Roots Normalization) ---
-    // 这部分极快 (1µs)，保持原样
     let root_eclasses: Vec<ClassId> = roots
         .iter()
         .map(|id| ClassId::from(format!("{}", egraph.find(*id))))
         .collect();
+
     // --- 阶段 2 & 3 融合: 生成图的同时计算 Cost ---
     let mut out = EGraph::default();
-    // 1. 预分配内存 (防止 Map 扩容)
+
+    // 1. 预分配内存
     let total_nodes = egraph.total_number_of_nodes();
-    out.nodes.reserve(total_nodes); 
-    // 2. 收集 Class 引用，避免 par_bridge 锁竞争
+    out.nodes.reserve(total_nodes);
+
+    // 2. 收集 Class 引用
     let classes: Vec<&egg::EClass<Prop, ()>> = egraph.classes().collect();
+
     // 3. 并行生成节点 + 计算 Cost
+    let cost_agent = &config.cost_agent;
     let all_nodes: Vec<(NodeId, Node)> = classes
-        .par_iter() // 使用 par_iter (分治)，无锁竞争，极快
+        .par_iter()
         .flat_map_iter(|class| {
-            let class_id_str = class.id.to_string(); 
+            let class_id_str = class.id.to_string();
             let class_id_obj = ClassId::from(class_id_str.clone());
+            let cost_agent = cost_agent;
 
             class.nodes.iter().enumerate().map(move |(i, node)| {
-                // key = "{class_id}.{i}"
-                let mut node_key_str = class_id_str.clone();
-                node_key_str.push('.');
-                node_key_str.push_str(&i.to_string());
-                let node_key = NodeId::from(node_key_str);
+                let node_key = NodeId::from(format!("{}.{}", class_id_str, i));
 
-                // children = "{child_id}.0"
-                let children: Vec<NodeId> = node.children()
+                let children: Vec<NodeId> = node
+                    .children()
                     .iter()
-                    .map(|child_id| {
-                        let mut s = child_id.to_string();
-                        s.push_str(".0"); 
-                        NodeId::from(s)
-                    })
+                    .map(|child_id| NodeId::from(format!("{}.0", child_id)))
                     .collect();
 
-                // op string
                 let op_str = node.to_string();
-                // 【关键优化点】在此处直接计算 Cost！
-                // 利用已经生成的 op_str，不需要再次 match 或遍历
-                let cost_val = config.cost_agent.get_cost_by_name(&op_str);
-                // debug test
-                // println!("Node: {}, Cost: {}", op_str, cost_val);
-                
+                let cost_val = cost_agent.get_cost_by_name(&op_str);
+
                 let serialized_node = Node {
-                    op: op_str, 
+                    op: op_str,
                     children,
                     eclass: class_id_obj.clone(),
-                    cost: Cost::new(cost_val).unwrap(), // 直接写入正确 Cost
+                    cost: Cost::new(cost_val).unwrap(),
                 };
 
                 (node_key, serialized_node)
@@ -2536,11 +2670,78 @@ pub fn serialize_egraph_with_costs_fast_json(
     for (key, value) in all_nodes {
         out.nodes.insert(key, value);
     }
+    // -------------------- 基于 EggOrderedApx 重建 OrderedApx --------------------
+    fn find_serialized_apx_node(
+        out: &egraph_serialize::EGraph,
+        leader_class: &ClassId,
+        child_node: &NodeId,
+        is_negated: bool,
+    ) -> Option<NodeId> {
+        let expected_op = if is_negated { "apx_not" } else { "apx" };
+
+        for (node_id, node) in &out.nodes {
+            if &node.eclass != leader_class {
+                continue;
+            }
+            if node.op != expected_op {
+                continue;
+            }
+            if node.children.len() < 1 {
+                continue;
+            }
+            if node.children[0] == *child_node {
+                return Some(node_id.clone());
+            }
+        }
+        None
+    }
+
+    let mut prefix_apx_serial = Vec::<OrderedApx>::new();
+    prefix_apx_serial.reserve(config.prefix_apx_egg.len());
+
+    for item in &config.prefix_apx_egg {
+        // leader class -> serialized ClassId
+        let leader_class_rep = egraph.find(item.leader_class);
+        let leader_class_serial = ClassId::from(format!("{}", leader_class_rep));
+
+        // raw substitute class -> serialized child node
+        let raw_sub_rep = egraph.find(item.raw_sub_class);
+        let sub_node_serial = NodeId::from(format!("{}.0", raw_sub_rep));
+
+        // 在 serialized 图中按结构定位具体的 apx/apx_not 节点
+        let apx_node_serial = find_serialized_apx_node(
+            &out,
+            &leader_class_serial,
+            &sub_node_serial,
+            item.is_negated,
+        )
+        .ok_or_else(|| {
+            anyhow::anyhow!(
+                "无法在 serialized egraph 中找到对应的 APX 节点: leader_class={}, raw_sub_class={}, sub_node={}, is_negated={}",
+                leader_class_serial,
+                raw_sub_rep,
+                sub_node_serial,
+                item.is_negated
+            )
+        })?;
+        prefix_apx_serial.push(OrderedApx {
+            accepted_rank: item.accepted_rank,
+            leader_class: leader_class_serial,
+            apx_node: apx_node_serial,
+            sub_node: sub_node_serial,
+            is_negated: item.is_negated,
+        });
+        // debug
+    }
+
+    config.prefix_apx_serial = prefix_apx_serial;
 
     // 设置 roots
     out.root_eclasses = root_eclasses.clone();
+
     let total_duration = start_total.elapsed();
     println!("  >> [统计] 序列化耗时: {:?}", total_duration);
+
     Ok((out, root_eclasses, total_duration))
 }
 
@@ -2633,6 +2834,38 @@ fn perform_extraction(
   
             (extraction_result, extract_duration, synthesis_duration)    
         }  
+        "fastest-greedy-delay-constrain" => {
+            let full_prefix_apx: Vec<OrderedApx> = config.prefix_apx_serial.clone();
+
+            let extractor: Box<dyn Extractor> =
+                Box::new(PrefixConstrainedFastestDelayGreedyExtractor::new(full_prefix_apx));
+
+            let extract_start = Instant::now();
+            let mut extraction_result = extract_result(
+                &extractor,
+                serialized_egraph,
+                root_eclasses,
+                &cost_function,
+            );
+
+            let (dag_cost, dag_cost_extraction_result) = extraction_result
+                .calculate_dag_cost_with_extraction_result(serialized_egraph, root_eclasses);
+
+            extraction_result.dag_cost_json = Some(
+                serde_json::to_string_pretty(&dag_cost_extraction_result)
+                    .map_err(|e| anyhow::anyhow!("Failed to serialize dag_cost_json: {}", e))?
+            );
+
+            let extract_duration = extract_start.elapsed();
+
+            let synthesis_duration = perform_synthesis_task(
+                &mut extraction_result,
+                config,
+                serialized_egraph,
+            )?;
+
+            (extraction_result, extract_duration, synthesis_duration)
+        }
         "fastest-greedy-slewdelay" => {      
             // 1. 配置 SA 参数 (可以使用默认值，或者从 config 中读取)
             let sa_params = SAParams {
@@ -2726,9 +2959,9 @@ fn perform_synthesis_task(
                             call_abc_external_area
                         } else if config.rewrite_mode == "node_depth_cost" {
                             call_abc_external_delay
-                        } else if config.rewrite_mode == "aig_area" {
+                        } else if config.rewrite_mode == "aigArea" {
                             call_abc_external_aigArea
-                        } else if config.rewrite_mode == "aig_depth" {
+                        } else if config.rewrite_mode == "aigDepth" {
                             call_abc_external_aigDepth
                         } else {
                             call_abc_external_aigADP

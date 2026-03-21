@@ -42,6 +42,7 @@ osqp = "0.6"
 cryptominisat = { git = "https://github.com/msoos/cryptominisat-rs", branch= "master" }
 rand = "0.8"
 regex = "1.10.6"
+rustc-hash = "1.1.0"
 
 [features]  
 default = []  

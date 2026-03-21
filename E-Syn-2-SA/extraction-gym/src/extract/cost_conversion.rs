@@ -10,14 +10,14 @@ use rayon::iter::ParallelIterator;
 use regex::Regex;
 use serde::ser::StdError;
 use std::error::Error;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::Command;
-use std::process::Stdio;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use tempfile::NamedTempFile;
+use std::io::{BufReader, BufRead, Read, Write};
+use std::process::{Command, Stdio};
+use std::thread;
 ///          cost
 // 1. 保留原来的函数名，作为对外接口 (Wrapper)
 // 这样旧的代码调用不需要任何修改
@@ -178,81 +178,195 @@ pub fn call_abc_external_with_mode(
     }
 }
 
+// pub fn call_abc_external_with_mode_with_command(
+//     command: &str,      // abc综合算子
+//     mode: Option<&str>, // 修正：添加 & 符号
+// ) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
+//     // 1. ABC 脚本构建
+//     let script = format!(
+//         "read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; {cmd};",
+//         cmd = command,
+//     );
+
+//     // 2. 运行abc
+//     let out = Command::new("abc")
+//         .args(["-c", &script])
+//         .stdout(Stdio::piped())
+//         .stderr(Stdio::piped())
+//         .output()?;
+
+//     let stdout = String::from_utf8_lossy(&out.stdout);
+//     if !out.status.success() {
+//         return Err(format!("abc exited with {}", out.status).into());
+//     }
+
+//     // 3. 根据 mode 决定是否提取指标
+//     match mode {
+//         Some("node_depth_cost") => match parse_delay_external(&stdout) {
+//             Some(ps) => Ok((ps, String::new())),
+//             None => Err("failed to parse delay".into()),
+//         },
+//         Some("node_sum_cost") => match parse_area_external(&stdout) {
+//             Some(area) => Ok((area, String::new())),
+//             None => Err("failed to parse area".into()),
+//         },
+//         Some("critic_po") => match parse_critic_po(&stdout) {
+//             Some(critic_po) => Ok((0.0, critic_po)),
+//             None => Err("failed to parse critical paths endpoint".into()),
+//         },
+//         Some("slow_window") => match parse_slow_window(&stdout) {
+//             Some(slow_window) => Ok((0.0, slow_window)),
+//             None => Err("failed to parse critical paths endpoint".into()),
+//         },
+//         Some("cec_check") => match parse_cec_check(&stdout) {
+//             Some(cec_res) => Ok((0.0, cec_res)),
+//             None => Err("failed to parse cec check".into()),
+//         },
+//         Some("get_aig_depth") => match parse_depth_check(&stdout) {
+//             Some(depth_res) => Ok((0.0, depth_res)),
+//             None => Err("failed to parse depth check".into()),
+//         },
+//         Some("get_critic_sp_ep") => match parse_critic_sp_ep(&stdout) {
+//             Some(critic_sp_ep) => Ok((0.0, critic_sp_ep)),
+//             None => Err("failed to parse critical paths startpoint and endpoint".into()),
+//         },
+//         Some("hamming_check") => match parse_hamming_check(&stdout) {
+//             Some(check_res) => Ok((0.0, check_res)),
+//             None => Err("failed to parse hamming check".into()),
+//         },
+//         Some("get_num_pi") => match get_num_pi(&stdout) {
+//             Some(num_pi) => Ok((num_pi, String::new())),
+//             None => Err("failed to parse hamming check".into()),
+//         },
+//         Some("print_log") => {
+//             println!("{}", stdout);
+//             Ok((0.0, stdout.to_string()))
+//         }
+//         Some("get_log") => {
+//             Ok((0.0, stdout.to_string()))
+//         }
+//         _ => {
+//             // mode 为 None 或其他值时，不提取指标
+//             Ok((0.0, String::new()))
+//         }
+//     }
+// }
+
+fn forward_reader_line_by_line<R: std::io::Read + Send + 'static>(
+    reader: R,
+    also_print: bool,
+    is_stderr: bool,
+    collected: Arc<Mutex<String>>,
+) -> thread::JoinHandle<std::io::Result<()>> {
+    thread::spawn(move || {
+        let mut reader = BufReader::new(reader);
+        let mut line = String::new();
+
+        loop {
+            line.clear();
+            let n = reader.read_line(&mut line)?;
+            if n == 0 {
+                break;
+            }
+
+            {
+                let mut s = collected.lock().unwrap();
+                s.push_str(&line);
+            }
+
+            if also_print {
+                if is_stderr {
+                    eprint!("{}", line);
+                    std::io::stderr().flush()?;
+                } else {
+                    print!("{}", line);
+                    std::io::stdout().flush()?;
+                }
+            }
+        }
+
+        Ok(())
+    })
+}
+
 pub fn call_abc_external_with_mode_with_command(
-    command: &str,      // abc综合算子
-    mode: Option<&str>, // 修正：添加 & 符号
+    command: &str,
+    mode: Option<&str>,
 ) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
-    // 1. ABC 脚本构建
     let script = format!(
         "read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; {cmd};",
         cmd = command,
     );
 
-    // 2. 运行abc
-    let out = Command::new("abc")
+    // 调试期建议直接设 true，确认日志链路没问题
+    let also_print = matches!(mode, Some("print_log") | Some("get_log"));
+
+    let mut child = Command::new("abc")
         .args(["-c", &script])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .output()?;
+        .spawn()?;
 
-    let stdout = String::from_utf8_lossy(&out.stdout);
-    if !out.status.success() {
-        return Err(format!("abc exited with {}", out.status).into());
+    let stdout = child.stdout.take().ok_or("failed to capture abc stdout")?;
+    let stderr = child.stderr.take().ok_or("failed to capture abc stderr")?;
+
+    let collected = Arc::new(Mutex::new(String::new()));
+
+    let t1 = forward_reader_line_by_line(stdout, also_print, false, Arc::clone(&collected));
+    let t2 = forward_reader_line_by_line(stderr, also_print, true, Arc::clone(&collected));
+
+    let status = child.wait()?;
+
+    t1.join().map_err(|_| "stdout thread panicked")??;
+    t2.join().map_err(|_| "stderr thread panicked")??;
+
+    let full_log = collected.lock().unwrap().clone();
+
+    if !status.success() {
+        return Err(format!("abc exited with {}", status).into());
     }
 
-    // 3. 根据 mode 决定是否提取指标
     match mode {
-        Some("node_depth_cost") => match parse_delay_external(&stdout) {
+        Some("node_depth_cost") => match parse_delay_external(&full_log) {
             Some(ps) => Ok((ps, String::new())),
             None => Err("failed to parse delay".into()),
         },
-        Some("node_sum_cost") => match parse_area_external(&stdout) {
+        Some("node_sum_cost") => match parse_area_external(&full_log) {
             Some(area) => Ok((area, String::new())),
             None => Err("failed to parse area".into()),
         },
-        Some("critic_po") => match parse_critic_po(&stdout) {
+        Some("critic_po") => match parse_critic_po(&full_log) {
             Some(critic_po) => Ok((0.0, critic_po)),
             None => Err("failed to parse critical paths endpoint".into()),
         },
-        Some("slow_window") => match parse_slow_window(&stdout) {
+        Some("slow_window") => match parse_slow_window(&full_log) {
             Some(slow_window) => Ok((0.0, slow_window)),
-            None => Err("failed to parse critical paths endpoint".into()),
+            None => Err("failed to parse slow window".into()),
         },
-        Some("cec_check") => match parse_cec_check(&stdout) {
+        Some("cec_check") => match parse_cec_check(&full_log) {
             Some(cec_res) => Ok((0.0, cec_res)),
             None => Err("failed to parse cec check".into()),
         },
-        Some("get_aig_depth") => match parse_depth_check(&stdout) {
+        Some("get_aig_depth") => match parse_depth_check(&full_log) {
             Some(depth_res) => Ok((0.0, depth_res)),
             None => Err("failed to parse depth check".into()),
         },
-        Some("get_critic_sp_ep") => match parse_critic_sp_ep(&stdout) {
+        Some("get_critic_sp_ep") => match parse_critic_sp_ep(&full_log) {
             Some(critic_sp_ep) => Ok((0.0, critic_sp_ep)),
             None => Err("failed to parse critical paths startpoint and endpoint".into()),
         },
-        Some("hamming_check") => match parse_hamming_check(&stdout) {
+        Some("hamming_check") => match parse_hamming_check(&full_log) {
             Some(check_res) => Ok((0.0, check_res)),
             None => Err("failed to parse hamming check".into()),
         },
-        Some("get_num_pi") => match get_num_pi(&stdout) {
+        Some("get_num_pi") => match get_num_pi(&full_log) {
             Some(num_pi) => Ok((num_pi, String::new())),
-            None => Err("failed to parse hamming check".into()),
+            None => Err("failed to parse num pi".into()),
         },
-        Some("print_log") => {
-            println!("{}", stdout);
-            Ok((0.0, stdout.to_string()))
-        }
-        Some("get_log") => {
-            Ok((0.0, stdout.to_string()))
-        }
-        _ => {
-            // mode 为 None 或其他值时，不提取指标
-            Ok((0.0, String::new()))
-        }
+        Some("print_log") | Some("get_log") => Ok((0.0, full_log)),
+        _ => Ok((0.0, String::new())),
     }
 }
-
-
 pub fn call_abc(eqn_content: &str) -> Result<f32, Box<dyn std::error::Error>> {
     let mut temp_file = NamedTempFile::new()?;
     temp_file.write_all(eqn_content.as_bytes())?;

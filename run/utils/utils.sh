@@ -222,7 +222,6 @@ run_hd_ed_search_and_sim() {
     als_blif="${outdir}/als.blif"
     abc -c "read_eqn ${als_eqn}; write_blif ${als_blif}" > /dev/null || return 3
   fi
-
   # ---- outputs ----
   local miter_hd_blif="${outdir}/miter_hd.blif"
   local miter_ed_blif="${outdir}/miter_ed.blif"
@@ -301,4 +300,179 @@ run_hd_ed_search_and_sim() {
   export MERGED_PAT="$merged_pat" HD_PAT="$test_pat_hd" ED_PAT="$test_pat_ed"
   export ORI_BLIF="$ori_blif" ALS_BLIF="$als_blif"
   export ORI_EQN="$ori_eqn" ALS_EQN="$als_eqn"
+}
+
+# 返回综合网表的路径
+run_post_optimization_and_eval_with_dc() {
+    local work_dir="$1"
+    local lib_file="$2"
+    local dc_tcl="$3"
+    local dc_container="$4"
+    local als_eqn_file_name="$5"
+
+    local dc_work_dir="${work_dir}/dc_post_opt"
+    local dc_input_blif="${dc_work_dir}/als_for_dc.blif"
+    local dc_rename_input_v="${dc_work_dir}/als_for_dc.v"
+    local dc_output_v="${dc_work_dir}/../best.v"
+    local dc_log="${dc_work_dir}/dc.log"
+    local dc_qor_log="${dc_work_dir}/dc_qor.log"
+
+
+    mkdir -p "${dc_work_dir}"
+
+    # eqn -> blif
+    abc -c "
+        read_eqn ${work_dir}/${als_eqn_file_name};
+        strash;
+        write_blif ${dc_input_blif};
+    " > "${dc_work_dir}/prep_dc_input.log" 2>&1 || return 1
+
+    [ -f "${dc_input_blif}" ] || {
+        echo "ERROR: failed to generate ${dc_input_blif}"
+        return 1
+    }
+
+    # blif -> dc-readable verilog
+    yosys -p "
+        read_blif ${dc_input_blif};
+        rename -top top;
+        techmap;
+        simplemap;
+        opt_clean;
+        write_verilog -noattr ${dc_rename_input_v};
+    " > "${dc_work_dir}/rename_top.log" 2>&1 || return 1
+
+    [ -f "${dc_rename_input_v}" ] || {
+        echo "ERROR: failed to generate ${dc_rename_input_v}"
+        return 1
+    }
+
+    echo ""
+    echo "Running DC with command:"
+    echo "docker exec \\"
+    echo "    -e rtl_list=\"${dc_rename_input_v}\" \\"
+    echo "    -e top_module=\"top\" \\"
+    echo "    -e dump_netlist_path=\"${dc_output_v}\" \\"
+    echo "    -e dump_qor_path=\"${dc_qor_log}\" \\"
+    echo "    ${dc_container} \\"
+    echo "    dc_shell -f ${dc_tcl} > ${dc_log} 2>&1"
+
+    docker exec \
+        -e rtl_list="${dc_rename_input_v}" \
+        -e top_module="top" \
+        -e dump_netlist_path="${dc_output_v}" \
+        -e dump_qor_path="${dc_qor_log}" \
+        "${dc_container}" \
+        dc_shell -f "${dc_tcl}" > "${dc_log}" 2>&1 || return 1
+
+    [ -f "${dc_output_v}" ] || {
+        echo "ERROR: DC output not found: ${dc_output_v}"
+        return 1
+    }
+
+    # 从dc_qor_log中捕获  Design  WNS: 198.69  TNS: 6580.46  Number of Violating Paths: 62 所在行（只捕获第一次出现的），并以绿色打印在终端
+    # 从dc_qor_log中捕获   Design Area:             133.159140
+    # 从dc_qor_log中捕获  Combinational Cell Count:       274
+    local qor_summary
+    qor_timing=$(grep -E "Design\s+WNS:\s+[-+]?[0-9]*\.?[0-9]+.*TNS:\s+[-+]?[0-9]*\.?[0-9]+.*Number of Violating Paths:\s+[0-9]+" "${dc_qor_log}" | head -n 1)
+    qor_area=$(grep -E "Design Area:\s+[-+]?[0-9]*\.?[0-9]+" "${dc_qor_log}" | head -n 1)
+    qor_cell_count=$(grep -E "Combinational Cell Count:\s+[0-9]+" "${dc_qor_log}" | head -n 1)
+    if [[ -n "${qor_timing}" ]]; then
+        echo -e "\033[32mDC Timing QoR: ${qor_timing}\033[0m"
+    else
+        echo "DC Timing QoR: Not found in ${dc_qor_log}"
+    fi
+    if [[ -n "${qor_area}" ]]; then
+        echo -e "\033[32mDC Area QoR: ${qor_area}\033[0m"
+    else
+        echo "DC Area QoR: Not found in ${dc_qor_log}"
+    fi
+    if [[ -n "${qor_cell_count}" ]]; then
+        echo -e "\033[32mDC Cell Count: ${qor_cell_count}\033[0m"
+    else
+        echo "DC Cell Count: Not found in ${dc_qor_log}"
+    fi
+    # 计算qor_area*qor_timing（提取数字部分，去掉单位），并以绿色打印在终端
+    if [[ -n "${qor_timing}" && -n "${qor_area}" ]]; then
+        local wns=$(echo "${qor_timing}" | grep -oE "WNS:\s+[-+]?[0-9]*\.?[0-9]+" | grep -oE "[-+]?[0-9]*\.?[0-9]+")
+        local area=$(echo "${qor_area}" | grep -oE "[-+]?[0-9]*\.?[0-9]+")
+        if [[ -n "${wns}" && -n "${area}" ]]; then
+            local combined_metric=$(echo "${wns} * ${area}" | bc -l)
+            echo -e "\033[32mCombined QoR (Area * WNS): ${combined_metric}\033[0m"
+        else
+            echo "Failed to extract numeric values for WNS or Area to compute combined metric."
+        fi
+    fi
+    echo "DC post optimization finished."
+    echo "DC log      : ${dc_log}"
+}
+
+
+run_post_optimization_and_eval_with_abc() {
+    local work_dir="$1"
+    local lib_file="$2"
+    local als_eqn_file_name="$3"
+
+
+    local abc_work_dir="${work_dir}/abc_post_opt"
+    local als_eqn="${work_dir}/${als_eqn_file_name}"
+    local final_log="${abc_work_dir}/als_final.log"
+    local best4cec_eqn="${work_dir}/best4cec.eqn"
+
+    mkdir -p "${abc_work_dir}"
+
+    if [ ! -f "${als_eqn}" ]; then
+        echo "[run_post_optimization_and_eval_with_abc] ERROR: input eqn not found: ${als_eqn}"
+        return 1
+    fi
+
+    if [ ! -f "${lib_file}" ]; then
+        echo "[run_post_optimization_and_eval_with_abc] ERROR: lib_file not found: ${lib_file}"
+        return 1
+    fi
+
+    abc -c "
+        read_scl ${lib_file};
+        read_eqn ${als_eqn};
+        strash;
+        ps;
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
+        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime;
+        st;
+        write_eqn ${best4cec_eqn};
+    " > "${final_log}" 2>&1
+
+    local abc_status=$?
+    if [ ${abc_status} -ne 0 ]; then
+        echo "[run_post_optimization_and_eval_with_abc] ERROR: ABC failed with status ${abc_status}"
+        echo "[run_post_optimization_and_eval_with_abc] See log: ${final_log}"
+        return 1
+    fi
+
+    if [ ! -f "${best4cec_eqn}" ]; then
+        echo "[run_post_optimization_and_eval_with_abc] ERROR: failed to generate ${best4cec_eqn}"
+        echo "[run_post_optimization_and_eval_with_abc] See log: ${final_log}"
+        return 1
+    fi
+
+    echo "[run_post_optimization_and_eval_with_abc] SUCCESS"
+    echo "[run_post_optimization_and_eval_with_abc] Final eval log : ${final_log}"
+    echo "[run_post_optimization_and_eval_with_abc] best4cec eqn   : ${best4cec_eqn}"
+
+    local timing_lines
+    timing_lines=$(grep -E 'Delay =|Area =|WireLoad =' "${final_log}" | tail -n 10)
+    if [ -n "${timing_lines}" ]; then
+        echo "[run_post_optimization_and_eval_with_abc] Extracted stime info:"
+        echo "${timing_lines}"
+    fi
+
+    return 0
 }

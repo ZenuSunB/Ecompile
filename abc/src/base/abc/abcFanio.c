@@ -229,7 +229,7 @@ void Abc_ObjPatchFaninId( Abc_Obj_t * pObj, int iFanin, Abc_Obj_t * pFaninNew )
     assert( pObj->pNtk == pFaninNewR->pNtk );
 
     // 获取旧的 Fanin 对象 (Regular Pointer)，用于后续更新 Fanout 列表
-    pFaninOld = Abc_ObjRegular(Abc_ObjFanin( pObj, iFanin ));
+    pFaninOld = Abc_ObjFanin( pObj, iFanin );
 
     // 1. [核心修改] 直接按索引写入新的 Fanin ID
     // 替代了原来的 Vec_IntFind + Vec_IntWriteEntry

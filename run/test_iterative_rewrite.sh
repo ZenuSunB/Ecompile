@@ -17,7 +17,7 @@ work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrit
 DATAFOLD="converted_circuit_strash"
 cache_mode="2" # 0: 不使用 1：使用 2：原始eqn
 target_dir="EPFL" # benchmark选择 
-target_eqn="adder.eqn"
+target_eqn="max.eqn"
 target="${target_dir}/${target_eqn}"
 work_dir="${work_dir}/${target_dir}/${target_eqn%.eqn}"
 
@@ -37,7 +37,7 @@ rm -rf ${work_dir}/*
 
 # -------------------------------------- 算法参数设置 ----------------------------------------
 # 提取模式和提取器
-mode_str="40f;10iff"
+mode_str="100f"
 echo "Mode String: ${mode_str}"
 mode="delay"
 EXTRACTIONS=("fastest-greedy-delay" "fastest-greedy-slewdelay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
@@ -52,20 +52,21 @@ subgraph_is_use_departure="false"
 subgraph_f=300
 subgraph_mode_shift_ratio=0.5
 # 改写参数
-saturate_times=0
-node_limit_ratio=0
+saturate_times=60
+node_limit_ratio=1
 is_use_subgraph="false"
 last_global_opt="false"
-merge_opt_efforts=1
-is_semantic_eq_check="false"
+merge_opt_efforts=2
+is_semantic_eq_check="true"
 # 模拟退火参数
 parallel_ann_num=32
 ann_iterations=20
 delay_weight=0.1
 # 近似综合参数
-max_ham_dist=21
-max_error_dist="58000000"
+max_ham_dist=0
+max_error_dist="67000000"
 error_mode="error" # "ham" or "error"
+is_const_lac="false"
 
 if [ "${mode}" == "delay" ]; then
     command="read_scl ${LIB_FILE}; \
@@ -106,13 +107,18 @@ if [ -f ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.v ] && [ -f ${CACHE_DIR}/$
     cp ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.eqn ${work_dir}/best.eqn
     cp ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.eqn ${work_dir}/ori.eqn
 elif [ "$cache_mode" == "2" ]; then
+    # abc -c "read_scl ${LIB_FILE}; \
+    #         read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/${DATAFOLD}/${target}; \
+    #         &get -n; \
+    #         &st; &nf; &put; \
+    #         cleanup_mapped -v; \
+    #         short_names -p ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.poconfig -o ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.after_shortnames.poconfig; \
+    #         write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; write_eqn ${work_dir}/best.eqn; print_stats;"
     abc -c "read_scl ${LIB_FILE}; \
             read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/${DATAFOLD}/${target}; \
-            &get -n; \
-            &st; &nf; &put; \
-            cleanup_mapped -v; \
+            cleanup -v; \
             short_names -p ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.poconfig -o ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.after_shortnames.poconfig; \
-            write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; write_eqn ${work_dir}/best.eqn; print_stats;"
+            write_eqn ${work_dir}/ori.eqn; write_eqn ${work_dir}/best.eqn; print_stats; map -a; write ${work_dir}/best.v;"
 else
     abc -c "$command" 
     # 将best.v和ori.eqn以${target_dir}_${target_eqn}命名复制到readonly下面，方便后续批量脚本收集结果
@@ -142,7 +148,8 @@ common_args="--input ${work_dir}/ori.eqn  \
             --poconfig ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.after_shortnames.poconfig \
             --error-mode $error_mode \
             --max-ham-dist $max_ham_dist \
-            --max-error-dist $max_error_dist"
+            --max-error-dist $max_error_dist \
+            --is-const-lac $is_const_lac "
 
 # E-morphic
 if [ ${is_baseline} -eq 2 ]; then
@@ -180,6 +187,21 @@ if [ ${is_baseline} -eq 0 ]; then
         --ann-iterations $ann_iterations \
         --delay-weight $delay_weight
 fi
+abc -c "read_eqn ${work_dir}/ori.eqn; strash; ps;"
+abc -c "read_eqn ${work_dir}/best.eqn; strash; ps; compress2rs; compress2rs; strash; ps; write_eqn ${work_dir}/best.eqn;"
+# abc -c "read_eqn ${work_dir}/best.eqn; strash; ps; if -K 6 -g -C 8; if -K 6 -g -C 8; strash; ps; write_eqn ${work_dir}/best.eqn;"
+
+# ALL_RESULTS_CSV="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/batch_synthesis_${LIB_VERSION}/synthesis_results.csv"
+# print_synthesis_report "${target_dir}" "${target_eqn}" "${mode}" "${ALL_RESULTS_CSV}"
+# ALL_RESULTS_CSV="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/batch_synthesis_${LIB_VERSION}_dc_ultra/synthesis_results.csv"
+# print_synthesis_report "${target_dir}" "${target_eqn}" "${mode}" "${ALL_RESULTS_CSV}"
+
+run_post_optimization_and_eval_with_dc \
+    "${work_dir}" \
+    "${LIB_FILE}" \
+    "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/script/from_sog/dc_resyn_iccad.tcl" \
+    "dc_data1" \
+    "best.eqn"
 
 abc -c "read_scl ${LIB_FILE}; read -m ${work_dir}/best.v; \
         topo; stime; ps; \
@@ -193,12 +215,6 @@ abc -c "read_scl ${LIB_FILE}; read -m ${work_dir}/best.v; \
 yosys -p "read_verilog ${work_dir}/best.v; rename -top merged_netlist; write_verilog -noattr -noexpr -nohex -nodec ${work_dir}/best_rename.v; " > /dev/null 
 
 echo "${work_dir}/stime.log"
-
-ALL_RESULTS_CSV="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/batch_synthesis_${LIB_VERSION}/synthesis_results.csv"
-print_synthesis_report "${target_dir}" "${target_eqn}" "${mode}" "${ALL_RESULTS_CSV}"
-ALL_RESULTS_CSV="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/batch_synthesis_${LIB_VERSION}_dc_ultra/synthesis_results.csv"
-print_synthesis_report "${target_dir}" "${target_eqn}" "${mode}" "${ALL_RESULTS_CSV}"
-
 
 # ==================== 最大汉明距离 / 最大误差距离 搜索与误差仿真 ====================
 run_hd_ed_search_and_sim \

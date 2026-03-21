@@ -24,48 +24,89 @@ mkdir -p ${work_dir}
 rm -rf ${work_dir}/*
 # 近似综合参数
 max_ham_dist=21
-max_error_dist="58000000"
+max_error_dist="7600"
+error_mode="error" # "ham" or "error"
 
 # -------------------------------------- 复制数据 ----------------------------------------
 ori_eqn="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/${DATAFOLD}/${target}"
+# abc -c "read_scl ${LIB_FILE}; \
+#         read_eqn ${ori_eqn}; \
+#         cleanup -v; \
+#         short_names -p ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.poconfig -o ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.after_shortnames.poconfig; \
+#         write_eqn ${work_dir}/ori.eqn; write_eqn ${work_dir}/als.eqn; print_stats; map; write ${work_dir}/best.v;"
+
 abc -c "read_scl ${LIB_FILE}; \
         read_eqn ${ori_eqn}; \
-        &get -n; \
-        &st; &nf; &put; \
-        cleanup_mapped -v; \
+        cleanup -v; \
         short_names -p ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.poconfig -o ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.after_shortnames.poconfig; \
-        write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; write_eqn ${work_dir}/als.eqn; print_stats;"
+        write_eqn ${work_dir}/ori.eqn; write_eqn ${work_dir}/als.eqn; print_stats; map; write ${work_dir}/best.v;"
 
+last_update=0
+best_adp=""
 for iter in {1..100}; do
-        echo "Iteration: ${iter}"
+    echo "Iteration: ${iter}"
+    log_file="${work_dir}/iter_${iter}.log"
+
+    if [ "${error_mode}" == "error" ]; then
         abc -c "sasimi_baseline_sat \
                 -m ${max_ham_dist} \
                 -e ${max_error_dist} \
-                -v -R 256 -k 100 \
+                -v -R 1024 -k 100 \
                 -p ${work_dir}/counterexamples.pat \
                 -g ${work_dir}/ori.eqn \
                 -o ${work_dir}/als.eqn \
                 -P ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.after_shortnames.poconfig \
                 ${work_dir}/als.eqn \
-                ${work_dir}/saturated.txt;"
-        abc -c "read_eqn ${work_dir}/als.eqn; strash; ps"
+                ${work_dir}/saturated.txt;" > "${log_file}" 2>&1
+    else
+        abc -c "sasimi_baseline_sat \
+                -m ${max_ham_dist} \
+                -v -R 1024 -k 100 \
+                -p ${work_dir}/counterexamples.pat \
+                -g ${work_dir}/ori.eqn \
+                -o ${work_dir}/als.eqn \
+                ${work_dir}/als.eqn \
+                ${work_dir}/saturated.txt;" > "${log_file}" 2>&1
+    fi
+
+    abc -c "read_eqn ${work_dir}/als.eqn; strash; ps;" >> "${log_file}" 2>&1
+
+    and_count=$(grep -oP "and =\s*\K\d+" "${log_file}" | tail -n 1)
+    lev_count=$(grep -oP "lev =\s*\K\d+" "${log_file}" | tail -n 1)
+
+    if [ -n "${and_count}" ] && [ -n "${lev_count}" ]; then
+        adp=$(echo "${and_count} * ${lev_count}" | bc)
+        echo "and_count: ${and_count}, lev_count: ${lev_count}, adp: ${adp}"
+
+        if [ -z "${best_adp}" ] || [ "${adp}" -lt "${best_adp}" ]; then
+            best_adp="${adp}"
+            last_update=0
+        else
+            last_update=$((last_update + 1))
+        fi
+    else
+        echo "Failed to extract and_count / lev_count from ${log_file}"
+        last_update=$((last_update + 1))
+    fi
+
+    if grep -q "Final Valid Candidates (SAT Verified): 0" "${log_file}"; then
+        echo "No valid candidates found in iteration ${iter}."
+    fi
+
+    if [ ${last_update} -ge 5 ]; then
+        echo "No ADP improvement for 5 consecutive iterations, stopping early."
+        break
+    fi
 done
 
-abc -c "read_scl ${LIB_FILE}; \
-        read_eqn ${work_dir}/als.eqn; \
-        strash; \
-        ps; \
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash; \
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime;"
+# run_post_optimization_and_eval_with_abc "${work_dir}" "${LIB_FILE}"
 
+run_post_optimization_and_eval_with_dc \
+    "${work_dir}" \
+    "${LIB_FILE}" \
+    "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/script/from_sog/dc_resyn_iccad.tcl" \
+    "dc_data1" \
+    "als.eqn"
 
 abc -c "read_eqn ${work_dir}/als.eqn; st; write_eqn ${work_dir}/best4cec.eqn;"
         

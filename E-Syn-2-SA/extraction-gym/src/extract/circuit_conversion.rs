@@ -193,11 +193,17 @@ fn json_to_eqn(json_str: &str, prefix_mapping_path: &str, is_large: bool) -> Res
         calculate_ref_counts(&graph.nodes, root, &mut visit_count);
         let equation = dag_to_equations(&graph.nodes, root, &mut visited, &mut visit_count, is_large);
         let variables: Vec<String> = graph.nodes.values()
-            .filter(|node| node.children.is_empty() && node.op != "1" && node.op != "0")
-            .map(|node| node.op.clone())
-            .collect::<HashSet<_>>()
-            .into_iter()
-            .collect();
+        .filter(|node| {
+            node.children.is_empty()
+                && node.op != "1"
+                && node.op != "0"
+                && !node.op.starts_with("apx_tag_")
+                && !node.op.starts_with("__tag_apx_")
+        })
+        .map(|node| node.op.clone())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
         // 处理拼接符
         let parts: Vec<String> = equation.split(" & ").map(str::trim).map(String::from).collect();
         let content = generate_eqn_content(&variables, parts, "p", visited, &prefix_mapping);
@@ -220,7 +226,7 @@ fn calculate_ref_counts(
         None => return,
     };
     // 如果是 apx 节点，它只是一个“指针”或“包装”
-    if node.op == "apx" {
+    if node.op == "apx" || node.op == "apx_not" {
         // 我们不增加 apx 节点本身的计数，而是直接递归它的孩子
         // 这样 apx 孩子的引用计数会真实反映它在逻辑中被使用的次数
         for child_id in &node.children {
@@ -585,78 +591,78 @@ fn string_to_unique_id(s: &str) -> u64 {
 // ==================================================
 // Core: DAG to Equation String
 // ==================================================
+// ==================================================
+// Core: DAG to Equation String
+// ==================================================
 fn dag_to_equations(
     nodes: &FxHashMap<String, Node>,
     node_id: &str,
-    visited: &mut FxHashMap<String, String>, 
-    ref_counts: &FxHashMap<String, usize>,   
+    visited: &mut FxHashMap<String, String>,
+    ref_counts: &FxHashMap<String, usize>,
     is_large: bool,
 ) -> String {
-    // 1. 【Cache Hit】
-    // 如果该节点（非 & 节点）之前已经被提取为变量，直接返回变量名。
+    // 1. Cache hit
     if visited.contains_key(node_id) {
         return format!("new_n_{}", node_id);
     }
 
     let node = &nodes[node_id];
-    
-    // 识别是否为拼接操作符 (Cat of POs)
-    let is_concat_op = node.op == "&"; 
-    let is_apx_op = node.op == "apx";
 
-    // 2. 【Recursion】
-    // 递归获取子节点的表达式。
-    // 注意：子节点可能会返回 "new_n_xxx" (如果被复用)，也可能返回内联公式 "(a+b)"。
-    let mut child_exprs = Vec::with_capacity(node.children.len());
-    for child_id in &node.children {
-        child_exprs.push(dag_to_equations(nodes, child_id, visited, ref_counts, is_large));
-    }
+    let is_concat_op = node.op == "&";
+    let is_apx_op = node.op == "apx" || node.op == "apx_not";
 
-    // 3. 【Formatting】
+    // 2. Formatting
     let expression = if is_concat_op {
-        // === 拼接操作 (CAT) ===
-        // 仅仅是用 "&" 作为分隔符将所有 PO 的表达式连起来。
-        // 例如： "expr_PO1 & expr_PO2 & expr_PO3"
+        // 拼接节点：递归所有孩子
+        let mut child_exprs = Vec::with_capacity(node.children.len());
+        for child_id in &node.children {
+            child_exprs.push(dag_to_equations(nodes, child_id, visited, ref_counts, is_large));
+        }
         child_exprs.join(" & ")
     } else if is_apx_op {
-        // 【关键修改】：APX 节点是透明的
-        // Apx(B) 的逻辑表达式直接就是 B 的表达式
-        // 我们假设 Apx 只有一个孩子（即索引为 0 的那个）
-        child_exprs.get(0).cloned().unwrap_or_else(|| "0".to_string())
-    }else {
-        // === 逻辑门操作 (Logic Gates) ===
+        // apx/apx_not:
+        // child[0] = 真正逻辑输入
+        // child[1] = tag，忽略
+        let child = if let Some(real_child) = node.children.get(0) {
+            dag_to_equations(nodes, real_child, visited, ref_counts, is_large)
+        } else {
+            "0".to_string()
+        };
+
+        if node.op == "apx_not" {
+            format!("!({})", child)
+        } else {
+            child
+        }
+    } else {
+        // 普通逻辑节点：递归所有孩子
+        let mut child_exprs = Vec::with_capacity(node.children.len());
+        for child_id in &node.children {
+            child_exprs.push(dag_to_equations(nodes, child_id, visited, ref_counts, is_large));
+        }
+
         match child_exprs.len() {
-            0 => node.op.clone(), // Leaf (Var/Const)
-            1 => format!("{}({})", node.op, child_exprs[0]), // Unary (!A)
-            2 => format!("({} {} {})", child_exprs[0], node.op, child_exprs[1]), // Binary (A+B)
+            0 => node.op.clone(),
+            1 => format!("{}({})", node.op, child_exprs[0]),
+            2 => format!("({} {} {})", child_exprs[0], node.op, child_exprs[1]),
             _ => unreachable!("Unknown op arity for logic node: {}", node.op),
         }
     };
 
-    // 4. 【Decision: Inline or Extract?】
-    
-    // 如果是拼接节点，或者是 APX 节点，我们通常不希望它成为一个独立的变量
-    // APX 只是一个逻辑指向，不需要在 EQN 中生成 `new_n_1 = apx(new_n_2)` 这种非法语句
+    // 3. APX / concat 不提取成中间变量
     if is_concat_op || is_apx_op {
         return expression;
     }
 
-    // 情况 B: 普通逻辑节点
+    // 4. 普通逻辑节点决定是否抽成中间变量
     let count = *ref_counts.get(node_id).unwrap_or(&0);
-    
-    // 决策条件：
-    // 1. Is Shared: 被引用超过1次 -> 必须提取，防止逻辑倍增。
-    // 2. Is Large Complex: 开启了大图模式 且 不是叶子节点 -> 提取，防止单行过长。
     let is_shared = count > 1;
     let is_complex_logic = is_large && !node.children.is_empty();
 
     if is_shared || is_complex_logic {
-        // 提取为中间变量
-        // 记录到 visited 中，格式通常是: new_n_ID = expression;
         visited.insert(node_id.to_string(), expression);
         format!("new_n_{}", node_id)
     } else {
-        // 内联返回
         expression
     }
 }

@@ -4,6 +4,7 @@ use clap::Parser;
 use log::warn;
 use std::path::PathBuf;
 use std::time::Duration;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 pub mod utils;
 
@@ -170,6 +171,10 @@ struct Args {
     // 近似综合参数, 最大误差距离
     #[arg(long, default_value = "40")]
     max_error_dist: String,
+
+    // 是否采用const LAC
+    #[arg(long, action = clap::ArgAction::Set)]
+    is_const_lac: bool,
 }
 
 // 将原有逻辑提取到单独函数
@@ -237,6 +242,10 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         error_mode: args.error_mode,
         max_ham_dist: args.max_ham_dist,
         max_error_dist: args.max_error_dist,
+        prefix_apx_serial: Vec::new(),
+        prefix_apx_egg: Vec::new(),
+        original_choice: OriginalChoice::default(),
+        is_const_lac: args.is_const_lac,
     };
 
     // 运行迭代重写

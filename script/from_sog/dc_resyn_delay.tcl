@@ -22,6 +22,7 @@ set_app_var link_library [concat "*" $my_db_files]
 # set_dont_use asap7sc7p5t_SIMPLE_LVT_TT_nldm/HAxp5_ASAP7_75t_L
 set_dont_use asap7sc7p5t_SIMPLE_RVT_TT_nldm/FAx1_ASAP7_75t_R
 set_dont_use asap7sc7p5t_SIMPLE_RVT_TT_nldm/HAxp5_ASAP7_75t_R
+set_dont_use asap7sc7p5t_SIMPLE_RVT_TT_nldm/TIELOx1_ASAP7_75t_R
 # set_dont_use asap7sc7p5t_SIMPLE_SLVT_TT_nldm/FAx1_ASAP7_75t_SL
 # set_dont_use asap7sc7p5t_SIMPLE_SLVT_TT_nldm/HAxp5_ASAP7_75t_SL
 

@@ -630,6 +630,17 @@ fn build_expression(
                         let id = egraph.add(SymbolLang::new("Or", vec![left, right]));
                         stack.push(id);
                     }
+                    // '+' => {
+                    //     // 二元运算符 OR
+                    //     // 用 AIG 形式替换：a + b == !(!a * !b)
+                    //     let right = stack.pop().expect("Stack underflow for OR (+)");
+                    //     let left = stack.pop().expect("Stack underflow for OR (+)");
+                    //     let not_left = egraph.add(SymbolLang::new("Not", vec![left]));
+                    //     let not_right = egraph.add(SymbolLang::new("Not", vec![right]));
+                    //     let and_id = egraph.add(SymbolLang::new("And", vec![not_left, not_right]));
+                    //     let or_as_aig = egraph.add(SymbolLang::new("Not", vec![and_id]));
+                    //     stack.push(or_as_aig);
+                    // }
                     _ => panic!("Unknown operator in RPN phase"),
                 }
             }

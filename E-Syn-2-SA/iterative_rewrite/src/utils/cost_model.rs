@@ -46,6 +46,7 @@ impl Default for CostAgent {
                 ("+".to_string(), 3.0),
                 ("!".to_string(), 2.0),
                 ("apx".to_string(), 0.0),
+                ("apx_not".to_string(), 0.0),
                 ("PI".to_string(), 1.0),
                 ("default".to_string(), 1.0),
             ]),
