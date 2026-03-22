@@ -175,6 +175,10 @@ struct Args {
     // 是否采用const LAC
     #[arg(long, action = clap::ArgAction::Set)]
     is_const_lac: bool,
+
+    // 计算Raw LAC时的工作线程数量，0表示不采用并行
+    #[arg(long, default_value = "0")]
+    n_works: usize,
 }
 
 // 将原有逻辑提取到单独函数
@@ -246,6 +250,7 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         prefix_apx_egg: Vec::new(),
         original_choice: OriginalChoice::default(),
         is_const_lac: args.is_const_lac,
+        n_works: args.n_works,
     };
 
     // 运行迭代重写

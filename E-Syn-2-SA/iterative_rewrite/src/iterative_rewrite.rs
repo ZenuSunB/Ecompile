@@ -1699,12 +1699,13 @@ pub fn run_iterative_rewrite_modestrV2(mut config: IterativeRewriteConfig) -> Re
                 {
                     // - step2: 调用abc进行近似等价类划分文件，并读取反例文件
                     let abc_command = format!(
-                                "get_sasimi_classes -v {is_const_lac_option} -t 1 -R 8196 {error_mode_option} {error_bound} -k 100 -p {dir}/counterexamples.pat -g {dir}/ori.eqn -o {dir}/circuit0_opt.eqn -P {poconfig} -B {dir}/blacklist.txt {dir}/saturated.allpo.eqn {dir}/saturated.txt;", 
+                                "get_sasimi_classes -v {is_const_lac_option} -t 1 -R 8196 {error_mode_option} {error_bound} -k 100 -p {dir}/counterexamples.pat -g {dir}/ori.eqn -o {dir}/circuit0_opt.eqn -P {poconfig} -B {dir}/blacklist.txt -W {nWorks} {dir}/saturated.allpo.eqn {dir}/saturated.txt;", 
                                 error_bound = if config.error_mode == "ham" { config.max_ham_dist.clone().to_string() } else { config.max_error_dist.clone() },
                                 poconfig = config.poconfig,
                                 dir=config.work_dir.display(),
                                 error_mode_option = if config.error_mode == "ham" { "-m" } else { "-E -M" },
                                 is_const_lac_option = if config.is_const_lac { "-C" } else { "" },
+                                nWorks = config.n_works,
                                 // ulp = union_lac_path.display(),
                         );
                             

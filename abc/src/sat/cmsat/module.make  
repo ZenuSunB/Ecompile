@@ -1,0 +1,1 @@
+SRC += src/sat/cmsat/cmsatAbc.cpp 

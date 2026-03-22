@@ -206,6 +206,7 @@ pub struct IterativeRewriteConfig {
     pub prefix_apx_egg: Vec<EggOrderedApx>,
     pub original_choice: OriginalChoice,
     pub is_const_lac: bool,
+    pub n_works: usize,
 }
 
 impl Default for IterativeRewriteConfig {
@@ -251,6 +252,7 @@ impl Default for IterativeRewriteConfig {
             prefix_apx_serial: Vec::new(),
             original_choice: OriginalChoice::default(),
             is_const_lac: false,
+            n_works: 0,
         }
     }
 }

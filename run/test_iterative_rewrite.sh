@@ -17,7 +17,7 @@ work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrit
 DATAFOLD="converted_circuit_strash"
 cache_mode="2" # 0: 不使用 1：使用 2：原始eqn
 target_dir="EPFL" # benchmark选择 
-target_eqn="max.eqn"
+target_eqn="multiplier.eqn"
 target="${target_dir}/${target_eqn}"
 work_dir="${work_dir}/${target_dir}/${target_eqn%.eqn}"
 
@@ -64,9 +64,10 @@ ann_iterations=20
 delay_weight=0.1
 # 近似综合参数
 max_ham_dist=0
-max_error_dist="67000000"
+max_error_dist="7100"
 error_mode="error" # "ham" or "error"
-is_const_lac="false"
+is_const_lac="true"
+n_works=8
 
 if [ "${mode}" == "delay" ]; then
     command="read_scl ${LIB_FILE}; \
@@ -149,7 +150,8 @@ common_args="--input ${work_dir}/ori.eqn  \
             --error-mode $error_mode \
             --max-ham-dist $max_ham_dist \
             --max-error-dist $max_error_dist \
-            --is-const-lac $is_const_lac "
+            --is-const-lac $is_const_lac \
+            --n-works $n_works"
 
 # E-morphic
 if [ ${is_baseline} -eq 2 ]; then
