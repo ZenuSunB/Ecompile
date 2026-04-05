@@ -1,0 +1,60 @@
+# target_dir target_eqn error_mode max_error_dist max_ham_dist node_limit_ratio test_times
+EPFL adder4.eqn error 1 0 10 3
+EPFL adder4.eqn error 2 0 10 3
+
+EPFL adder8.eqn error 1 0 10 3
+EPFL adder8.eqn error 3 0 10 3
+
+EPFL adder16.eqn error 3  0 10 3
+EPFL adder16.eqn error 16 0 10 3
+
+EPFL adder32.eqn error 9  0 10 3
+EPFL adder32.eqn error 84 0 10 3
+
+EPFL adder64.eqn error 84   0 10 3
+EPFL adder64.eqn error 7131 0 10 3
+
+EPFL multiplier4.eqn error 1 0 10 3
+EPFL multiplier4.eqn error 2 0 10 3
+
+EPFL multiplier8.eqn error 1 0 10 3
+EPFL multiplier8.eqn error 3 0 10 3
+
+EPFL multiplier16.eqn error 9  0 10 3
+EPFL multiplier16.eqn error 84 0 10 3
+
+EPFL hyp4.eqn error 1 0 10 3
+EPFL hyp4.eqn error 2 0 10 3
+
+EPFL hyp8.eqn error 1 0 10 3
+EPFL hyp8.eqn error 3 0 10 3
+
+EPFL log2_4.eqn error 1 0 10 3
+EPFL log2_4.eqn error 2 0 10 3
+
+EPFL log2_8.eqn error 1 0 10 3
+EPFL log2_8.eqn error 3 0 10 3
+
+EPFL log2_16.eqn error 9  0 10 3
+EPFL log2_16.eqn error 84 0 10 3
+
+EPFL square4.eqn error 1 0 10 3
+EPFL square4.eqn error 2 0 10 3
+
+EPFL square8.eqn error 1 0 10 3
+EPFL square8.eqn error 3 0 10 3
+
+EPFL square16.eqn error 9  0 10 3
+EPFL square16.eqn error 84 0 10 3
+
+EPFL sqrt4.eqn error 1 0 10 3
+EPFL sqrt4.eqn error 2 0 10 3
+
+EPFL sqrt8.eqn error 1 0 10 3
+EPFL sqrt8.eqn error 3 0 10 3
+
+EPFL sqrt16.eqn error 3 0 10 3
+EPFL sqrt16.eqn error 8 0 10 3
+
+EPFL sqrt32.eqn error 9  0 10 3
+EPFL sqrt32.eqn error 84 0 10 3

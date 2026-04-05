@@ -54,6 +54,8 @@ fn get_fast_extractors(work_dir: PathBuf) -> IndexMap<&'static str, Box<dyn Extr
             FasterBottomUpFastSimulatedAnnealingExtractorParallel::new(
                 FasterBottomUpExtractorRandomIncremental {}, // ← 这里换成你想要的底层算法
                 work_dir,                                    // 传入工作目录
+                None, // <--- 加上这一行，表示不提供 SASIMI 配置
+                3407,
             )
             .boxed(),
         ),
@@ -380,6 +382,7 @@ fn main() {
             random_prob,
             num_samples,
             &modified_name_for_dag_cost,
+            3407,
         );
     } else if extractor_name == "random-sim-ann-based-faster-bottom-up-fast-par" {
         println!(
@@ -390,6 +393,8 @@ fn main() {
             Arc::new(FasterBottomUpFastSimulatedAnnealingExtractorParallel::new(
                 FasterBottomUpExtractorRandomIncremental,
                 work_dir.clone(),
+                None, // <--- 不提供 SASIMI 配置
+                3407,
             ));
         let cost_function: Arc<str> = Arc::from(cost_function);
 

@@ -7,12 +7,19 @@ set -euo pipefail
 # ------------------------------ 参数解析 ------------------------------
 target_dir="${1:-ISCAS85}"
 target_eqn="${2:-c7552.eqn}"
-error_mode="${3:-ham}"          # ham or error
-max_error_dist="${4:-0}"
-max_ham_dist="${5:-21}"
 node_limit_ratio="${6:-1}"
 run_id="${7:-0}"
-is_const_lac="false"
+# 近似综合参数
+n_topk=100
+min_acc=1
+max_error_dist="${4:-0}"
+max_ham_dist="${5:-21}"
+error_mode="${3:-ham}"          # ham or error
+lac_mode=1 # 0: const-lac; 1: sasimi-lac; 2: const-lac first then sasimi-lac
+is_function_reduce="false"
+n_works=1
+n_patterns=1024
+n_satsolver_works=0
 
 # -------------------------------------- 库设置 ----------------------------------------
 source /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/run/utils/utils.sh
@@ -21,7 +28,7 @@ readonly TARGET_LIB="asap7_${LIB_VERSION}"
 readonly LIB_FILE="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl"
 readonly CACHE_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/cache/${TARGET_LIB}"
 readonly POCONFIG_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/poconfig/"
-readonly REWRITE_EXE="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/iterative-rewrite_back"
+readonly REWRITE_EXE="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite"
 
 
 if [ "${LIB_VERSION}" == "rvt" ]; then
@@ -81,8 +88,8 @@ merge_opt_efforts=1
 is_semantic_eq_check="true"
 
 # 模拟退火参数
-parallel_ann_num=32
-ann_iterations=20
+parallel_ann_num=16
+ann_iterations=10
 delay_weight=0.1
 
 if [ "${mode}" == "delay" ]; then
@@ -161,11 +168,17 @@ common_args="--input ${work_dir}/ori.eqn \
             --error-mode ${error_mode} \
             --max-ham-dist ${max_ham_dist} \
             --max-error-dist ${max_error_dist} \
-            --is-const-lac $is_const_lac "
+            --lac-mode $lac_mode \
+            --n-works $n_works \
+            --n-satsolver-works $n_satsolver_works \
+            --n-patterns $n_patterns \
+            --is-function-reduce $is_function_reduce \
+            --n-topk $n_topk \
+            --min-acc $min_acc"
 
 # E-morphic
 if [ ${is_baseline} -eq 2 ]; then
-    /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
+    ${REWRITE_EXE} \
         --input "${work_dir}/ori.eqn" \
         --work-dir "${work_dir}" \
         --ref-eqn "${work_dir}/ref.eqn" \
@@ -180,12 +193,12 @@ fi
 # Ecompile_baseline
 if [ ${is_baseline} -eq 1 ]; then
     if [ "${is_if_baseline}" == "true" ]; then
-        /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
+        ${REWRITE_EXE} \
             ${common_args} \
             --baseline \
             --temp-flag
     else
-        /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
+        ${REWRITE_EXE} \
             ${common_args} \
             --baseline
     fi
@@ -193,7 +206,7 @@ fi
 
 # Ecompile
 if [ ${is_baseline} -eq 0 ]; then
-    /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
+    ${REWRITE_EXE} \
         ${common_args} \
         --parallel-ann-num "${parallel_ann_num}" \
         --ann-iterations "${ann_iterations}" \

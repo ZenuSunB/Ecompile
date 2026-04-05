@@ -6,6 +6,7 @@ readonly TARGET_LIB="asap7_${LIB_VERSION}"
 readonly LIB_FILE="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl"
 readonly CACHE_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/cache/${TARGET_LIB}"
 readonly POCONFIG_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/poconfig/"
+POST_OPT="compress2rs; compress2rs;"
 if [ "${LIB_VERSION}" == "rvt" ]; then
   cp -r /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/pdk/asap7sc7p5t_RVT_TT_nldm.scl ${LIB_FILE}
 else
@@ -17,7 +18,7 @@ work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrit
 DATAFOLD="converted_circuit_strash"
 cache_mode="2" # 0: 不使用 1：使用 2：原始eqn
 target_dir="EPFL" # benchmark选择 
-target_eqn="multiplier.eqn"
+target_eqn="adder.eqn"
 target="${target_dir}/${target_eqn}"
 work_dir="${work_dir}/${target_dir}/${target_eqn%.eqn}"
 
@@ -52,22 +53,27 @@ subgraph_is_use_departure="false"
 subgraph_f=300
 subgraph_mode_shift_ratio=0.5
 # 改写参数
-saturate_times=60
-node_limit_ratio=1
+saturate_times=120
+node_limit_ratio=20
 is_use_subgraph="false"
 last_global_opt="false"
 merge_opt_efforts=2
 is_semantic_eq_check="true"
 # 模拟退火参数
-parallel_ann_num=32
-ann_iterations=20
+parallel_ann_num=16
+ann_iterations=4
 delay_weight=0.1
 # 近似综合参数
-max_ham_dist=0
-max_error_dist="7100"
+n_topk=100
+min_acc=5
+max_ham_dist=1
+max_error_dist="7600"
 error_mode="error" # "ham" or "error"
-is_const_lac="true"
-n_works=8
+lac_mode=0 # 0: const-lac; 1: sasimi-lac; 2: const-lac first then sasimi-lac
+is_function_reduce="false"
+n_works=2
+n_patterns=8196
+n_satsolver_works=1
 
 if [ "${mode}" == "delay" ]; then
     command="read_scl ${LIB_FILE}; \
@@ -150,8 +156,13 @@ common_args="--input ${work_dir}/ori.eqn  \
             --error-mode $error_mode \
             --max-ham-dist $max_ham_dist \
             --max-error-dist $max_error_dist \
-            --is-const-lac $is_const_lac \
-            --n-works $n_works"
+            --lac-mode $lac_mode \
+            --n-works $n_works \
+            --n-satsolver-works $n_satsolver_works \
+            --n-patterns $n_patterns \
+            --is-function-reduce $is_function_reduce \
+            --n-topk $n_topk \
+            --min-acc $min_acc"
 
 # E-morphic
 if [ ${is_baseline} -eq 2 ]; then
@@ -190,8 +201,7 @@ if [ ${is_baseline} -eq 0 ]; then
         --delay-weight $delay_weight
 fi
 abc -c "read_eqn ${work_dir}/ori.eqn; strash; ps;"
-abc -c "read_eqn ${work_dir}/best.eqn; strash; ps; compress2rs; compress2rs; strash; ps; write_eqn ${work_dir}/best.eqn;"
-# abc -c "read_eqn ${work_dir}/best.eqn; strash; ps; if -K 6 -g -C 8; if -K 6 -g -C 8; strash; ps; write_eqn ${work_dir}/best.eqn;"
+abc -c "read_eqn ${work_dir}/best.eqn; strash; ps; ${POST_OPT} strash; ps; write_eqn ${work_dir}/best.eqn;"
 
 # ALL_RESULTS_CSV="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/batch_synthesis_${LIB_VERSION}/synthesis_results.csv"
 # print_synthesis_report "${target_dir}" "${target_eqn}" "${mode}" "${ALL_RESULTS_CSV}"

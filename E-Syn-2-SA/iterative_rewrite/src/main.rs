@@ -2,9 +2,10 @@
 use anyhow::Result;
 use clap::Parser;
 use log::warn;
+use rustc_hash::{FxHashMap, FxHashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::Duration;
-use rustc_hash::{FxHashMap, FxHashSet};
 
 pub mod utils;
 
@@ -13,9 +14,10 @@ mod iterative_rewrite_baseline;
 mod profile;
 
 use iterative_rewrite::run_iterative_rewrite;
-use iterative_rewrite::run_iterative_rewrite_new;
 use iterative_rewrite::run_iterative_rewrite_modestr;
 use iterative_rewrite::run_iterative_rewrite_modestrV2;
+use iterative_rewrite::run_iterative_rewrite_modestrV3;
+use iterative_rewrite::run_iterative_rewrite_new;
 use iterative_rewrite_baseline::run_iterative_rewrite_baseline;
 use utils::cost_model::CostAgent;
 use utils::utils::*;
@@ -78,8 +80,12 @@ struct Args {
     ann_iterations: usize,
 
     /// 模拟退火初始温度比例  
-    #[arg(long, default_value = "0.8")]
+    #[arg(long, default_value = "0.9")]
     temperature_ratio: f64,
+
+    /// 变异系数
+    #[arg(long, default_value = "0.5")]
+    mutation_prob: f64,
 
     /// 模拟退火estimate delay全权重
     #[arg(long, default_value = "1")]
@@ -122,7 +128,7 @@ struct Args {
     /// 默认使用 global_critical_path
     #[arg(long, default_value = "0")]
     subgraph_mode: usize,
-    
+
     #[arg(long, default_value = "0.5")]
     subgraph_mode_shift_ratio: f64,
 
@@ -172,13 +178,33 @@ struct Args {
     #[arg(long, default_value = "40")]
     max_error_dist: String,
 
-    // 是否采用const LAC
+    // 近似综合参数, 每轮至少applyAndverifly的LAC数量
+    #[arg(long, default_value = "100")]
+    n_topk: usize,
+
+    // 近似综合参数, 每轮至少accept的LAC数量
+    #[arg(long, default_value = "1")]
+    min_acc: usize,
+
+    // 计算Raw LAC时的仿真向量数量
+    #[arg(long, default_value = "0")]
+    n_patterns: usize,
+
+    // LAC模式：0: const-lac; 1: sasimi-lac; 2: const-lac first then sasimi-lac
+    #[arg(long, default_value = "0")]
+    lac_mode: usize,
+
+    // 是否采用functionn reduce
     #[arg(long, action = clap::ArgAction::Set)]
-    is_const_lac: bool,
+    is_function_reduce: bool,
 
     // 计算Raw LAC时的工作线程数量，0表示不采用并行
     #[arg(long, default_value = "0")]
     n_works: usize,
+
+    // 计算SAT求解器线程数量 = 0 使用abc默认求解器 >=1 使用cryptominisat
+    #[arg(long, default_value = "0")]
+    n_satsolver_works: usize,
 }
 
 // 将原有逻辑提取到单独函数
@@ -211,6 +237,7 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         parallel_ann_num: args.parallel_ann_num,
         ann_iterations: args.ann_iterations,
         temperature_ratio: args.temperature_ratio,
+        mutation_prob: args.mutation_prob,
         delay_weight: args.delay_weight,
         use_subgraph: args.use_subgraph,
         num_subgraphs: args.num_subgraphs,
@@ -219,7 +246,7 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         subgraph_m: args.subgraph_m,
         subgraph_is_use_departure: args.subgraph_is_use_departure,
         subgraph_mode: args.subgraph_mode,
-        subgraph_mode_shift_ratio : args.subgraph_mode_shift_ratio,
+        subgraph_mode_shift_ratio: args.subgraph_mode_shift_ratio,
         subgraph_f: args.subgraph_f,
         profile: args.profile,
         topo_method: match args.topo_method.as_str() {
@@ -249,8 +276,14 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         prefix_apx_serial: Vec::new(),
         prefix_apx_egg: Vec::new(),
         original_choice: OriginalChoice::default(),
-        is_const_lac: args.is_const_lac,
+        golden_choices: HashMap::new(),
+        lac_mode: args.lac_mode,
+        is_function_reduce: args.is_function_reduce,
+        n_patterns: args.n_patterns,
         n_works: args.n_works,
+        n_satsolver_works: args.n_satsolver_works,
+        nTopk: args.n_topk,
+        minAcc: args.min_acc,
     };
 
     // 运行迭代重写
@@ -276,7 +309,7 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         run_iterative_rewrite_baseline(config);
     } else {
         // run_iterative_rewrite(config);
-        run_iterative_rewrite_modestrV2(config);
+        run_iterative_rewrite_modestrV3(config);
     }
 
     println!("========================================");

@@ -36,21 +36,70 @@ print_synthesis_report() {
     }'
 }
 
+# ==================== timeout helper ====================
+# 用法：
+#   run_with_timeout 60 abc -c "..."
+#   run_with_timeout 60 docker exec ...
+#
+# 返回值：
+#   0   正常结束
+#   124 超时（与 GNU timeout 保持一致）
+#   其他 命令本身返回码
+run_with_timeout() {
+    local timeout_sec="$1"
+    shift
+
+    # 优先使用 GNU timeout
+    if command -v timeout >/dev/null 2>&1; then
+        timeout --kill-after=5s "${timeout_sec}s" "$@"
+        return $?
+    fi
+
+    # fallback：系统没有 timeout 时，用后台监控实现
+    "$@" &
+    local cmd_pid=$!
+
+    (
+        sleep "$timeout_sec"
+        if kill -0 "$cmd_pid" 2>/dev/null; then
+            echo "[TIMEOUT] Command exceeded ${timeout_sec}s, killing pid=${cmd_pid}" >&2
+            kill -TERM "$cmd_pid" 2>/dev/null
+            sleep 5
+            kill -KILL "$cmd_pid" 2>/dev/null
+        fi
+    ) &
+    local watchdog_pid=$!
+
+    wait "$cmd_pid"
+    local rc=$?
+
+    kill -KILL "$watchdog_pid" 2>/dev/null || true
+    wait "$watchdog_pid" 2>/dev/null || true
+
+    # 尽量兼容 timeout 的返回码语义
+    if [[ $rc -eq 143 || $rc -eq 137 ]]; then
+        return 124
+    fi
+    return $rc
+}
+
 # -------------------------------------- Binary Search: Max Hamming Distance ----------------------------------------
 # 输出：stdout 打印最大 HD（整数）
 # 副作用：保存导致当前最大 HD 的反例到 final_pat（SAT 时覆盖）
 find_max_hd() {
-    local ori="$1"        # 原电路 EQN
-    local approx="$2"     # 近似电路 EQN
-    local miter="$3"      # Miter BLIF 输出路径
-    local final_pat="$4"  # 最终保留的 Pattern 路径
-    local max_limit="$5"  # 搜索上限（通常 PO 数）
+    local ori="$1"
+    local approx="$2"
+    local miter="$3"
+    local final_pat="$4"
+    local max_limit="$5"
 
     local low=0
     local high="$max_limit"
     local max_hd=0
     local temp_pat="${final_pat}.tmp"
     local temp_log="${final_pat}.log"
+
+    local timeout_sec=60
 
     echo ">> Starting Binary Search for Max HD (Range: 0 - ${high})..." >&2
 
@@ -60,50 +109,57 @@ find_max_hd() {
         local mid=$(( (low + high) / 2 ))
 
         # 检查是否存在 HD > mid
-        abc -c "hamming_distance_check -e ${mid} -o ${temp_pat} -d ${miter} ${ori} ${approx}" > "$temp_log" 2>&1
+        run_with_timeout "$timeout_sec" \
+            abc -c "hamming_distance_check -e ${mid} -o ${temp_pat} -d ${miter} ${ori} ${approx}" \
+            > "$temp_log" 2>&1
+        local rc=$?
+
+        if [[ $rc -eq 124 ]]; then
+            echo "[find_max_hd] Timeout: abc exceeded ${timeout_sec}s, abort." >&2
+            rm -f "$temp_log" "$temp_pat"
+            return 124
+        elif [[ $rc -ne 0 ]]; then
+            echo "[find_max_hd] Error: abc failed with rc=${rc}" >&2
+            rm -f "$temp_log" "$temp_pat"
+            return "$rc"
+        fi
 
         if grep -q "Result: SAT!" "$temp_log"; then
-            # 发现 HD > mid => MaxHD >= mid+1
             low=$(( mid + 1 ))
             max_hd=$(( mid + 1 ))
 
-            # 保存这个反例
             if [[ -f "$temp_pat" ]]; then
                 mv "$temp_pat" "$final_pat"
             fi
             echo -e "   [SAT]   check > $mid passed. Current MaxHD >= $max_hd" >&2
         else
-            # 未发现 HD > mid => MaxHD <= mid
             high=$(( mid - 1 ))
             echo -e "   [UNSAT] check > $mid failed." >&2
         fi
     done
-    # test
-    rm -f "$temp_log" "$temp_pat"
 
-    # ✅ stdout 只输出结果，方便捕获
+    rm -f "$temp_log" "$temp_pat"
     echo "$max_hd"
 }
-
 # -------------------------------------- Binary Search: Max Error Distance ----------------------------------------
 # 输出：stdout 打印最大 ED（整数）
 # 参数：
 #   config 可选：为空或文件不存在 => 不带 -p 调用 error_distance_check
 find_max_ed() {
-    local ori="$1"        # 原电路 EQN
-    local approx="$2"     # 近似电路 EQN
-    local miter="$3"      # Miter BLIF 输出路径
-    local final_pat="$4"  # 最终保留的 Pattern 路径
-    local config="${5:-}" # PO Config（可选）
-    local high="$6"       # 搜索上限（十进制整数）
+    local ori="$1"
+    local approx="$2"
+    local miter="$3"
+    local final_pat="$4"
+    local config="${5:-}"
+    local high="$6"
 
     local low=0
     local max_ed=0
 
     local temp_pat="${final_pat}.tmp"
     local temp_log="${final_pat}.log"
+    local timeout_sec=60
 
-    # config 是否可用
     local use_config=0
     if [[ -n "$config" && -f "$config" ]]; then
         use_config=1
@@ -127,7 +183,18 @@ find_max_ed() {
             cmd="error_distance_check -e ${mid} -o ${temp_pat} -d ${miter} ${ori} ${approx}"
         fi
 
-        abc -c "$cmd" > "$temp_log" 2>&1
+        run_with_timeout "$timeout_sec" abc -c "$cmd" > "$temp_log" 2>&1
+        local rc=$?
+
+        if [[ $rc -eq 124 ]]; then
+            echo "[find_max_ed] Timeout: abc exceeded ${timeout_sec}s, abort." >&2
+            rm -f "$temp_log" "$temp_pat"
+            return 124
+        elif [[ $rc -ne 0 ]]; then
+            echo "[find_max_ed] Error: abc failed with rc=${rc}" >&2
+            rm -f "$temp_log" "$temp_pat"
+            return "$rc"
+        fi
 
         if grep -q "Result: SAT!" "$temp_log"; then
             low=$(( mid + 1 ))
@@ -143,11 +210,8 @@ find_max_ed() {
     done
 
     rm -f "$temp_log" "$temp_pat"
-
-    # ✅ stdout 输出结果
     echo "$max_ed"
 }
-
 # ==================== Max HD/ED search + merged-pattern simulation ====================
 # Usage:
 #   run_hd_ed_search_and_sim <ori.(eqn|blif)> <als.(eqn|blif)> [po_config] <outdir> <max_error_dist> [vecbee_samples] [docker_container] [calc_bin]
@@ -158,7 +222,7 @@ find_max_ed() {
 run_hd_ed_search_and_sim() {
   local ori_in="$1"
   local als_in="$2"
-  local po_config="$3"           # 可选：可传空串
+  local po_config="$3"
   local outdir="$4"
   local max_error_dist_str="$5"
 
@@ -166,7 +230,8 @@ run_hd_ed_search_and_sim() {
   local docker_container="${7:-als_min_container}"
   local calc_bin="${8:-/data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics}"
 
-  # ✅ po_config 不再强制要求非空
+  local timeout_sec=60
+
   if [[ -z "$ori_in" || -z "$als_in" || -z "$outdir" || -z "$max_error_dist_str" ]]; then
     echo "[run_hd_ed_search_and_sim] Error: missing required args." >&2
     echo "Usage: run_hd_ed_search_and_sim <ori.(eqn|blif)> <als.(eqn|blif)> [po_config] <outdir> <max_error_dist>" >&2
@@ -175,7 +240,6 @@ run_hd_ed_search_and_sim() {
 
   mkdir -p "$outdir" || return 2
 
-  # config 是否存在
   local use_config=0
   if [[ -n "${po_config:-}" && -f "$po_config" ]]; then
     use_config=1
@@ -196,7 +260,10 @@ run_hd_ed_search_and_sim() {
   elif [[ "$ori_ext" == "blif" ]]; then
     ori_blif="$ori_in"
     ori_eqn="${outdir}/ori_for_search.eqn"
-    abc -c "read_blif ${ori_blif}; write_eqn ${ori_eqn}" > /dev/null || return 3
+    run_with_timeout "$timeout_sec" abc -c "read_blif ${ori_blif}; write_eqn ${ori_eqn}" > /dev/null
+    local rc=$?
+    [[ $rc -eq 124 ]] && echo "[run_hd_ed_search_and_sim] Timeout converting ori blif->eqn" >&2 && return 124
+    [[ $rc -ne 0 ]] && return 3
   else
     echo "[run_hd_ed_search_and_sim] Error: ori must be .eqn or .blif: $ori_in" >&2
     return 2
@@ -207,7 +274,10 @@ run_hd_ed_search_and_sim() {
   elif [[ "$als_ext" == "blif" ]]; then
     als_blif="$als_in"
     als_eqn="${outdir}/als_for_search.eqn"
-    abc -c "read_blif ${als_blif}; write_eqn ${als_eqn}" > /dev/null || return 3
+    run_with_timeout "$timeout_sec" abc -c "read_blif ${als_blif}; write_eqn ${als_eqn}" > /dev/null
+    local rc=$?
+    [[ $rc -eq 124 ]] && echo "[run_hd_ed_search_and_sim] Timeout converting als blif->eqn" >&2 && return 124
+    [[ $rc -ne 0 ]] && return 3
   else
     echo "[run_hd_ed_search_and_sim] Error: als must be .eqn or .blif: $als_in" >&2
     return 2
@@ -216,13 +286,19 @@ run_hd_ed_search_and_sim() {
   # ---- ensure BLIF for simulation ----
   if [[ -z "$ori_blif" ]]; then
     ori_blif="${outdir}/ori.blif"
-    abc -c "read_eqn ${ori_eqn}; write_blif ${ori_blif}" > /dev/null || return 3
+    run_with_timeout "$timeout_sec" abc -c "read_eqn ${ori_eqn}; write_blif ${ori_blif}" > /dev/null
+    local rc=$?
+    [[ $rc -eq 124 ]] && echo "[run_hd_ed_search_and_sim] Timeout converting ori eqn->blif" >&2 && return 124
+    [[ $rc -ne 0 ]] && return 3
   fi
   if [[ -z "$als_blif" ]]; then
     als_blif="${outdir}/als.blif"
-    abc -c "read_eqn ${als_eqn}; write_blif ${als_blif}" > /dev/null || return 3
+    run_with_timeout "$timeout_sec" abc -c "read_eqn ${als_eqn}; write_blif ${als_blif}" > /dev/null
+    local rc=$?
+    [[ $rc -eq 124 ]] && echo "[run_hd_ed_search_and_sim] Timeout converting als eqn->blif" >&2 && return 124
+    [[ $rc -ne 0 ]] && return 3
   fi
-  # ---- outputs ----
+
   local miter_hd_blif="${outdir}/miter_hd.blif"
   local miter_ed_blif="${outdir}/miter_ed.blif"
   local test_pat_hd="${outdir}/max_hd_counterexample.pat"
@@ -233,12 +309,16 @@ run_hd_ed_search_and_sim() {
 
   # ---- 1) PO count upper bound for HD ----
   local po_count
-  po_count=$(abc -c "read_eqn ${ori_eqn}; print_stats" | grep "i/o =" | awk '{print $5}')
+  po_count=$(run_with_timeout "$timeout_sec" abc -c "read_eqn ${ori_eqn}; print_stats" | grep "i/o =" | awk '{print $5}')
+  local rc=$?
+  [[ $rc -eq 124 ]] && echo "[run_hd_ed_search_and_sim] Timeout when reading PO count" >&2 && return 124
   [[ -z "$po_count" ]] && po_count=256
 
   # ---- 2) Max HD ----
   local MAX_HD
   MAX_HD="$(find_max_hd "$ori_eqn" "$als_eqn" "$miter_hd_blif" "$test_pat_hd" "$po_count")"
+  local rc_hd=$?
+  [[ $rc_hd -eq 124 ]] && echo "[run_hd_ed_search_and_sim] find_max_hd timeout" >&2 && return 124
   [[ -z "$MAX_HD" ]] && MAX_HD=0
 
   # ---- 3) Max ED ----
@@ -254,6 +334,8 @@ run_hd_ed_search_and_sim() {
 
   local MAX_ED
   MAX_ED="$(find_max_ed "$ori_eqn" "$als_eqn" "$miter_ed_blif" "$test_pat_ed" "${po_config}" "$ed_search_high")"
+  local rc_ed=$?
+  [[ $rc_ed -eq 124 ]] && echo "[run_hd_ed_search_and_sim] find_max_ed timeout" >&2 && return 124
   [[ -z "$MAX_ED" ]] && MAX_ED=0
 
   echo "------------------------------------------------------------"
@@ -278,30 +360,33 @@ run_hd_ed_search_and_sim() {
     echo "Merged pattern file: ${merged_pat}"
 
     if [[ $use_config -eq 1 ]]; then
-      docker exec "${docker_container}" bash -c "\"${calc_bin}\" \
+      run_with_timeout "$timeout_sec" docker exec "${docker_container}" bash -c "\"${calc_bin}\" \
         \"${ori_blif}\" \
         \"${als_blif}\" \
         \"${vecbee_samples}\" \
         -pat \"${merged_pat}\" \
         \"${po_config}\""
+      local rc=$?
     else
-      docker exec "${docker_container}" bash -c "\"${calc_bin}\" \
+      run_with_timeout "$timeout_sec" docker exec "${docker_container}" bash -c "\"${calc_bin}\" \
         \"${ori_blif}\" \
         \"${als_blif}\" \
         \"${vecbee_samples}\" \
         -pat \"${merged_pat}\""
+      local rc=$?
     fi
+
+    [[ $rc -eq 124 ]] && echo "[run_hd_ed_search_and_sim] Timeout during VECBEE simulation" >&2 && return 124
+    [[ $rc -ne 0 ]] && return "$rc"
   else
     echo "No valid counterexamples found (or merged pattern is empty). Skipping simulation."
   fi
 
-  # ---- export for caller ----
   export MAX_HD MAX_ED
   export MERGED_PAT="$merged_pat" HD_PAT="$test_pat_hd" ED_PAT="$test_pat_ed"
   export ORI_BLIF="$ori_blif" ALS_BLIF="$als_blif"
   export ORI_EQN="$ori_eqn" ALS_EQN="$als_eqn"
 }
-
 # 返回综合网表的路径
 run_post_optimization_and_eval_with_dc() {
     local work_dir="$1"
@@ -406,7 +491,6 @@ run_post_optimization_and_eval_with_dc() {
     echo "DC post optimization finished."
     echo "DC log      : ${dc_log}"
 }
-
 
 run_post_optimization_and_eval_with_abc() {
     local work_dir="$1"

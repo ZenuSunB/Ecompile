@@ -104,6 +104,7 @@ impl CostAgent {
             .or_else(|| self.op_cost_map.get("default"))
             .unwrap_or(&0.0)
     }
+    
     pub fn get_cost_by_node(&self, node: &Prop) -> f64 {
         let key = match node {
             Prop::And(_) => "*",

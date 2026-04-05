@@ -71,6 +71,10 @@ pub struct EGraph {
     pub class_data: IndexMap<ClassId, ClassData>,
     #[cfg_attr(feature = "serde", serde(skip))]
     once_cell_classes: OnceCell<IndexMap<ClassId, Class>>,
+    // 【新增】：存储黄金种子（原始拓扑）的路径选择
+    // 使用 serde(default) 保证读取旧的 JSON 文件时不会报错，而是自动初始化为空的 Map
+    #[cfg_attr(feature = "serde", serde(default))]
+    pub golden_choices: IndexMap<ClassId, NodeId>,
 }
 
 impl EGraph {
@@ -140,6 +144,16 @@ impl EGraph {
         let json = serde_json::to_string_pretty(&self).unwrap();
         let egraph2: EGraph = serde_json::from_str(&json).unwrap();
         assert_eq!(self, &egraph2);
+    }
+
+    /// 返回 E-Graph 中所有节点的总数
+    pub fn total_number_of_nodes(&self) -> usize {
+        self.nodes.len()
+    }
+    
+    /// 返回 E-Graph 中等价类（E-Class）的总数
+    pub fn total_number_of_classes(&self) -> usize {
+        self.classes().len()
     }
 }
 

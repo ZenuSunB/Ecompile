@@ -173,6 +173,7 @@ pub struct IterativeRewriteConfig {
     pub parallel_ann_num: usize,
     pub ann_iterations: usize,
     pub temperature_ratio: f64,
+    pub mutation_prob: f64,
     pub delay_weight: f64,
     pub use_subgraph: bool,
     pub num_subgraphs: usize,
@@ -202,11 +203,19 @@ pub struct IterativeRewriteConfig {
     pub error_mode: String,
     pub max_ham_dist: usize,
     pub max_error_dist: String,
+    pub nTopk: usize,
+    pub minAcc: usize,
+    // don't use begin
     pub prefix_apx_serial: Vec<OrderedApx>,
     pub prefix_apx_egg: Vec<EggOrderedApx>,
     pub original_choice: OriginalChoice,
-    pub is_const_lac: bool,
+    // don't use endin
+    pub golden_choices: HashMap<Id, Prop>,
+    pub is_function_reduce: bool,
+    pub lac_mode: usize,
+    pub n_patterns: usize,
     pub n_works: usize,
+    pub n_satsolver_works: usize
 }
 
 impl Default for IterativeRewriteConfig {
@@ -224,6 +233,7 @@ impl Default for IterativeRewriteConfig {
             parallel_ann_num: 4,
             ann_iterations: 1000,
             temperature_ratio: 0.95,
+            mutation_prob: 0.5,
             delay_weight: 1.0,
             use_subgraph: false,
             num_subgraphs: 10,
@@ -251,8 +261,14 @@ impl Default for IterativeRewriteConfig {
             prefix_apx_egg: Vec::new(),
             prefix_apx_serial: Vec::new(),
             original_choice: OriginalChoice::default(),
-            is_const_lac: false,
+            golden_choices: HashMap::new(),
+            lac_mode: 0,
+            is_function_reduce: false, 
+            n_patterns: 0,
             n_works: 0,
+            n_satsolver_works: 0,
+            nTopk: 0,
+            minAcc: 0,
         }
     }
 }
@@ -3030,4 +3046,26 @@ pub fn saturated_egraph_to_eqn_with_cycles(
     }
 
     Ok((content, real_po_outorder, all_po_outorder))
+}
+
+
+/// 从刚刚解析完毕的原生 EGraph 中收集原始拓扑作为黄金种子
+pub fn collect_golden_choices(
+    egraph: &egg::EGraph<Prop, ()>,
+) -> HashMap<egg::Id, Prop> {
+    let mut golden_choices = HashMap::new();
+    
+    // 遍历当前图中的所有等价类
+    for class in egraph.classes() {
+        // 因为还没有进行重写饱和，此时每个 class 里通常只有 1 个 node。
+        // 如果因为 hash consing 出现了复用合并，取第一个即可，它们在结构上是等价的。
+        if let Some(node) = class.nodes.first() {
+            // 记录：这个等价类 (class.id) 最初是由哪个门 (node) 构成的
+            golden_choices.insert(class.id, node.clone());
+        }
+    }
+    
+    println!("  >> [信息] 成功捕获原始拓扑，共收集 {} 个原生节点作为 Golden Choices", golden_choices.len());
+    
+    golden_choices
 }

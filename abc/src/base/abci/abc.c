@@ -66,6 +66,7 @@
 #include "misc/st/st.h"
 
 #include "phys/place/libkahypar_wrapper.h"
+#include "sat/cmsat/abcCmsat.h"
 #include "map/scl/sclLib.h"
 #include "map/scl/sclSize.h"
 #include "map/scl/sclTime.h"
@@ -77,7 +78,11 @@
 #ifndef _WIN32
 #include <unistd.h>
 #endif
-
+#include <sys/mman.h>
+#include <sys/types.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <errno.h>
 ABC_NAMESPACE_IMPL_START
 
 ////////////////////////////////////////////////////////////////////////
@@ -643,6 +648,8 @@ static int Abc_CommandHammingDistanceCheck(Abc_Frame_t *pAbc, int argc, char **a
 static int Abc_CommandGetHammingDistanceCheckCNF(Abc_Frame_t *pAbc, int argc, char **argv);
 static int Abc_CommandErrorDistanceCheck(Abc_Frame_t *pAbc, int argc, char **argv);
 static int Abc_CommandGetErrorDistanceCheckCNF(Abc_Frame_t *pAbc, int argc, char **argv);
+
+static int Abc_CommandDumpSASIMISimScoreBaseline(Abc_Frame_t *pAbc, int argc, char **argv);
 
 extern int glo_fMapped;
 // ----------------------------------my function endin---------------------------------
@@ -1447,6 +1454,9 @@ void Abc_Init(Abc_Frame_t *pAbc) {
     Cmd_CommandAdd(pAbc, "SAT Check", "error_distance_check", Abc_CommandErrorDistanceCheck, 0);
     Cmd_CommandAdd(pAbc, "SAT Check", "get_error_distance_check_cnf",
                    Abc_CommandGetErrorDistanceCheckCNF, 0);
+
+    Cmd_CommandAdd(pAbc, "SAT Check", "get_sasimi_sim_score", Abc_CommandDumpSASIMISimScoreBaseline,
+                   0);
     // ---------------------------------------my function
     // endin-------------------------------------------
 }
@@ -55702,6 +55712,45 @@ static void Abc_NtkRemoveTempPos(Abc_Ntk_t *pNtk) {
 }
 
 // -----------------------------------------------------------------------------------------
+// @brief 为 Baseline 准备网表：遍历所有内部节点，强制创建 rc_ 开头的 PO
+// 这样做的目的是模拟 E-graph 导出的 "展平" 结构，使 SASIMI 能够看到网表内部的所有节点。
+// -----------------------------------------------------------------------------------------
+static void Abc_NtkInjectBaselinePseudoPos(Abc_Ntk_t *pNtk) {
+    Abc_Obj_t *pObj, *pPoNew;
+    int i;
+    char Buffer[2000];
+
+    Vec_Ptr_t *vNodes = Abc_NtkDfs(pNtk, 0);
+
+    Vec_PtrForEachEntry(Abc_Obj_t *, vNodes, pObj, i) {
+        if (!Abc_ObjIsNode(pObj))
+            continue;
+
+        pPoNew = Abc_NtkCreatePo(pNtk);
+        Abc_ObjAddFanin(pPoNew, pObj);
+
+        char *pName = Abc_ObjName(pObj);
+        if (pName)
+            sprintf(Buffer, "rc_%s", pName);
+        else
+            sprintf(Buffer, "rc_n%d", Abc_ObjId(pObj));
+
+        Abc_ObjAssignName(pPoNew, Buffer, NULL);
+    }
+    Vec_PtrFree(vNodes);
+
+    // =======================================================
+    // 新增：强制为 Baseline 注入常数 0 节点的伪 PO
+    // =======================================================
+    Abc_Obj_t *pConst0 = Abc_NtkCreateNodeConst0(pNtk);
+    Abc_Obj_t *pPoConst = Abc_NtkCreatePo(pNtk);
+    Abc_ObjAddFanin(pPoConst, pConst0);
+    Abc_ObjAssignName(pPoConst, "rc_const0", NULL);
+
+    Abc_NtkOrderCisCos(pNtk);
+}
+
+// -----------------------------------------------------------------------------------------
 // 辅助函数：读取 .pat 文件
 // 返回值：一个一维数组，大小为 (*pnPatterns) * nPis
 // 新增参数：max_pattern，表示最多读取文件最后 max_pattern 行有效 pattern
@@ -55770,6 +55819,8 @@ static int *LoadPatternsFromFile(char *pFileName, int nPis, int *pnPatterns, int
         if (len != nPis) {
             printf("Warning: Pattern length (%d) mismatch with PI count (%d). Skipping.\n", len,
                    nPis);
+            // 打印文件路径和pi name
+            printf("File: %s\n", pFileName);
             continue;
         }
 
@@ -56650,12 +56701,69 @@ static inline int Sasimi_IsSameLit(Abc_Obj_t *pA, Abc_Obj_t *pB) {
            Abc_ObjIsComplement(pA) == Abc_ObjIsComplement(pB);
 }
 
-static double Sasimi_WallTimeSec()
-{
+static double Sasimi_WallTimeSec() {
     struct timeval tv;
     gettimeofday(&tv, NULL);
     return (double)tv.tv_sec + (double)tv.tv_usec / 1000000.0;
 }
+
+void Abc_CommandExecute(Abc_Frame_t *pAbc, char *mode) {
+    // 1. 边界检查
+    if (mode == NULL || strlen(mode) == 0) {
+        return;
+    }
+
+    int count = 1;         // 默认执行 1 次
+    char *pCmdName = mode; // 默认命令名指向开头
+
+    // 2. 解析前缀数字和命令名 (例如 "2if" -> count=2, pCmdName="if")
+    if (isdigit((unsigned char)mode[0])) {
+        // strtol 会提取数字，并将 pCmdName 指针移动到第一个非数字字符的位置
+        count = strtol(mode, &pCmdName, 10);
+
+        if (count <= 0) {
+            Abc_Print(-1, "Error: Invalid repetition count in mode '%s'.\n", mode);
+            return;
+        }
+    }
+
+    // 3. 匹配对应的综合命令脚本
+    char cmdBuffer[1024];
+
+    if (strcmp(pCmdName, "resyn2rs") == 0) {
+        strcpy(cmdBuffer, "strash; b; rs -K 6; rw; rs -K 6 -N 2; rf; rs -K 8; b; rs -K 8 -N 2; rw; rs -K "
+                          "10; rwz; rs -K 10 -N 2; b; rs -K 12; rfz; rs -K 12 -N 2; rwz; b");
+    } else if (strcmp(pCmdName, "compress2rs") == 0) {
+        strcpy(cmdBuffer, "strash; b -l; rs -K 6 -l; rw -l; rs -K 6 -N 2 -l; rf -l; rs -K 8 -l; b -l; rs "
+                          "-K 8 -N 2 -l; rw -l; rs -K 10 -l; rwz -l; rs -K 10 -N 2 -l; b -l; rs -K "
+                          "12 -l; rfz -l; rs -K 12 -N 2 -l; rwz -l; b -l");
+    } else if (strcmp(pCmdName, "if") == 0) {
+        strcpy(cmdBuffer, "if -K 6 -g -C 8; strash");
+    } else if (strcmp(pCmdName, "dc2") == 0) {
+        strcpy(cmdBuffer, "dc2"); // 现代高效底层优化，极快且效果好
+    } else if (strcmp(pCmdName, "resyn2") == 0) {
+        strcpy(cmdBuffer, "strash; b; rw; rf; b; rw; rwz; b; rfz; rwz; b"); // 经典 Baseline
+    } else if (strcmp(pCmdName, "b-rw_l-rf_l-b") == 0) {
+        strcpy(cmdBuffer, "strash; b -l; rw -l; rf -l; b -l"); // 严格保持逻辑深度的轻量优化
+    } else if (strcmp(pCmdName, "fast") == 0) {
+        strcpy(cmdBuffer, "strash; b; rw; strash"); // 极速微扰动清理
+    } else if (strcmp(pCmdName, "strash") == 0) {
+        strcpy(cmdBuffer, "strash"); // 极速微扰动清理
+    } else {
+        Abc_Print(0, "Warning: Unknown mode '%s'. Defaulting to a safe 'strash'.\n", pCmdName);
+        strcpy(cmdBuffer, "strash");
+    }
+
+    // 4. 根据提取出的次数，循环执行命令
+    for (int i = 0; i < count; i++) {
+        // Abc_Print(1, "Executing %s (%d/%d)...\n", pCmdName, i + 1, count);
+        if (Cmd_CommandExecute(pAbc, cmdBuffer)) {
+            Abc_Print(-1, "Error: Execution of %s failed at iteration %d.\n", pCmdName, i + 1);
+            break; // 如果中间某一次执行失败，立即中断后续循环
+        }
+    }
+}
+
 // -===========================================================================
 //
 // -                         1. 数据结构与配置
@@ -56666,11 +56774,14 @@ static double Sasimi_WallTimeSec()
 // - 1.1 Sasimi 数据结构与配置
 // ---------------------------------------------------------------------------
 typedef struct Sasimi_Params_t_ {
+    int round_id;
+    int random_seed;   // 随机数种子 (-S)
     int nPatterns;     // 总仿真 Pattern 数 (R + 外部)
     int nMinGain;      // 最小收益 (-t)
     int nMinLevelDiff; // 最小level距离 (-d)
     int nMaxError;     // 最大允许误差 (-m, Hamming)
     int nTopK;         // 保留前 K 个 (-k)
+    int minAcc;        // 本轮最少采用的LAC数量（-A）
     int *pExtPatterns; // 外部 Pattern 数组 (0/1)
     int nExtPatNum;    // 外部 Pattern 的行数
     int nTotalPis;     // Pattern 文件的列宽 (Golden PI 数量)
@@ -56683,15 +56794,21 @@ typedef struct Sasimi_Params_t_ {
     char *pBlacklistFile; // blacklist 文件路径；若为空或文件不存在，则禁用
 
     int nWorks; // 计算Raw Cands时的并行进程数量
+
+    int fUseCmsat;     /* 0: use ABC native SAT, 1: use CryptoMiniSat */
+    int nCmsatThreads; /* optional, default 1 */
+
+    char *pre_opt_mode;
+    char *post_opt_mode;
 } Sasimi_Params_t;
 
 typedef struct Sasimi_Cand_t_ {
-    int TargPoId;       // 目标 pseudo-PO 在原网络/重建网络中的 ObjId
-    int SubPoId;        // 替身 pseudo-PO 的 ObjId
+    int TargPoId; // 目标 pseudo-PO 在原网络/重建网络中的 ObjId
+    int SubPoId;  // 替身 pseudo-PO 的 ObjId
 
-    int Type;         // 2: BUF (同相), 3: INV (反相)
-    int Gain;         // 面积收益
-    int ErrorVal;     // 误差值 (Hamming Distance)
+    int Type;     // 2: BUF (同相), 3: INV (反相)
+    int Gain;     // 面积收益
+    int ErrorVal; // 误差值 (Hamming Distance)
     int fCost;
     int rGain;
     double Score; // 排序分数
@@ -56812,6 +56929,16 @@ static int Sasimi_CompareCand(const void *a, const void *b) {
     if (p1->Gain < p2->Gain)
         return 1; // p2 排在前面
 
+    // 3.按 TargPoId, SubPoId 排序
+    if (p1->TargPoId < p2->TargPoId)
+        return -1; // p1 排在前面
+    if (p1->TargPoId > p2->TargPoId)
+        return 1; // p2 排在前面
+    if (p1->SubPoId < p2->SubPoId)
+        return -1; // p1 排在前面
+    if (p1->SubPoId > p2->SubPoId)
+        return 1; // p2 排在前面
+
     return 0;
 }
 
@@ -56830,6 +56957,16 @@ static int Sasimi_CompareCand_back(const void *a, const void *b) {
     if (p1->ErrorVal < p2->ErrorVal)
         return -1; // p1 排在前面
     if (p1->ErrorVal > p2->ErrorVal)
+        return 1; // p2 排在前面
+
+    // 3.按 TargPoId, SubPoId 排序
+    if (p1->TargPoId < p2->TargPoId)
+        return -1; // p1 排在前面
+    if (p1->TargPoId > p2->TargPoId)
+        return 1; // p2 排在前面
+    if (p1->SubPoId < p2->SubPoId)
+        return -1; // p1 排在前面
+    if (p1->SubPoId > p2->SubPoId)
         return 1; // p2 排在前面
 
     return 0;
@@ -58509,7 +58646,6 @@ static int Sasimi_CheckOnePatternViolationED(Sasimi_LocalPatDb_t *pDb, const cha
 /* =========================
  * LocalPatDb public helpers
  * ========================= */
-
 static Sasimi_LocalPatDb_t *Sasimi_LocalPatDbStart(Abc_Ntk_t *pNtkGold, Abc_Ntk_t *pNtkLac,
                                                    Sasimi_Params_t *pParams) {
     Sasimi_LocalPatDb_t *pDb;
@@ -59121,8 +59257,8 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates(Abc_Ntk_t *pNtk, Abc_Ntk_t *pNtkGo
     }
 
     {
-        unsigned seed = (unsigned)time(NULL);
-
+        unsigned seed = pParams->random_seed;
+        // unsigned seed = (unsigned)time(NULL);
         vSimGold = Sasimi_RunRandomSim(pNtkGold, pParams, seed);
         vGoldPosVals = Vec_PtrAlloc(Vec_PtrSize(vSortedPosGold));
         Vec_PtrForEachEntry(Abc_Obj_t *, vSortedPosGold, pPoGold, i) {
@@ -59317,7 +59453,7 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates(Abc_Ntk_t *pNtk, Abc_Ntk_t *pNtkGo
                         pCand->rGain = gain;
                         pCand->fCost = cost;
                         pCand->TargPoId = Abc_ObjId(pPoTarg);
-                        pCand->SubPoId  = Abc_ObjId(pPoSub);
+                        pCand->SubPoId = Abc_ObjId(pPoSub);
                         pCand->Type = bestType;
                         pCand->ErrorVal = bestErrInt;
                         pCand->Score = (double)gain / (double)(bestErrInt + 1);
@@ -59490,7 +59626,7 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates(Abc_Ntk_t *pNtk, Abc_Ntk_t *pNtkGo
                         pCand->rGain = gain;
                         pCand->fCost = cost;
                         pCand->TargPoId = Abc_ObjId(pPoTarg);
-                        pCand->SubPoId  = Abc_ObjId(pPoSub);
+                        pCand->SubPoId = Abc_ObjId(pPoSub);
                         pCand->Type = bestType;
                         pCand->ErrorVal = bestErrInt;
                         pCand->Score = (double)gain / (double)(bestErrInt + 1);
@@ -59611,7 +59747,8 @@ static Vec_Ptr_t *Abc_NtkSasimiGetExtCandidates(Abc_Ntk_t *pNtk, Abc_Ntk_t *pNtk
     }
 
     {
-        unsigned seed = (unsigned)time(NULL);
+        unsigned seed = pParams->random_seed;
+        // unsigned seed = (unsigned)time(NULL);
         vSimGold = Sasimi_RunRandomSim(pNtkGold, pParams, seed);
         vGoldPosVals = Vec_PtrAlloc(Vec_PtrSize(vSortedPosGold));
         Vec_PtrForEachEntry(Abc_Obj_t *, vSortedPosGold, pPoGold, i) {
@@ -59770,7 +59907,7 @@ static Vec_Ptr_t *Abc_NtkSasimiGetExtCandidates(Abc_Ntk_t *pNtk, Abc_Ntk_t *pNtk
 
                             pCand = ABC_ALLOC(Sasimi_Cand_t, 1);
                             pCand->TargPoId = Abc_ObjId(pPoTarg);
-                            pCand->SubPoId  = Abc_ObjId(pPoSub);
+                            pCand->SubPoId = Abc_ObjId(pPoSub);
                             pCand->Type = bestType;
                             pCand->Gain = EstGain;
                             pCand->rGain = EstGain;
@@ -59892,7 +60029,7 @@ static Vec_Ptr_t *Abc_NtkSasimiGetExtCandidates(Abc_Ntk_t *pNtk, Abc_Ntk_t *pNtk
 
                         pCand = ABC_ALLOC(Sasimi_Cand_t, 1);
                         pCand->TargPoId = Abc_ObjId(pPoTarg);
-                        pCand->SubPoId  = Abc_ObjId(pPoSub);
+                        pCand->SubPoId = Abc_ObjId(pPoSub);
                         pCand->Type = bestType;
                         pCand->Gain = EstGain;
                         pCand->rGain = EstGain;
@@ -59929,11 +60066,11 @@ static Vec_Ptr_t *Abc_NtkSasimiGetExtCandidates(Abc_Ntk_t *pNtk, Abc_Ntk_t *pNtk
 
     if (Vec_PtrSize(vCands) > 0) {
         qsort(Vec_PtrArray(vCands), Vec_PtrSize(vCands), sizeof(void *), Sasimi_CompareCand);
-        if (pParams->nTopK != -1 && Vec_PtrSize(vCands) > pParams->nTopK) {
-            for (i = pParams->nTopK; i < Vec_PtrSize(vCands); i++)
-                ABC_FREE(Vec_PtrArray(vCands)[i]);
-            Vec_PtrShrink(vCands, pParams->nTopK);
-        }
+        // if (pParams->nTopK != -1 && Vec_PtrSize(vCands) > pParams->nTopK) {
+        //     for (i = pParams->nTopK; i < Vec_PtrSize(vCands); i++)
+        //         ABC_FREE(Vec_PtrArray(vCands)[i]);
+        //     Vec_PtrShrink(vCands, pParams->nTopK);
+        // }
     }
 
     Sasimi_BigBitsFree(pGoldBits);
@@ -59973,8 +60110,54 @@ typedef struct Sasimi_TargetName_t_ {
     char *pName;
 } Sasimi_TargetName_t;
 
-static st__table *Sasimi_BuildPoNameTable(Abc_Ntk_t *pNtk)
-{
+typedef struct Sasimi_SharedSched_t_ {
+    volatile int NextIndex; /* 下一个尚未分配的 target 下标 */
+    int ChunkSize;          /* 每次领取多少个 target */
+    int TotalTargets;       /* 总 target 数 */
+} Sasimi_SharedSched_t;
+
+static Sasimi_SharedSched_t *Sasimi_SharedSchedStart(int nTargets, int nChunkSize) {
+    Sasimi_SharedSched_t *pSched;
+
+    pSched =
+        (Sasimi_SharedSched_t *)mmap(NULL, sizeof(Sasimi_SharedSched_t), PROT_READ | PROT_WRITE,
+                                     MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+
+    if (pSched == MAP_FAILED)
+        return NULL;
+
+    pSched->NextIndex = 0;
+    pSched->ChunkSize = nChunkSize;
+    pSched->TotalTargets = nTargets;
+    return pSched;
+}
+
+static int Sasimi_SharedSchedFetch(Sasimi_SharedSched_t *pSched, int *pBeg, int *pEnd) {
+    int iBeg, iEnd;
+
+    if (pSched == NULL || pBeg == NULL || pEnd == NULL)
+        return 0;
+
+    iBeg = __sync_fetch_and_add((int *)&pSched->NextIndex, pSched->ChunkSize);
+    if (iBeg >= pSched->TotalTargets)
+        return 0;
+
+    iEnd = iBeg + pSched->ChunkSize;
+    if (iEnd > pSched->TotalTargets)
+        iEnd = pSched->TotalTargets;
+
+    *pBeg = iBeg;
+    *pEnd = iEnd;
+    return 1;
+}
+
+static void Sasimi_SharedSchedStop(Sasimi_SharedSched_t *pSched) {
+    if (pSched == NULL || pSched == MAP_FAILED)
+        return;
+    munmap((void *)pSched, sizeof(Sasimi_SharedSched_t));
+}
+
+static st__table *Sasimi_BuildPoNameTable(Abc_Ntk_t *pNtk) {
     st__table *tName2Po;
     Abc_Obj_t *pPo;
     int i;
@@ -59998,15 +60181,14 @@ static st__table *Sasimi_BuildPoNameTable(Abc_Ntk_t *pNtk)
     return tName2Po;
 }
 
-static void Sasimi_CandToLite(Abc_Ntk_t *pNtk, Sasimi_Cand_t *pCand, Sasimi_CandLite_t *pLite)
-{
+static void Sasimi_CandToLite(Abc_Ntk_t *pNtk, Sasimi_Cand_t *pCand, Sasimi_CandLite_t *pLite) {
     Abc_Obj_t *pTargPo;
     Abc_Obj_t *pSubPo;
 
     memset(pLite, 0, sizeof(Sasimi_CandLite_t));
 
     pTargPo = Abc_NtkObj(pNtk, pCand->TargPoId);
-    pSubPo  = Abc_NtkObj(pNtk, pCand->SubPoId);
+    pSubPo = Abc_NtkObj(pNtk, pCand->SubPoId);
 
     if (pTargPo && Abc_ObjName(pTargPo))
         snprintf(pLite->TargPoName, SASIMI_PO_NAME_MAX, "%s", Abc_ObjName(pTargPo));
@@ -60018,32 +60200,29 @@ static void Sasimi_CandToLite(Abc_Ntk_t *pNtk, Sasimi_Cand_t *pCand, Sasimi_Cand
     else
         pLite->SubPoName[0] = '\0';
 
-    pLite->Type     = pCand->Type;
-    pLite->Gain     = pCand->Gain;
+    pLite->Type = pCand->Type;
+    pLite->Gain = pCand->Gain;
     pLite->ErrorVal = pCand->ErrorVal;
-    pLite->fCost    = pCand->fCost;
-    pLite->rGain    = pCand->rGain;
-    pLite->Score    = pCand->Score;
+    pLite->fCost = pCand->fCost;
+    pLite->rGain = pCand->rGain;
+    pLite->Score = pCand->Score;
 }
 
-static Sasimi_Cand_t *Sasimi_CandFromLite(st__table *tName2Po, Sasimi_CandLite_t *pLite)
-{
+static Sasimi_Cand_t *Sasimi_CandFromLite(st__table *tName2Po, Sasimi_CandLite_t *pLite) {
     Sasimi_Cand_t *pCand;
     Abc_Obj_t *pTargPo = NULL;
-    Abc_Obj_t *pSubPo  = NULL;
+    Abc_Obj_t *pSubPo = NULL;
 
     if (tName2Po == NULL || pLite == NULL)
         return NULL;
 
     if (!st__lookup(tName2Po, pLite->TargPoName, (char **)&pTargPo) || pTargPo == NULL) {
-        printf("SASIMI-Parallel: failed to map target PO by name: %s\n",
-               pLite->TargPoName);
+        printf("SASIMI-Parallel: failed to map target PO by name: %s\n", pLite->TargPoName);
         return NULL;
     }
 
     if (!st__lookup(tName2Po, pLite->SubPoName, (char **)&pSubPo) || pSubPo == NULL) {
-        printf("SASIMI-Parallel: failed to map substitute PO by name: %s\n",
-               pLite->SubPoName);
+        printf("SASIMI-Parallel: failed to map substitute PO by name: %s\n", pLite->SubPoName);
         return NULL;
     }
 
@@ -60051,19 +60230,18 @@ static Sasimi_Cand_t *Sasimi_CandFromLite(st__table *tName2Po, Sasimi_CandLite_t
     memset(pCand, 0, sizeof(Sasimi_Cand_t));
 
     pCand->TargPoId = Abc_ObjId(pTargPo);
-    pCand->SubPoId  = Abc_ObjId(pSubPo);
-    pCand->Type     = pLite->Type;
-    pCand->Gain     = pLite->Gain;
+    pCand->SubPoId = Abc_ObjId(pSubPo);
+    pCand->Type = pLite->Type;
+    pCand->Gain = pLite->Gain;
     pCand->ErrorVal = pLite->ErrorVal;
-    pCand->fCost    = pLite->fCost;
-    pCand->rGain    = pLite->rGain;
-    pCand->Score    = pLite->Score;
+    pCand->fCost = pLite->fCost;
+    pCand->rGain = pLite->rGain;
+    pCand->Score = pLite->Score;
 
     return pCand;
 }
 
-static int Sasimi_WriteCandVecToFile(const char *pFileName, Abc_Ntk_t *pNtk, Vec_Ptr_t *vCands)
-{
+static int Sasimi_WriteCandVecToFile(const char *pFileName, Abc_Ntk_t *pNtk, Vec_Ptr_t *vCands) {
     FILE *pFile;
     int i, nSize;
     Sasimi_Cand_t *pCand;
@@ -60091,8 +60269,7 @@ static int Sasimi_WriteCandVecToFile(const char *pFileName, Abc_Ntk_t *pNtk, Vec
     return 1;
 }
 
-static Vec_Ptr_t *Sasimi_ReadCandVecFromFile(const char *pFileName, Abc_Ntk_t *pNtk)
-{
+static Vec_Ptr_t *Sasimi_ReadCandVecFromFile(const char *pFileName, Abc_Ntk_t *pNtk) {
     FILE *pFile;
     int i, nSize;
     Vec_Ptr_t *vCands;
@@ -60132,14 +60309,13 @@ static Vec_Ptr_t *Sasimi_ReadCandVecFromFile(const char *pFileName, Abc_Ntk_t *p
     return vCands;
 }
 
-static Vec_Ptr_t *Sasimi_CollectUniqueTargPoNames(Abc_Ntk_t *pNtk)
-{
+static Vec_Ptr_t *Sasimi_CollectUniqueTargPoNames(Abc_Ntk_t *pNtk) {
     Vec_Ptr_t *vPseudoPos, *vTargNames;
     Abc_Obj_t *pPo, *pDriver;
     int i;
 
-    vPseudoPos  = Vec_PtrAlloc(Abc_NtkPoNum(pNtk));
-    vTargNames  = Vec_PtrAlloc(Abc_NtkPoNum(pNtk));
+    vPseudoPos = Vec_PtrAlloc(Abc_NtkPoNum(pNtk));
+    vTargNames = Vec_PtrAlloc(Abc_NtkPoNum(pNtk));
 
     Abc_NtkForEachPo(pNtk, pPo, i) {
         if (Sasimi_IsPseudoPo(pPo))
@@ -60166,31 +60342,26 @@ static Vec_Ptr_t *Sasimi_CollectUniqueTargPoNames(Abc_Ntk_t *pNtk)
     return vTargNames;
 }
 
-static void Sasimi_FreeNameVec(Vec_Ptr_t *vNames)
-{
+static void Sasimi_FreeNameVec(Vec_Ptr_t *vNames) {
     char *pName;
     int i;
     if (vNames == NULL)
         return;
-    Vec_PtrForEachEntry(char *, vNames, pName, i)
-        ABC_FREE(pName);
+    Vec_PtrForEachEntry(char *, vNames, pName, i) ABC_FREE(pName);
     Vec_PtrFree(vNames);
 }
 
-static void Sasimi_FreeCandVec(Vec_Ptr_t *vCands)
-{
+static void Sasimi_FreeCandVec(Vec_Ptr_t *vCands) {
     Sasimi_Cand_t *pCand;
     int i;
     if (vCands == NULL)
         return;
-    Vec_PtrForEachEntry(Sasimi_Cand_t *, vCands, pCand, i)
-        ABC_FREE(pCand);
+    Vec_PtrForEachEntry(Sasimi_Cand_t *, vCands, pCand, i) ABC_FREE(pCand);
     Vec_PtrFree(vCands);
 }
 
-static Vec_Ptr_t *Sasimi_BuildTargetChunkByName(Abc_Ntk_t *pNtk, Vec_Ptr_t *vAllTargNames,
-                                                int iBeg, int iEnd)
-{
+static Vec_Ptr_t *Sasimi_BuildTargetChunkByName(Abc_Ntk_t *pNtk, Vec_Ptr_t *vAllTargNames, int iBeg,
+                                                int iEnd) {
     Vec_Ptr_t *vChunk;
     st__table *tName2Po;
     char *pName;
@@ -60224,12 +60395,9 @@ static Vec_Ptr_t *Sasimi_BuildTargetChunkByName(Abc_Ntk_t *pNtk, Vec_Ptr_t *vAll
     return vChunk;
 }
 
-
 static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Core(Abc_Ntk_t *pNtk, Abc_Ntk_t *pNtkGold,
                                                    Sasimi_Params_t *pParams,
-                                                   Vec_Ptr_t *vForcedTargPos,
-                                                   int nGlobalTargets)
-{
+                                                   Vec_Ptr_t *vForcedTargPos, int nGlobalTargets) {
     int nWords, nValidTargets, nMaxLacPerTarget;
     int i, k, w, gain, cost, real_gain, nLocalFound;
     int fComplT, fComplS;
@@ -60328,7 +60496,7 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Core(Abc_Ntk_t *pNtk, Abc_Ntk_t *p
     /* Step 2. collect/sort valid true POs in input & golden networks      */
     /* ------------------------------------------------------------------ */
     vSortedPosInput = Abc_NtkCollectAndSortValidPos(pNtk);
-    vSortedPosGold  = Abc_NtkCollectAndSortValidPos(pNtkGold);
+    vSortedPosGold = Abc_NtkCollectAndSortValidPos(pNtkGold);
 
     if (Vec_PtrSize(vSortedPosInput) != Vec_PtrSize(vSortedPosGold)) {
         Vec_PtrFree(vSortedPosInput);
@@ -60367,7 +60535,8 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Core(Abc_Ntk_t *pNtk, Abc_Ntk_t *p
     /* ------------------------------------------------------------------ */
     {
         /* 为了并行和可复现，建议固定 seed；若你想恢复原行为，可改回 time(NULL) */
-        unsigned seed = 0x31415926u;
+        // unsigned seed = time(NULL);
+        unsigned seed = pParams->random_seed;
 
         vSimGold = Sasimi_RunRandomSim(pNtkGold, pParams, seed);
         vGoldPosVals = Vec_PtrAlloc(Vec_PtrSize(vSortedPosGold));
@@ -60379,16 +60548,14 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Core(Abc_Ntk_t *pNtk, Abc_Ntk_t *p
                 pDst[nWords - 1] &= lastMask;
             Vec_PtrPush(vGoldPosVals, pDst);
         }
-        Vec_PtrForEachEntry(void *, vSimGold, pData, i)
-            ABC_FREE(pData);
+        Vec_PtrForEachEntry(void *, vSimGold, pData, i) ABC_FREE(pData);
         Vec_PtrFree(vSimGold);
         Vec_PtrFree(vSortedPosGold);
         vSortedPosGold = NULL;
 
         vSimInfo = Sasimi_RunRandomSim(pNtk, pParams, seed);
         vTopoNodes = Abc_NtkDfs(pNtk, 0);
-        Vec_PtrForEachEntry(Abc_Obj_t *, vTopoNodes, pObj, i)
-            pObj->iTemp = i;
+        Vec_PtrForEachEntry(Abc_Obj_t *, vTopoNodes, pObj, i) pObj->iTemp = i;
     }
 
     /* ------------------------------------------------------------------ */
@@ -60396,8 +60563,8 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Core(Abc_Ntk_t *pNtk, Abc_Ntk_t *p
     /* ------------------------------------------------------------------ */
     if (!fUseED) {
         pPatternBaseErrors = Sasimi_PrecomputePatternBaseErrorsAny(
-            pNtk, vSortedPosInput, vSimInfo, vGoldPosVals, nWords, pParams->nPatterns,
-            fUseED, pMaskIdxWeights);
+            pNtk, vSortedPosInput, vSimInfo, vGoldPosVals, nWords, pParams->nPatterns, fUseED,
+            pMaskIdxWeights);
     }
 
     if (fUseED) {
@@ -60438,6 +60605,8 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Core(Abc_Ntk_t *pNtk, Abc_Ntk_t *p
             pDriverReg = Abc_ObjRegular(pDriverLocal);
             if (Sasimi_IsStrashConst(pDriverReg)) {
                 Vec_PtrPush(vSubPos, pPo);
+                // debug, print
+                printf("Info: added const PO to substitution set: %s\n", Abc_ObjName(pPo));
             }
         }
     } else {
@@ -60456,8 +60625,7 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Core(Abc_Ntk_t *pNtk, Abc_Ntk_t *p
 
     if (vForcedTargPos != NULL) {
         vTargPos = Vec_PtrAlloc(Vec_PtrSize(vForcedTargPos));
-        Vec_PtrForEachEntry(Abc_Obj_t *, vForcedTargPos, pPo, k)
-            Vec_PtrPush(vTargPos, pPo);
+        Vec_PtrForEachEntry(Abc_Obj_t *, vForcedTargPos, pPo, k) Vec_PtrPush(vTargPos, pPo);
     } else {
         vTargPos = Vec_PtrAlloc(Vec_PtrSize(vPseudoPos));
         Abc_NtkCleanMarkC(pNtk);
@@ -60507,11 +60675,11 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Core(Abc_Ntk_t *pNtk, Abc_Ntk_t *p
 
         Sasimi_BuildTargetReachableSet(pNtk, pTargDriver, pDepStampArr, &CurDepStamp);
 
-        pOdc = Sasimi_ComputeGlobalErrorMasks_Full(
-            pNtk, pTargDriver, vSimInfo, nWords, vTopoNodes, vGoldPosVals, vSortedPosInput);
+        pOdc = Sasimi_ComputeGlobalErrorMasks_Full(pNtk, pTargDriver, vSimInfo, nWords, vTopoNodes,
+                                                   vGoldPosVals, vSortedPosInput);
 
-        pTab = Sasimi_BuildTargetDeltaTable(
-            pOdc, vGoldPosVals, nWords, pParams->nPatterns, fUseED, pMaskIdxWeights);
+        pTab = Sasimi_BuildTargetDeltaTable(pOdc, vGoldPosVals, nWords, pParams->nPatterns, fUseED,
+                                            pMaskIdxWeights);
 
         nLocalFound = 0;
 
@@ -60586,7 +60754,7 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Core(Abc_Ntk_t *pNtk, Abc_Ntk_t *p
                     pCand->rGain = gain;
                     pCand->fCost = cost;
                     pCand->TargPoId = Abc_ObjId(pPoTarg);
-                    pCand->SubPoId  = Abc_ObjId(pPoSub);
+                    pCand->SubPoId = Abc_ObjId(pPoSub);
                     pCand->Type = bestType;
                     pCand->ErrorVal = bestErrInt;
                     pCand->Score = (double)gain / (double)(bestErrInt + 1);
@@ -60760,7 +60928,7 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Core(Abc_Ntk_t *pNtk, Abc_Ntk_t *p
                     pCand->rGain = gain;
                     pCand->fCost = cost;
                     pCand->TargPoId = Abc_ObjId(pPoTarg);
-                    pCand->SubPoId  = Abc_ObjId(pPoSub);
+                    pCand->SubPoId = Abc_ObjId(pPoSub);
                     pCand->Type = bestType;
                     pCand->ErrorVal = bestErrInt;
                     pCand->Score = (double)gain / (double)(bestErrInt + 1);
@@ -60776,7 +60944,6 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Core(Abc_Ntk_t *pNtk, Abc_Ntk_t *p
         Sasimi_OdcFree(pOdc);
         pOdc = NULL;
     }
-
 
     /* ------------------------------------------------------------------ */
     /* Step 9. sort                                                        */
@@ -60811,14 +60978,12 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Core(Abc_Ntk_t *pNtk, Abc_Ntk_t *p
         Vec_PtrFree(vTopoNodes);
 
     if (vSimInfo) {
-        Vec_PtrForEachEntry(void *, vSimInfo, pData, i)
-            ABC_FREE(pData);
+        Vec_PtrForEachEntry(void *, vSimInfo, pData, i) ABC_FREE(pData);
         Vec_PtrFree(vSimInfo);
     }
 
     if (vGoldPosVals) {
-        Vec_PtrForEachEntry(void *, vGoldPosVals, pData, i)
-            ABC_FREE(pData);
+        Vec_PtrForEachEntry(void *, vGoldPosVals, pData, i) ABC_FREE(pData);
         Vec_PtrFree(vGoldPosVals);
     }
 
@@ -60830,13 +60995,605 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Core(Abc_Ntk_t *pNtk, Abc_Ntk_t *p
     return vCands;
 }
 
+static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Core_Dynamic(
+    Abc_Ntk_t *pNtk, Abc_Ntk_t *pNtkGold, Sasimi_Params_t *pParams, Vec_Ptr_t *vAllTargNames,
+    Sasimi_SharedSched_t *pSched, int nGlobalTargets, int iWorker, ABC_INT64_T *pScannedPairs) {
+    int nWords, nValidTargets, nMaxLacPerTarget;
+    int i, k, w, gain, cost, real_gain, nLocalFound;
+    int fComplT, fComplS;
+
+    int bestType;
+    ABC_INT64_T bestErr64;
+
+    Sasimi_Odc_t *pOdc = NULL;
+    Sasimi_DeltaTab_t *pTab = NULL;
+
+    unsigned *pSimT = NULL;
+    unsigned *pSimS = NULL;
+    unsigned *pSrc = NULL;
+    unsigned *pDst = NULL;
+
+    Vec_Ptr_t *vPseudoPos = NULL;
+    Vec_Ptr_t *vFanoutCounts = NULL;
+    Vec_Ptr_t *vSortedPosInput = NULL;
+    Vec_Ptr_t *vSortedPosGold = NULL;
+    Vec_Ptr_t *vSimGold = NULL;
+    Vec_Ptr_t *vGoldPosVals = NULL;
+    Vec_Ptr_t *vSimInfo = NULL;
+    Vec_Ptr_t *vTopoNodes = NULL;
+    Vec_Ptr_t *vCands = NULL;
+
+    BigBits_t *pGoldBits = NULL;
+    BigBits_t *pBaseBits = NULL;
+
+    Abc_Obj_t *pObj, *pPoTarg, *pPoSub, *pPoGold, *pPo;
+    Abc_Obj_t *pTargDriver, *pSubDriver, *pDriver;
+
+    int *pCounts = NULL;
+    void *pData = NULL;
+    int *pDepStampArr = NULL;
+    int CurDepStamp = 1;
+
+    int fUseED = (pParams->fUseErrorDistance != 0);
+    ABC_INT64_T nErrLimit = fUseED ? Sasimi_ParseMaxErrDist64(pParams->pMaxErrorDistStr)
+                                   : (ABC_INT64_T)pParams->nMaxError;
+
+    ABC_INT64_T *pMaskIdxWeights = NULL;
+    ABC_INT64_T *pPatternBaseErrors = NULL;
+    ABC_INT64_T nScannedPairs = 0;
+    if (pScannedPairs)
+        *pScannedPairs = 0;
+
+    int *pCostCache = NULL;
+    int *pStampArr = NULL;
+
+    unsigned lastMask;
+
+    Vec_Ptr_t *vSubPos = NULL;
+    Vec_Ptr_t *vChunkTargPos = NULL;
+
+    int nChunksDone = 0;
+    int nTargetsDone = 0;
+
+    (void)iWorker;
+
+    Abc_NtkLevel(pNtk);
+    nWords = Abc_BitWordNum(pParams->nPatterns);
+    lastMask = Sasimi_LastWordMask(pParams->nPatterns);
+
+    nMaxLacPerTarget = 0;
+    nValidTargets = 0;
+
+    /* ------------------------------------------------------------------ */
+    /* Step 0. collect pseudo POs                                          */
+    /* ------------------------------------------------------------------ */
+    vPseudoPos = Vec_PtrAlloc(Abc_NtkPoNum(pNtk));
+    Abc_NtkForEachPo(pNtk, pObj, i) {
+        if (Sasimi_IsPseudoPo(pObj))
+            Vec_PtrPush(vPseudoPos, pObj);
+    }
+    if (Vec_PtrSize(vPseudoPos) == 0) {
+        Vec_PtrFree(vPseudoPos);
+        return Vec_PtrAlloc(0);
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Step 1. mark valid logic & build fanout counts                      */
+    /* ------------------------------------------------------------------ */
+    Sasimi_MarkValidLogic(pNtk);
+    vFanoutCounts = Vec_PtrStart(Abc_NtkObjNumMax(pNtk));
+    pCounts = ABC_ALLOC(int, Abc_NtkObjNumMax(pNtk));
+
+    Abc_NtkForEachObj(pNtk, pObj, i) {
+        int nRealFanouts = 0;
+        if (Abc_ObjFanoutNum(pObj) > 0) {
+            Abc_Obj_t *pFanout;
+            Abc_ObjForEachFanout(pObj, pFanout, k) {
+                if (Sasimi_IsPseudoPo(pFanout))
+                    continue;
+                if (Abc_ObjIsPo(pFanout) || pFanout->fMarkA)
+                    nRealFanouts++;
+            }
+        }
+        pCounts[i] = nRealFanouts;
+        Vec_PtrWriteEntry(vFanoutCounts, i, &(pCounts[i]));
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Step 2. collect/sort valid true POs in input & golden networks      */
+    /* ------------------------------------------------------------------ */
+    vSortedPosInput = Abc_NtkCollectAndSortValidPos(pNtk);
+    vSortedPosGold = Abc_NtkCollectAndSortValidPos(pNtkGold);
+
+    if (Vec_PtrSize(vSortedPosInput) != Vec_PtrSize(vSortedPosGold)) {
+        Vec_PtrFree(vSortedPosInput);
+        Vec_PtrFree(vSortedPosGold);
+        ABC_FREE(pCounts);
+        Vec_PtrFree(vFanoutCounts);
+        Vec_PtrFree(vPseudoPos);
+        return Vec_PtrAlloc(0);
+    }
+
+    for (i = 0; i < Vec_PtrSize(vSortedPosInput); i++) {
+        Abc_Obj_t *pPoIn = (Abc_Obj_t *)Vec_PtrEntry(vSortedPosInput, i);
+        Abc_Obj_t *pPoGo = (Abc_Obj_t *)Vec_PtrEntry(vSortedPosGold, i);
+        if (strcmp(Abc_ObjName(pPoIn), Abc_ObjName(pPoGo)) != 0) {
+            Vec_PtrFree(vSortedPosInput);
+            Vec_PtrFree(vSortedPosGold);
+            ABC_FREE(pCounts);
+            Vec_PtrFree(vFanoutCounts);
+            Vec_PtrFree(vPseudoPos);
+            assert(0);
+        }
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Step 3. build mask weights                                           */
+    /* ------------------------------------------------------------------ */
+    pMaskIdxWeights = Sasimi_BuildMaskIdxWeights(vSortedPosInput, pParams->pPoConfigFile);
+    if (!pMaskIdxWeights) {
+        pMaskIdxWeights = ABC_ALLOC(ABC_INT64_T, Vec_PtrSize(vSortedPosInput));
+        for (i = 0; i < Vec_PtrSize(vSortedPosInput); i++)
+            pMaskIdxWeights[i] = (fUseED ? 0 : 1);
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Step 4. run simulation on golden and current networks               */
+    /* ------------------------------------------------------------------ */
+    {
+        // unsigned seed = time(NULL);
+        unsigned seed = pParams->random_seed;
+
+        vSimGold = Sasimi_RunRandomSim(pNtkGold, pParams, seed);
+        vGoldPosVals = Vec_PtrAlloc(Vec_PtrSize(vSortedPosGold));
+        Vec_PtrForEachEntry(Abc_Obj_t *, vSortedPosGold, pPoGold, i) {
+            pSrc = (unsigned *)Vec_PtrEntry(vSimGold, Abc_ObjId(pPoGold));
+            pDst = ABC_ALLOC(unsigned, nWords);
+            memcpy(pDst, pSrc, sizeof(unsigned) * nWords);
+            if (nWords > 0)
+                pDst[nWords - 1] &= lastMask;
+            Vec_PtrPush(vGoldPosVals, pDst);
+        }
+        Vec_PtrForEachEntry(void *, vSimGold, pData, i) ABC_FREE(pData);
+        Vec_PtrFree(vSimGold);
+        Vec_PtrFree(vSortedPosGold);
+        vSortedPosGold = NULL;
+
+        vSimInfo = Sasimi_RunRandomSim(pNtk, pParams, seed);
+        vTopoNodes = Abc_NtkDfs(pNtk, 0);
+        Vec_PtrForEachEntry(Abc_Obj_t *, vTopoNodes, pObj, i) pObj->iTemp = i;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Step 5. precompute base errors / packed outputs                     */
+    /* ------------------------------------------------------------------ */
+    if (!fUseED) {
+        pPatternBaseErrors = Sasimi_PrecomputePatternBaseErrorsAny(
+            pNtk, vSortedPosInput, vSimInfo, vGoldPosVals, nWords, pParams->nPatterns, fUseED,
+            pMaskIdxWeights);
+    }
+
+    if (fUseED) {
+        pGoldBits = Sasimi_PackGoldOutputs(vGoldPosVals, pParams->nPatterns);
+        pBaseBits =
+            Sasimi_PackBaseOutputsFromSimInfo(pNtk, vSortedPosInput, vSimInfo, pParams->nPatterns);
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Step 6. allocate per-run caches                                     */
+    /* ------------------------------------------------------------------ */
+    {
+        int nMax = Abc_NtkObjNumMax(pNtk);
+        pCostCache = ABC_ALLOC(int, nMax);
+        pStampArr = ABC_ALLOC(int, nMax);
+        pDepStampArr = ABC_ALLOC(int, nMax);
+
+        for (i = 0; i < nMax; i++) {
+            pCostCache[i] = -1;
+            pStampArr[i] = 0;
+            pDepStampArr[i] = 0;
+        }
+        CurDepStamp = 1;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Step 7. collect substitution set                                    */
+    /* ------------------------------------------------------------------ */
+    vSubPos = Vec_PtrAlloc(Vec_PtrSize(vPseudoPos));
+
+    if (pParams->is_const_lac) {
+        Vec_PtrForEachEntry(Abc_Obj_t *, vPseudoPos, pPo, k) {
+            Abc_Obj_t *pDriverLocal, *pDriverReg;
+            if (Abc_ObjFaninNum(pPo) == 0)
+                continue;
+            pDriverLocal = Abc_ObjChild0(pPo);
+            pDriverReg = Abc_ObjRegular(pDriverLocal);
+            if (Sasimi_IsStrashConst(pDriverReg))
+                Vec_PtrPush(vSubPos, pPo);
+        }
+    } else {
+        Abc_NtkCleanMarkC(pNtk);
+        Vec_PtrForEachEntry(Abc_Obj_t *, vPseudoPos, pPo, k) {
+            if (Abc_ObjFaninNum(pPo) == 0)
+                continue;
+            pDriver = Abc_ObjFanin0(pPo);
+            if (pDriver->fMarkC == 1)
+                continue;
+            pDriver->fMarkC = 1;
+            Vec_PtrPush(vSubPos, pPo);
+        }
+        Abc_NtkCleanMarkC(pNtk);
+    }
+
+    if (nGlobalTargets > 0)
+        nValidTargets = nGlobalTargets;
+    else
+        nValidTargets = 0;
+
+    if (nValidTargets > 0) {
+        nMaxLacPerTarget = 100000 / nValidTargets;
+        if (nMaxLacPerTarget < 1)
+            nMaxLacPerTarget = 1;
+    } else {
+        nMaxLacPerTarget = 1;
+    }
+
+    /* ------------------------------------------------------------------ */
+    /* Step 8. dynamic target enumeration                                  */
+    /* ------------------------------------------------------------------ */
+    vCands = Vec_PtrAlloc(1000);
+
+    for (;;) {
+        int iBeg, iEnd;
+
+        if (!Sasimi_SharedSchedFetch(pSched, &iBeg, &iEnd))
+            break;
+
+        vChunkTargPos = Sasimi_BuildTargetChunkByName(pNtk, vAllTargNames, iBeg, iEnd);
+        if (vChunkTargPos == NULL)
+            continue;
+
+        nChunksDone++;
+        nTargetsDone += Vec_PtrSize(vChunkTargPos);
+
+        Vec_PtrForEachEntry(Abc_Obj_t *, vChunkTargPos, pPoTarg, i) {
+
+            pTargDriver = Abc_ObjFanin0(pPoTarg);
+
+            if (strncmp(Abc_ObjName(pPoTarg), "rc_", 3) != 0 || pTargDriver->fMarkA == 0)
+                continue;
+
+            gain = Sasimi_CalculateGain(pNtk, pTargDriver, vFanoutCounts);
+            if (gain <= pParams->nMinGain)
+                continue;
+
+            Sasimi_BuildTargetReachableSet(pNtk, pTargDriver, pDepStampArr, &CurDepStamp);
+
+            pOdc = Sasimi_ComputeGlobalErrorMasks_Full(pNtk, pTargDriver, vSimInfo, nWords,
+                                                       vTopoNodes, vGoldPosVals, vSortedPosInput);
+
+            pTab = Sasimi_BuildTargetDeltaTable(pOdc, vGoldPosVals, nWords, pParams->nPatterns,
+                                                fUseED, pMaskIdxWeights);
+
+            nLocalFound = 0;
+
+            if (fUseED) {
+                BigBits_t *pFlipBits =
+                    Sasimi_PackFlipOutputsFromOdc(pOdc, vGoldPosVals, pParams->nPatterns);
+
+                Vec_PtrForEachEntry(Abc_Obj_t *, vSubPos, pPoSub, k) {
+
+                    unsigned long long worstDir = 0, worstInv = 0;
+                    int pruneDir = 0, pruneInv = 0;
+
+                    if (nLocalFound >= nMaxLacPerTarget)
+                        break;
+                    nScannedPairs++;
+
+                    pSubDriver = Abc_ObjFanin0(pPoSub);
+
+                    if (Sasimi_SubDependsOnTarget(pSubDriver, pDepStampArr, CurDepStamp))
+                        continue;
+
+                    cost = Sasimi_CalculateCostCached(pNtk, pSubDriver, pCostCache, vFanoutCounts);
+
+                    if (gain - cost < pParams->nMinGain)
+                        continue;
+
+                    real_gain = Sasimi_CalculateRealCost(pTargDriver, pSubDriver, vFanoutCounts);
+                    if (real_gain < pParams->nMinGain)
+                        continue;
+
+                    fComplT = 0;
+                    fComplS = 0;
+
+                    pSimT = (unsigned *)Vec_PtrEntry(vSimInfo, Abc_ObjId(pTargDriver));
+                    pSimS = (unsigned *)Vec_PtrEntry(vSimInfo, Abc_ObjId(pSubDriver));
+
+                    pruneDir = Sasimi_EvaluateCandidateExactED(
+                        pGoldBits, pBaseBits, pFlipBits, pSimT, pSimS, fComplT, fComplS, nWords,
+                        pParams->nPatterns, 0, (unsigned long long)nErrLimit, &worstDir);
+
+                    pruneInv = Sasimi_EvaluateCandidateExactED(
+                        pGoldBits, pBaseBits, pFlipBits, pSimT, pSimS, fComplT, fComplS, nWords,
+                        pParams->nPatterns, 1, (unsigned long long)nErrLimit, &worstInv);
+
+                    bestType = -1;
+                    bestErr64 = (ABC_INT64_T)0x7fffffffffffffffLL;
+
+                    if (!pruneDir) {
+                        bestType = 0;
+                        bestErr64 = (ABC_INT64_T)worstDir;
+                    }
+                    if (!pruneInv) {
+                        if (bestType == -1 || (ABC_INT64_T)worstInv < bestErr64) {
+                            bestType = 1;
+                            bestErr64 = (ABC_INT64_T)worstInv;
+                        }
+                    }
+
+                    if ((bestType == 0 && (Abc_ObjId(pTargDriver) != Abc_ObjId(pSubDriver))) ||
+                        bestType == 1) {
+                        int bestErrInt;
+                        Sasimi_Cand_t *pCand;
+
+                        if (bestErr64 > 0x7fffffffLL)
+                            bestErrInt = 0x7fffffff;
+                        else if (bestErr64 < 0)
+                            bestErrInt = 0;
+                        else
+                            bestErrInt = (int)bestErr64;
+
+                        pCand = ABC_ALLOC(Sasimi_Cand_t, 1);
+                        pCand->Gain = real_gain < (gain - cost) ? real_gain : (gain - cost);
+                        pCand->rGain = gain;
+                        pCand->fCost = cost;
+                        pCand->TargPoId = Abc_ObjId(pPoTarg);
+                        pCand->SubPoId = Abc_ObjId(pPoSub);
+                        pCand->Type = bestType;
+                        pCand->ErrorVal = bestErrInt;
+                        pCand->Score = (double)gain / (double)(bestErrInt + 1);
+                        Vec_PtrPush(vCands, pCand);
+                        nLocalFound++;
+                    }
+                }
+
+                Sasimi_BigBitsFree(pFlipBits);
+            } else {
+                Vec_PtrForEachEntry(Abc_Obj_t *, vSubPos, pPoSub, k) {
+                    ABC_INT64_T worstErrorDir = 0;
+                    ABC_INT64_T worstErrorInv = 0;
+                    int pruneDir = 0;
+                    int pruneInv = 0;
+
+                    if (nLocalFound >= nMaxLacPerTarget)
+                        break;
+                    nScannedPairs++;
+
+                    pSubDriver = Abc_ObjFanin0(pPoSub);
+
+                    if (Sasimi_SubDependsOnTarget(pSubDriver, pDepStampArr, CurDepStamp))
+                        continue;
+
+                    cost = Sasimi_CalculateCostCached(pNtk, pSubDriver, pCostCache, vFanoutCounts);
+
+                    if (gain - cost < pParams->nMinGain)
+                        continue;
+
+                    real_gain = Sasimi_CalculateRealCost(pTargDriver, pSubDriver, vFanoutCounts);
+                    if (real_gain < pParams->nMinGain)
+                        continue;
+
+                    fComplT = 0;
+                    fComplS = 0;
+
+                    pSimT = (unsigned *)Vec_PtrEntry(vSimInfo, Abc_ObjId(pTargDriver));
+                    pSimS = (unsigned *)Vec_PtrEntry(vSimInfo, Abc_ObjId(pSubDriver));
+
+                    for (w = 0; w < nWords; w++) {
+                        unsigned valT = fComplT ? ~pSimT[w] : pSimT[w];
+                        unsigned valS = fComplS ? ~pSimS[w] : pSimS[w];
+
+                        if (w == nWords - 1) {
+                            valT &= lastMask;
+                            valS &= lastMask;
+                        }
+
+                        {
+                            unsigned diffDir = (valT ^ valS);
+                            unsigned diffInv = (valT ^ ~valS);
+
+                            if (w == nWords - 1) {
+                                diffDir &= lastMask;
+                                diffInv &= lastMask;
+                            }
+
+                            if (!pruneDir) {
+                                int b;
+                                for (b = 0; b < 32; b++) {
+                                    int patIdx = w * 32 + b;
+                                    if (patIdx >= pParams->nPatterns)
+                                        break;
+
+                                    if ((diffDir >> b) & 1) {
+                                        ABC_INT64_T delta = (ABC_INT64_T)pTab->pDeltaHD[w * 32 + b];
+                                        ABC_INT64_T curErr = pPatternBaseErrors[patIdx] + delta;
+                                        ABC_INT64_T absErr = curErr;
+                                        if (absErr < 0)
+                                            absErr = -absErr;
+
+                                        if (absErr > nErrLimit) {
+                                            pruneDir = 1;
+                                            break;
+                                        }
+                                        if (absErr > worstErrorDir)
+                                            worstErrorDir = absErr;
+                                    } else {
+                                        ABC_INT64_T curErr = pPatternBaseErrors[patIdx];
+                                        ABC_INT64_T absErr = curErr;
+                                        if (absErr < 0)
+                                            absErr = -absErr;
+
+                                        if (absErr > nErrLimit) {
+                                            pruneDir = 1;
+                                            break;
+                                        }
+                                        if (absErr > worstErrorDir)
+                                            worstErrorDir = absErr;
+                                    }
+                                }
+                            }
+
+                            if (pruneDir && pruneInv)
+                                goto NEXT_PAIR_HD_CORE_DYNAMIC;
+
+                            if (!pruneInv) {
+                                int b;
+                                for (b = 0; b < 32; b++) {
+                                    int patIdx = w * 32 + b;
+                                    if (patIdx >= pParams->nPatterns)
+                                        break;
+
+                                    if ((diffInv >> b) & 1) {
+                                        ABC_INT64_T delta = (ABC_INT64_T)pTab->pDeltaHD[w * 32 + b];
+                                        ABC_INT64_T curErr = pPatternBaseErrors[patIdx] + delta;
+                                        ABC_INT64_T absErr = curErr;
+                                        if (absErr < 0)
+                                            absErr = -absErr;
+
+                                        if (absErr > nErrLimit) {
+                                            pruneInv = 1;
+                                            break;
+                                        }
+                                        if (absErr > worstErrorInv)
+                                            worstErrorInv = absErr;
+                                    } else {
+                                        ABC_INT64_T curErr = pPatternBaseErrors[patIdx];
+                                        ABC_INT64_T absErr = curErr;
+                                        if (absErr < 0)
+                                            absErr = -absErr;
+
+                                        if (absErr > nErrLimit) {
+                                            pruneInv = 1;
+                                            break;
+                                        }
+                                        if (absErr > worstErrorInv)
+                                            worstErrorInv = absErr;
+                                    }
+                                }
+                            }
+
+                            if (pruneDir && pruneInv)
+                                goto NEXT_PAIR_HD_CORE_DYNAMIC;
+                        }
+                    }
+
+                NEXT_PAIR_HD_CORE_DYNAMIC:
+                    bestType = -1;
+                    bestErr64 = (ABC_INT64_T)0x7fffffffffffffffLL;
+
+                    if (!pruneDir) {
+                        bestType = 0;
+                        bestErr64 = worstErrorDir;
+                    }
+                    if (!pruneInv) {
+                        if (bestType == -1 || worstErrorInv < bestErr64) {
+                            bestType = 1;
+                            bestErr64 = worstErrorInv;
+                        }
+                    }
+
+                    if ((bestType == 0 && (Abc_ObjId(pTargDriver) != Abc_ObjId(pSubDriver))) ||
+                        bestType == 1) {
+                        int bestErrInt;
+                        Sasimi_Cand_t *pCand;
+
+                        if (bestErr64 > 0x7fffffffLL)
+                            bestErrInt = 0x7fffffff;
+                        else if (bestErr64 < 0)
+                            bestErrInt = 0;
+                        else
+                            bestErrInt = (int)bestErr64;
+
+                        pCand = ABC_ALLOC(Sasimi_Cand_t, 1);
+                        pCand->Gain = real_gain < (gain - cost) ? real_gain : (gain - cost);
+                        pCand->rGain = gain;
+                        pCand->fCost = cost;
+                        pCand->TargPoId = Abc_ObjId(pPoTarg);
+                        pCand->SubPoId = Abc_ObjId(pPoSub);
+                        pCand->Type = bestType;
+                        pCand->ErrorVal = bestErrInt;
+                        pCand->Score = (double)gain / (double)(bestErrInt + 1);
+                        Vec_PtrPush(vCands, pCand);
+                        nLocalFound++;
+                    }
+                }
+            }
+
+            Sasimi_FreeTargetDeltaTable(pTab);
+            pTab = NULL;
+
+            Sasimi_OdcFree(pOdc);
+            pOdc = NULL;
+        }
+
+        Vec_PtrFree(vChunkTargPos);
+        vChunkTargPos = NULL;
+    }
+
+    if (Vec_PtrSize(vCands) > 0) {
+        qsort(Vec_PtrArray(vCands), Vec_PtrSize(vCands), sizeof(void *), Sasimi_CompareCand);
+    }
+
+    Sasimi_BigBitsFree(pGoldBits);
+    Sasimi_BigBitsFree(pBaseBits);
+
+    ABC_FREE(pPatternBaseErrors);
+    ABC_FREE(pMaskIdxWeights);
+
+    ABC_FREE(pCostCache);
+    ABC_FREE(pStampArr);
+    ABC_FREE(pDepStampArr);
+
+    ABC_FREE(pCounts);
+    Vec_PtrFree(vFanoutCounts);
+    Vec_PtrFree(vPseudoPos);
+
+    if (vSubPos)
+        Vec_PtrFree(vSubPos);
+    if (vChunkTargPos)
+        Vec_PtrFree(vChunkTargPos);
+
+    if (vTopoNodes)
+        Vec_PtrFree(vTopoNodes);
+
+    if (vSimInfo) {
+        Vec_PtrForEachEntry(void *, vSimInfo, pData, i) ABC_FREE(pData);
+        Vec_PtrFree(vSimInfo);
+    }
+
+    if (vGoldPosVals) {
+        Vec_PtrForEachEntry(void *, vGoldPosVals, pData, i) ABC_FREE(pData);
+        Vec_PtrFree(vGoldPosVals);
+    }
+
+    if (vSortedPosInput)
+        Vec_PtrFree(vSortedPosInput);
+    if (vSortedPosGold)
+        Vec_PtrFree(vSortedPosGold);
+
+    if (pScannedPairs)
+        *pScannedPairs = nScannedPairs;
+
+    return vCands;
+}
+
 static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Parallel(Abc_Ntk_t *pNtk, Abc_Ntk_t *pNtkGold,
-                                                       Sasimi_Params_t *pParams, int nProcs)
-{
+                                                       Sasimi_Params_t *pParams, int nProcs) {
     Vec_Ptr_t *vAllTargNames = NULL;
-    Vec_Ptr_t *vAllCands     = NULL;
-    pid_t *pPids             = NULL;
-    char **ppTempFiles       = NULL;
+    Vec_Ptr_t *vAllCands = NULL;
+    pid_t *pPids = NULL;
+    char **ppTempFiles = NULL;
     int nTargets, nWorkers, i;
     int nFinished = 0;
 
@@ -60868,7 +61625,7 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Parallel(Abc_Ntk_t *pNtk, Abc_Ntk_
 
     printf("SASIMI-Parallel: launching workers=%d targets=%d\n", nWorkers, nTargets);
 
-    pPids       = ABC_ALLOC(pid_t, nWorkers);
+    pPids = ABC_ALLOC(pid_t, nWorkers);
     ppTempFiles = ABC_ALLOC(char *, nWorkers);
     memset(pPids, 0, sizeof(pid_t) * nWorkers);
     memset(ppTempFiles, 0, sizeof(char *) * nWorkers);
@@ -60877,13 +61634,13 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Parallel(Abc_Ntk_t *pNtk, Abc_Ntk_
         int fd;
         char Template[1024];
 
-        snprintf(Template, sizeof(Template),
-                 "/tmp/sasimi_cands_%d_%d_XXXXXX", (int)getpid(), i);
+        snprintf(Template, sizeof(Template), "/tmp/sasimi_cands_%d_%d_XXXXXX", (int)getpid(), i);
 
         fd = mkstemp(Template);
         if (fd < 0) {
             int j;
-            printf("SASIMI-Parallel: mkstemp() failed for worker=%d, fallback to single process.\n", i);
+            printf("SASIMI-Parallel: mkstemp() failed for worker=%d, fallback to single process.\n",
+                   i);
             for (j = 0; j < nWorkers; j++) {
                 if (ppTempFiles[j]) {
                     unlink(ppTempFiles[j]);
@@ -60902,14 +61659,16 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Parallel(Abc_Ntk_t *pNtk, Abc_Ntk_
     for (i = 0; i < nWorkers; i++) {
         int iBeg = (int)(((long long)i * nTargets) / nWorkers);
         int iEnd = (int)(((long long)(i + 1) * nTargets) / nWorkers);
+        int nAssigned = iEnd - iBeg;
         pid_t pid;
 
         fflush(NULL);
         pid = fork();
 
         if (pid < 0) {
-            printf("SASIMI-Parallel: launch worker=%d range=[%d,%d) targets=%d status=fork-fail\n",
-                   i, iBeg, iEnd, iEnd - iBeg);
+            printf("SASIMI-Parallel: launch worker=%2d pid=%7d range=[%5d,%5d) targets=%5d "
+                   "status=%-10s\n",
+                   i, -1, iBeg, iEnd, nAssigned, "fork-fail");
             break;
         }
 
@@ -60929,15 +61688,21 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Parallel(Abc_Ntk_t *pNtk, Abc_Ntk_
             tChildBeg = Sasimi_WallTimeSec();
 
             tDupBeg = Sasimi_WallTimeSec();
-            pNtkLocal     = Abc_NtkDup(pNtk);
+            pNtkLocal = Abc_NtkDup(pNtk);
             pNtkGoldLocal = Abc_NtkDup(pNtkGold);
             tDupEnd = Sasimi_WallTimeSec();
 
             if (pNtkLocal == NULL || pNtkGoldLocal == NULL) {
-                printf("SASIMI-Parallel: worker=%d pid=%d range=[%d,%d) targets=%d status=dup-fail\n",
-                       i, (int)getpid(), iBeg, iEnd, iEnd - iBeg);
-                if (pNtkLocal) Abc_NtkDelete(pNtkLocal);
-                if (pNtkGoldLocal) Abc_NtkDelete(pNtkGoldLocal);
+                printf("SASIMI-Parallel: worker=%2d pid=%7d range=[%5d,%5d) targets=%5d raw=%5d "
+                       "status=%-10s core=%7.3f other=%7.3f total=%7.3f "
+                       "dup=%7.3f chunk=%7.3f write=%7.3f cleanup=%7.3f\n",
+                       i, (int)getpid(), iBeg, iEnd, nAssigned, 0, "dup-fail", 0.0, 0.0,
+                       (Sasimi_WallTimeSec() - tChildBeg), (tDupEnd - tDupBeg), 0.0, 0.0, 0.0);
+                if (pNtkLocal)
+                    Abc_NtkDelete(pNtkLocal);
+                if (pNtkGoldLocal)
+                    Abc_NtkDelete(pNtkGoldLocal);
+                fflush(stdout);
                 _exit(2);
             }
 
@@ -60948,8 +61713,8 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Parallel(Abc_Ntk_t *pNtk, Abc_Ntk_
             nChunkTargets = Vec_PtrSize(vChunk);
 
             tCoreBeg = Sasimi_WallTimeSec();
-            vCandsLocal = Abc_NtkSasimiFindCandidates_Core(
-                pNtkLocal, pNtkGoldLocal, pParams, vChunk, nTargets);
+            vCandsLocal = Abc_NtkSasimiFindCandidates_Core(pNtkLocal, pNtkGoldLocal, pParams,
+                                                           vChunk, nTargets);
             tCoreEnd = Sasimi_WallTimeSec();
 
             nRawCands = Vec_PtrSize(vCandsLocal);
@@ -60966,21 +61731,17 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Parallel(Abc_Ntk_t *pNtk, Abc_Ntk_
             tCleanupEnd = Sasimi_WallTimeSec();
 
             tTotal = tCleanupEnd - tChildBeg;
-            tCore  = tCoreEnd - tCoreBeg;
+            tCore = tCoreEnd - tCoreBeg;
             tOther = tTotal - tCore;
             if (tOther < 0)
                 tOther = 0;
 
-            printf("SASIMI-Parallel: worker=%d pid=%d range=[%d,%d) targets=%d raw=%d status=%s "
-                   "core=%.3f other=%.3f total=%.3f "
-                   "dup=%.3f chunk=%.3f write=%.3f cleanup=%.3f\n",
+            printf("SASIMI-Parallel: worker=%2d pid=%7d range=[%5d,%5d) targets=%5d raw=%5d "
+                   "status=%-10s core=%7.3f other=%7.3f total=%7.3f "
+                   "dup=%7.3f chunk=%7.3f write=%7.3f cleanup=%7.3f\n",
                    i, (int)getpid(), iBeg, iEnd, nChunkTargets, nRawCands,
-                   fOk ? "ok" : "write-fail",
-                   tCore, tOther, tTotal,
-                   (tDupEnd - tDupBeg),
-                   (tChunkEnd - tChunkBeg),
-                   (tWriteEnd - tWriteBeg),
-                   (tCleanupEnd - tCleanupBeg));
+                   fOk ? "ok" : "write-fail", tCore, tOther, tTotal, (tDupEnd - tDupBeg),
+                   (tChunkEnd - tChunkBeg), (tWriteEnd - tWriteBeg), (tCleanupEnd - tCleanupBeg));
 
             fflush(stdout);
             _exit(fOk ? 0 : 3);
@@ -60989,14 +61750,17 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Parallel(Abc_Ntk_t *pNtk, Abc_Ntk_
         pPids[i] = pid;
         nFinished++;
 
-        printf("SASIMI-Parallel: launch worker=%d pid=%d range=[%d,%d) targets=%d temp=%s\n",
-               i, (int)pid, iBeg, iEnd, iEnd - iBeg, ppTempFiles[i]);
+        printf("SASIMI-Parallel: launch worker=%2d pid=%7d range=[%5d,%5d) targets=%5d temp=%s\n",
+               i, (int)pid, iBeg, iEnd, nAssigned, ppTempFiles[i]);
     }
 
     vAllCands = Vec_PtrAlloc(1024);
 
     for (i = 0; i < nFinished; i++) {
         int status = 0;
+        int iBeg = (int)(((long long)i * nTargets) / nWorkers);
+        int iEnd = (int)(((long long)(i + 1) * nTargets) / nWorkers);
+        int nAssigned = iEnd - iBeg;
         double tJoinBeg, tJoinEnd;
 
         if (pPids[i] <= 0)
@@ -61005,8 +61769,9 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Parallel(Abc_Ntk_t *pNtk, Abc_Ntk_
         tJoinBeg = Sasimi_WallTimeSec();
         if (waitpid(pPids[i], &status, 0) < 0) {
             tJoinEnd = Sasimi_WallTimeSec();
-            printf("SASIMI-Parallel: join worker=%d pid=%d status=waitpid-fail wait=%.3f\n",
-                   i, (int)pPids[i], tJoinEnd - tJoinBeg);
+            printf("SASIMI-Parallel: join   worker=%2d pid=%7d range=[%5d,%5d) targets=%5d "
+                   "status=%-10s loaded=%5d wait=%7.3f\n",
+                   i, (int)pPids[i], iBeg, iEnd, nAssigned, "waitpid-fail", 0, tJoinEnd - tJoinBeg);
             continue;
         }
         tJoinEnd = Sasimi_WallTimeSec();
@@ -61017,32 +61782,35 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Parallel(Abc_Ntk_t *pNtk, Abc_Ntk_
             int k;
             int nLoaded = Vec_PtrSize(vPart);
 
-            Vec_PtrForEachEntry(Sasimi_Cand_t *, vPart, pCand, k)
-                Vec_PtrPush(vAllCands, pCand);
+            Vec_PtrForEachEntry(Sasimi_Cand_t *, vPart, pCand, k) Vec_PtrPush(vAllCands, pCand);
             Vec_PtrFree(vPart);
 
-            printf("SASIMI-Parallel: join worker=%d pid=%d status=ok loaded=%d wait=%.3f\n",
-                   i, (int)pPids[i], nLoaded, tJoinEnd - tJoinBeg);
-        }
-        else if (WIFEXITED(status)) {
-            printf("SASIMI-Parallel: join worker=%d pid=%d status=exit-%d wait=%.3f\n",
-                   i, (int)pPids[i], WEXITSTATUS(status), tJoinEnd - tJoinBeg);
-        }
-        else if (WIFSIGNALED(status)) {
-            printf("SASIMI-Parallel: join worker=%d pid=%d status=signal-%d wait=%.3f\n",
-                   i, (int)pPids[i], WTERMSIG(status), tJoinEnd - tJoinBeg);
-        }
-        else {
-            printf("SASIMI-Parallel: join worker=%d pid=%d status=abnormal wait=%.3f\n",
-                   i, (int)pPids[i], tJoinEnd - tJoinBeg);
+            printf("SASIMI-Parallel: join   worker=%2d pid=%7d range=[%5d,%5d) targets=%5d "
+                   "status=%-10s loaded=%5d wait=%7.3f\n",
+                   i, (int)pPids[i], iBeg, iEnd, nAssigned, "ok", nLoaded, tJoinEnd - tJoinBeg);
+        } else if (WIFEXITED(status)) {
+            char Buffer[64];
+            snprintf(Buffer, sizeof(Buffer), "exit-%d", WEXITSTATUS(status));
+            printf("SASIMI-Parallel: join   worker=%2d pid=%7d range=[%5d,%5d) targets=%5d "
+                   "status=%-10s loaded=%5d wait=%7.3f\n",
+                   i, (int)pPids[i], iBeg, iEnd, nAssigned, Buffer, 0, tJoinEnd - tJoinBeg);
+        } else if (WIFSIGNALED(status)) {
+            char Buffer[64];
+            snprintf(Buffer, sizeof(Buffer), "signal-%d", WTERMSIG(status));
+            printf("SASIMI-Parallel: join   worker=%2d pid=%7d range=[%5d,%5d) targets=%5d "
+                   "status=%-10s loaded=%5d wait=%7.3f\n",
+                   i, (int)pPids[i], iBeg, iEnd, nAssigned, Buffer, 0, tJoinEnd - tJoinBeg);
+        } else {
+            printf("SASIMI-Parallel: join   worker=%2d pid=%7d range=[%5d,%5d) targets=%5d "
+                   "status=%-10s loaded=%5d wait=%7.3f\n",
+                   i, (int)pPids[i], iBeg, iEnd, nAssigned, "abnormal", 0, tJoinEnd - tJoinBeg);
         }
     }
 
     printf("SASIMI-Parallel: collected_raw=%d before_sort\n", Vec_PtrSize(vAllCands));
 
     if (Vec_PtrSize(vAllCands) > 0) {
-        qsort(Vec_PtrArray(vAllCands), Vec_PtrSize(vAllCands),
-              sizeof(void *), Sasimi_CompareCand);
+        qsort(Vec_PtrArray(vAllCands), Vec_PtrSize(vAllCands), sizeof(void *), Sasimi_CompareCand);
     }
 
     printf("SASIMI-Parallel: final_candidate_count=%d\n", Vec_PtrSize(vAllCands));
@@ -61060,6 +61828,248 @@ static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Parallel(Abc_Ntk_t *pNtk, Abc_Ntk_
 
     return vAllCands;
 }
+
+static Vec_Ptr_t *Abc_NtkSasimiFindCandidates_Parallel_Dynamic(Abc_Ntk_t *pNtk, Abc_Ntk_t *pNtkGold,
+                                                               Sasimi_Params_t *pParams,
+                                                               int nProcs) {
+    Vec_Ptr_t *vAllTargNames = NULL;
+    Vec_Ptr_t *vAllCands = NULL;
+    pid_t *pPids = NULL;
+    char **ppTempFiles = NULL;
+    Sasimi_SharedSched_t *pSched = NULL;
+    int nTargets, nWorkers, i;
+    int nFinished = 0;
+    int nChunkSize = 256;
+
+    if (nProcs <= 1) {
+        printf("SASIMI-Parallel-Dyn: nProcs=%d, fallback to single process.\n", nProcs);
+        return Abc_NtkSasimiFindCandidates_Core(pNtk, pNtkGold, pParams, NULL, 0);
+    }
+
+    vAllTargNames = Sasimi_CollectUniqueTargPoNames(pNtk);
+    nTargets = Vec_PtrSize(vAllTargNames);
+
+    printf("SASIMI-Parallel-Dyn: requested_procs=%d discovered_targets=%d\n", nProcs, nTargets);
+
+    if (nTargets == 0) {
+        printf("SASIMI-Parallel-Dyn: no valid targets found, return empty candidate set.\n");
+        Sasimi_FreeNameVec(vAllTargNames);
+        return Vec_PtrAlloc(0);
+    }
+
+    nWorkers = nProcs;
+    if (nWorkers > nTargets)
+        nWorkers = nTargets;
+
+    if (nWorkers <= 1) {
+        printf("SASIMI-Parallel-Dyn: effective_workers=%d, fallback to single process.\n",
+               nWorkers);
+        Sasimi_FreeNameVec(vAllTargNames);
+        return Abc_NtkSasimiFindCandidates_Core(pNtk, pNtkGold, pParams, NULL, 0);
+    }
+
+    pSched = Sasimi_SharedSchedStart(nTargets, nChunkSize);
+    if (pSched == NULL) {
+        printf("SASIMI-Parallel-Dyn: failed to create shared scheduler, fallback to single "
+               "process.\n");
+        Sasimi_FreeNameVec(vAllTargNames);
+        return Abc_NtkSasimiFindCandidates_Core(pNtk, pNtkGold, pParams, NULL, 0);
+    }
+
+    printf("SASIMI-Parallel-Dyn: launching workers=%d targets=%d chunk=%d\n", nWorkers, nTargets,
+           nChunkSize);
+
+    pPids = ABC_ALLOC(pid_t, nWorkers);
+    ppTempFiles = ABC_ALLOC(char *, nWorkers);
+    memset(pPids, 0, sizeof(pid_t) * nWorkers);
+    memset(ppTempFiles, 0, sizeof(char *) * nWorkers);
+
+    for (i = 0; i < nWorkers; i++) {
+        int fd;
+        char Template[1024];
+
+        snprintf(Template, sizeof(Template), "/tmp/sasimi_cands_dyn_%d_%d_XXXXXX", (int)getpid(),
+                 i);
+
+        fd = mkstemp(Template);
+        if (fd < 0) {
+            int j;
+            printf("SASIMI-Parallel-Dyn: mkstemp() failed for worker=%d, fallback.\n", i);
+            for (j = 0; j < nWorkers; j++) {
+                if (ppTempFiles[j]) {
+                    unlink(ppTempFiles[j]);
+                    ABC_FREE(ppTempFiles[j]);
+                }
+            }
+            ABC_FREE(ppTempFiles);
+            ABC_FREE(pPids);
+            Sasimi_SharedSchedStop(pSched);
+            Sasimi_FreeNameVec(vAllTargNames);
+            return Abc_NtkSasimiFindCandidates_Core(pNtk, pNtkGold, pParams, NULL, 0);
+        }
+        close(fd);
+        ppTempFiles[i] = Extra_UtilStrsav(Template);
+    }
+
+    for (i = 0; i < nWorkers; i++) {
+        pid_t pid;
+
+        fflush(NULL);
+        pid = fork();
+
+        if (pid < 0) {
+            printf("SASIMI-Parallel-Dyn: launch worker=%2d pid=%7d status=%-10s\n", i, -1,
+                   "fork-fail");
+            break;
+        }
+
+        if (pid == 0) {
+            Abc_Ntk_t *pNtkLocal = NULL;
+            Abc_Ntk_t *pNtkGoldLocal = NULL;
+            Vec_Ptr_t *vCandsLocal = NULL;
+            ABC_INT64_T nScannedPairs = 0;
+
+            int fOk = 0;
+            int nRawCands = 0;
+
+            double tChildBeg, tDupBeg, tDupEnd;
+            double tCoreBeg, tCoreEnd, tWriteBeg, tWriteEnd, tCleanupBeg, tCleanupEnd;
+            double tTotal, tCore, tOther;
+
+            tChildBeg = Sasimi_WallTimeSec();
+
+            tDupBeg = Sasimi_WallTimeSec();
+            pNtkLocal = Abc_NtkDup(pNtk);
+            pNtkGoldLocal = Abc_NtkDup(pNtkGold);
+            tDupEnd = Sasimi_WallTimeSec();
+
+            if (pNtkLocal == NULL || pNtkGoldLocal == NULL) {
+                printf(
+                    "SASIMI-Parallel-Dyn: worker=%2d pid=%7d status=%-10s total=%7.3f dup=%7.3f\n",
+                    i, (int)getpid(), "dup-fail", (Sasimi_WallTimeSec() - tChildBeg),
+                    (tDupEnd - tDupBeg));
+                if (pNtkLocal)
+                    Abc_NtkDelete(pNtkLocal);
+                if (pNtkGoldLocal)
+                    Abc_NtkDelete(pNtkGoldLocal);
+                fflush(stdout);
+                _exit(2);
+            }
+
+            tCoreBeg = Sasimi_WallTimeSec();
+            vCandsLocal = Abc_NtkSasimiFindCandidates_Core_Dynamic(pNtkLocal, pNtkGoldLocal,
+                                                                   pParams, vAllTargNames, pSched,
+                                                                   nTargets, i, &nScannedPairs);
+            tCoreEnd = Sasimi_WallTimeSec();
+
+            nRawCands = Vec_PtrSize(vCandsLocal);
+
+            tWriteBeg = Sasimi_WallTimeSec();
+            fOk = Sasimi_WriteCandVecToFile(ppTempFiles[i], pNtkLocal, vCandsLocal);
+            tWriteEnd = Sasimi_WallTimeSec();
+
+            tCleanupBeg = Sasimi_WallTimeSec();
+            Sasimi_FreeCandVec(vCandsLocal);
+            Abc_NtkDelete(pNtkLocal);
+            Abc_NtkDelete(pNtkGoldLocal);
+            tCleanupEnd = Sasimi_WallTimeSec();
+
+            tTotal = tCleanupEnd - tChildBeg;
+            tCore = tCoreEnd - tCoreBeg;
+            tOther = tTotal - tCore;
+            if (tOther < 0)
+                tOther = 0;
+
+            printf("SASIMI-Parallel-Dyn: worker=%2d pid=%7d scanned=%9lld raw=%5d status=%-10s "
+                   "core=%7.3f other=%7.3f total=%7.3f dup=%7.3f write=%7.3f cleanup=%7.3f\n",
+                   i, (int)getpid(), (long long)nScannedPairs, nRawCands, fOk ? "ok" : "write-fail",
+                   tCore, tOther, tTotal, (tDupEnd - tDupBeg), (tWriteEnd - tWriteBeg),
+                   (tCleanupEnd - tCleanupBeg));
+
+            fflush(stdout);
+            _exit(fOk ? 0 : 3);
+        }
+
+        pPids[i] = pid;
+        nFinished++;
+
+        // printf("SASIMI-Parallel-Dyn: launch worker=%2d pid=%7d temp=%s\n", i, (int)pid,
+        //    ppTempFiles[i]);
+    }
+
+    vAllCands = Vec_PtrAlloc(1024);
+
+    for (i = 0; i < nFinished; i++) {
+        int status = 0;
+        double tJoinBeg, tJoinEnd;
+
+        if (pPids[i] <= 0)
+            continue;
+
+        tJoinBeg = Sasimi_WallTimeSec();
+        if (waitpid(pPids[i], &status, 0) < 0) {
+            tJoinEnd = Sasimi_WallTimeSec();
+            printf(
+                "SASIMI-Parallel-Dyn: join worker=%2d pid=%7d status=%-10s loaded=%5d wait=%7.3f\n",
+                i, (int)pPids[i], "waitpid-fail", 0, tJoinEnd - tJoinBeg);
+            continue;
+        }
+        tJoinEnd = Sasimi_WallTimeSec();
+
+        if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+            Vec_Ptr_t *vPart = Sasimi_ReadCandVecFromFile(ppTempFiles[i], pNtk);
+            Sasimi_Cand_t *pCand;
+            int k;
+            int nLoaded = Vec_PtrSize(vPart);
+
+            Vec_PtrForEachEntry(Sasimi_Cand_t *, vPart, pCand, k) Vec_PtrPush(vAllCands, pCand);
+            Vec_PtrFree(vPart);
+
+            printf(
+                "SASIMI-Parallel-Dyn: join worker=%2d pid=%7d status=%-10s loaded=%5d wait=%7.3f\n",
+                i, (int)pPids[i], "ok", nLoaded, tJoinEnd - tJoinBeg);
+        } else if (WIFEXITED(status)) {
+            char Buffer[64];
+            snprintf(Buffer, sizeof(Buffer), "exit-%d", WEXITSTATUS(status));
+            printf(
+                "SASIMI-Parallel-Dyn: join worker=%2d pid=%7d status=%-10s loaded=%5d wait=%7.3f\n",
+                i, (int)pPids[i], Buffer, 0, tJoinEnd - tJoinBeg);
+        } else if (WIFSIGNALED(status)) {
+            char Buffer[64];
+            snprintf(Buffer, sizeof(Buffer), "signal-%d", WTERMSIG(status));
+            printf(
+                "SASIMI-Parallel-Dyn: join worker=%2d pid=%7d status=%-10s loaded=%5d wait=%7.3f\n",
+                i, (int)pPids[i], Buffer, 0, tJoinEnd - tJoinBeg);
+        } else {
+            printf(
+                "SASIMI-Parallel-Dyn: join worker=%2d pid=%7d status=%-10s loaded=%5d wait=%7.3f\n",
+                i, (int)pPids[i], "abnormal", 0, tJoinEnd - tJoinBeg);
+        }
+    }
+
+    printf("SASIMI-Parallel-Dyn: collected_raw=%d before_sort\n", Vec_PtrSize(vAllCands));
+
+    if (Vec_PtrSize(vAllCands) > 0) {
+        qsort(Vec_PtrArray(vAllCands), Vec_PtrSize(vAllCands), sizeof(void *), Sasimi_CompareCand);
+    }
+
+    printf("SASIMI-Parallel-Dyn: final_candidate_count=%d\n", Vec_PtrSize(vAllCands));
+
+    for (i = 0; i < nWorkers; i++) {
+        if (ppTempFiles[i]) {
+            unlink(ppTempFiles[i]);
+            ABC_FREE(ppTempFiles[i]);
+        }
+    }
+
+    ABC_FREE(ppTempFiles);
+    ABC_FREE(pPids);
+    Sasimi_SharedSchedStop(pSched);
+    Sasimi_FreeNameVec(vAllTargNames);
+
+    return vAllCands;
+}
+
 // ---------------------------------------------------------------------------
 // - Just for debug
 // ---------------------------------------------------------------------------
@@ -61429,20 +62439,23 @@ static inline int Sasimi_IsPseudoTargetDead(Abc_Obj_t *pPoTargLAC) {
     return !Abc_ObjFanin0(pPoTargLAC)->fMarkA;
 }
 
-static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec_Ptr_t *vCands,
-                                  Sasimi_Params_t *pParams, char *pFileNameOut,
+static int Sasimi_VerifyAndExport(Abc_Frame_t *pAbc, Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold,
+                                  Vec_Ptr_t *vCands, Sasimi_Params_t *pParams, char *pFileNameOut,
                                   char *pFileNameFinal, char *pFileNamePat, int fVerbose) {
+    extern int Abc_NtkMiterSatCmsat(Abc_Ntk_t * pNtk, ABC_INT64_T nConfLimit, ABC_INT64_T nInsLimit,
+                                    int fVerbose, int *pModel, int *piVars, int nThreads);
     FILE *pFile = fopen(pFileNameOut, "w");
-    abctime clk;
+    double clkSolver, clkTotal;
     if (pFile == NULL) {
         Abc_Print(-1, "Error: Cannot open output file %s.\n", pFileNameOut);
-        return 0;
+        assert(false);
+        return Sasimi_MarkValidLogic(pNtkInput);
     }
-
     int nValidSatCands = 0;
     int nBlackListCands = 0;
     int nLocalPatCount = 0;
     st__table *tUniquePatterns = NULL;
+
     if (pFileNamePat)
         tUniquePatterns = st__init_table(strcmp, st__strhash);
 
@@ -61474,7 +62487,6 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
         }
     }
 
-    // 初始时先标记一次“真实有效逻辑”
     int counter = Sasimi_MarkValidLogic(pNtkLAC);
     int min_num_valid = counter;
     // 获取一下pNtkLAC中makeA不等于1的节点
@@ -61501,26 +62513,27 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
     int i;
 
     Vec_PtrForEachEntry(Sasimi_Cand_t *, vCands, pCand, i) {
+        clkTotal = Sasimi_WallTimeSec();
         Abc_Obj_t *pPoTargLAC, *pPoSubLAC;
         Abc_Obj_t *pDriverOld, *pDriverOldReg, *pDriverNew;
         Abc_Obj_t *pFanout;
         int k;
 
-        if (i >= pParams->nTopK && nValidSatCands > 0 || i >= 1 * pParams->nTopK) {
+        if (!pParams->is_const_lac && (i >= pParams->nTopK && nValidSatCands >= pParams->minAcc))
             break;
-        }
 
         // 依赖 pNtkInput 上原始对象的 pCopy 指向当前 pNtkLAC
-        pPoTargLAC = (Abc_Obj_t *) Abc_NtkObj(pNtkInput, pCand->TargPoId)->pCopy;
-        pPoSubLAC = (Abc_Obj_t *) Abc_NtkObj(pNtkInput, pCand->SubPoId)->pCopy;
+        pPoTargLAC = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->TargPoId)->pCopy;
+        pPoSubLAC = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->SubPoId)->pCopy;
         Abc_Obj_t *pTargDrv = Abc_ObjFanin0(Abc_NtkObj(pNtkInput, pCand->TargPoId));
         Abc_Obj_t *pSubDrv = Abc_ObjFanin0(Abc_NtkObj(pNtkInput, pCand->SubPoId));
 
         if (!pPoTargLAC || !pPoSubLAC) {
             if (fVerbose) {
                 printf("  [Skip] Candidate %d failed because pCopy mapping is NULL (targetCopy=%p, "
-                       "subCopy=%p).\n",
-                       i, (void *)pPoTargLAC, (void *)pPoSubLAC);
+                       "subCopy=%p). [%7.2f ms]\n",
+                       i, (void *)pPoTargLAC, (void *)pPoSubLAC,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
             }
             continue;
         }
@@ -61540,8 +62553,10 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
         // continue case1 : target 已被成功替换过
         if (Vec_BitEntry(vReplaced, pCand->TargPoId)) {
             if (fVerbose) {
-                printf("  [Skip] Candidate %d target %d<%s> has already been replaced before.\n", i,
-                       pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)));
+                printf("  [Skip] Candidate %d target %d<%s> has already been replaced before. "
+                       "[%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
             }
             continue;
         }
@@ -61549,15 +62564,17 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
         // continue case2 : target/substitute 本体相同
         if (Abc_ObjId(pTargDrv) == Abc_ObjId(pSubDrv) && pCand->Type == 0) {
             if (fVerbose)
-                printf("  [Skip] Candidate %d has identical target/substitute.\n", i);
+                printf("  [Skip] Candidate %d has identical target/substitute. [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
             continue;
         }
 
         // continue case3 : pTarg dead 检测
         if (Sasimi_IsPseudoTargetDead(pPoTargLAC)) {
             if (fVerbose) {
-                printf("  [Skip] Candidate %d target %d<%s> is dead in current LAC.\n", i,
-                       pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)));
+                printf("  [Skip] Candidate %d target %d<%s> is dead in current LAC. [%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
             }
             continue;
         }
@@ -61569,10 +62586,12 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
         // continue case4 : literal 级 no-op 过滤
         if (Sasimi_IsSameLit(pDriverOld, pDriverNew)) {
             if (fVerbose) {
-                printf("  [Skip] Candidate %d is a no-op replacement (%d<%s> <- %d<%s>, %s).\n", i,
-                        pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)), 
-                        pCand->SubPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->SubPoId)), 
-                        pCand->Type == 0 ? "BUF" : "INV");
+                printf("  [Skip] Candidate %d is a no-op replacement (%d<%s> <- %d<%s>, %s). "
+                       "[%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       pCand->SubPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->SubPoId)),
+                       pCand->Type == 0 ? "BUF" : "INV",
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
             }
             continue;
         }
@@ -61592,7 +62611,8 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
         }
         if (Vec_PtrSize(vModifiedFanouts) == 0) {
             if (fVerbose)
-                printf("  [Skip] Candidate %d has no fanout site to patch.\n", i);
+                printf("  [Skip] Candidate %d has no fanout site to patch. [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
             continue;
         }
 
@@ -61603,7 +62623,8 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
         // continue case5 : 检查是否形成环
         if (!Abc_NtkIsAcyclic(pNtkLAC)) {
             if (fVerbose)
-                printf("  [Skip] Candidate %d created a cycle (Rolling back).\n", i);
+                printf("  [Skip] Candidate %d created a cycle (Rolling back). [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
             Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
                 Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k),
                                     Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
@@ -61615,8 +62636,9 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
         counter = Sasimi_MarkValidLogic(pNtkLAC);
         if (min_num_valid < counter) {
             if (fVerbose)
-                printf("  [Skip] Candidate %d leads no area improve, %d <= %d (Rolling back).\n", i,
-                       min_num_valid, counter);
+                printf("  [Skip] Candidate %d leads no area improve, %d <= %d (Rolling back). "
+                       "[%7.2f ms]\n",
+                       i, min_num_valid, counter, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
             Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
                 Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k),
                                     Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
@@ -61636,9 +62658,10 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
             uint64_t SigSub = Sasimi_SigManGetObjSig(pSigMan, pSubDriverReg);
             if (Sasimi_BlacklistHas(pBlacklist, SigTarg, SigSub, pCand->Type)) {
                 if (fVerbose) {
-                    printf(
-                        "  [Skip] Candidate %d hit blacklist <SigTarg,SigSub,%s>. Rolling back.\n",
-                        i, pCand->Type == 0 ? "BUF" : "INV");
+                    printf("  [Skip] Candidate %d hit blacklist <SigTarg,SigSub,%s>. Rolling back. "
+                           "[%7.2f ms]\n",
+                           i, pCand->Type == 0 ? "BUF" : "INV",
+                           1000.0 * (Sasimi_WallTimeSec() - clkTotal));
                 }
                 Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
                     Abc_ObjPatchFaninId(
@@ -61658,8 +62681,8 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
             if (Sasimi_FailsOnLocalPatterns(pLocalPatDb, pParams, fVerbose, i)) {
                 if (fVerbose) {
                     printf("  [Skip] Candidate %d rejected by local counterexample patterns. "
-                           "Rolling back.\n",
-                           i);
+                           "Rolling back. [%7.2f ms]\n",
+                           i, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
                 }
                 Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
                     Abc_ObjPatchFaninId(
@@ -61686,10 +62709,24 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
             }
             assert(pMiter != NULL);
 
-            clk = Abc_Clock();
-            satResult =
-                Abc_NtkMiterSat(pMiter, (ABC_INT64_T)5000000, (ABC_INT64_T)50000000, 0, NULL, NULL);
-            clk = Abc_Clock() - clk;
+            clkSolver = Sasimi_WallTimeSec();
+            if (pParams->fUseCmsat) {
+                int nPis = Abc_NtkPiNum(pMiter);
+                /* 为 CMSAT 的 PI model 分配空间，并挂到 pMiter->pModel 上，
+                   这样后续代码仍可直接读取 pMiter->pModel[pPi->iTemp] */
+                if (pMiter->pModel)
+                    ABC_FREE(pMiter->pModel);
+                pMiter->pModel = ABC_ALLOC(int, nPis);
+                memset(pMiter->pModel, 0, sizeof(int) * nPis);
+                satResult =
+                    Abc_NtkMiterSatCmsat(pMiter, (ABC_INT64_T)5000000, (ABC_INT64_T)50000000, 0,
+                                         pMiter->pModel, NULL, pParams->nCmsatThreads);
+            } else {
+                satResult = Abc_NtkMiterSat(pMiter, (ABC_INT64_T)5000000, (ABC_INT64_T)50000000, 0,
+                                            NULL, NULL);
+            }
+
+            clkSolver = Sasimi_WallTimeSec() - clkSolver;
 
             if (satResult == 1) {
                 char *pOldName = Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId));
@@ -61718,13 +62755,14 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
                     else if (pNewName && strncmp(pNewName, "fc", 2) == 0)
                         pColor = "\033[35m";
 
-                    printf("%s  [Accept] Candidate %d (%d<%s> <- %d<%s>, %s, Gain: %d, rGain: %d, "
-                           "fCost: %d, Error: %d) applied, RealConeNodes = %d. Time consumed: "
-                           "%7.2f ms%s\n",
-                           pColor, i, pCand->TargPoId, pOldName, pCand->SubPoId,
-                           pNewName, pCand->Type == 0 ? "BUF" : "INV", pCand->Gain, pCand->rGain,
-                           pCand->fCost, pCand->ErrorVal, min_num_valid,
-                           (float)clk * 1000.0 / (float)(CLOCKS_PER_SEC), pReset);
+                    printf(
+                        "%s  [Accept] Candidate %d (%d<%s> <- %d<%s>, %s, Gain: %d, rGain: %d, "
+                        "fCost: %d, Error: %d) applied, RealConeNodes = %d. Solver Time consumed: "
+                        "%7.2f ms. [%7.2f ms]%s\n",
+                        pColor, i, pCand->TargPoId, pOldName, pCand->SubPoId, pNewName,
+                        pCand->Type == 0 ? "BUF" : "INV", pCand->Gain, pCand->rGain, pCand->fCost,
+                        pCand->ErrorVal, min_num_valid, clkSolver * 1000.0,
+                        1000.0 * (Sasimi_WallTimeSec() - clkTotal), pReset);
                 }
             } else {
                 if (satResult == 0 && tUniquePatterns) {
@@ -61766,17 +62804,20 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
 
                         if (fVerbose) {
                             printf("\033[33m  [Reject] Candidate %d failed SAT check with new "
-                                   "counter-example pattern. Rolling back. Time consumed: %7.2f "
-                                   "ms\033[0m\n",
-                                   i, (float)clk * 1000.0 / (float)(CLOCKS_PER_SEC));
+                                   "counter-example pattern. Rolling back. Solver Time consumed: "
+                                   "%7.2f "
+                                   "ms. [%7.2f ms]\033[0m\n",
+                                   i, clkSolver * 1000.0,
+                                   1000.0 * (Sasimi_WallTimeSec() - clkTotal));
                         }
                     } else {
                         ABC_FREE(pPatternStr);
                         if (fVerbose) {
                             printf("\033[33m  [Reject] Candidate %d failed SAT check with "
-                                   "redundant counter-example pattern. Rolling back. Time "
-                                   "consumed: %7.2f ms\033[0m\n",
-                                   i, (float)clk * 1000.0 / (float)(CLOCKS_PER_SEC));
+                                   "redundant counter-example pattern. Rolling back. Solver Time "
+                                   "consumed: %7.2f ms. [%7.2f ms]\033[0m\n",
+                                   i, clkSolver * 1000.0,
+                                   1000.0 * (Sasimi_WallTimeSec() - clkTotal));
                         }
                     }
                 } else {
@@ -61790,8 +62831,10 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
 
                     if (fVerbose) {
                         printf("\033[31m  [Reject] Candidate %d SAT solver timeout (satResult = "
-                               "%d). Rolling back. Time consumed: %7.2f ms\033[0m\n",
-                               i, satResult, (float)clk * 1000.0 / (float)(CLOCKS_PER_SEC));
+                               "%d). Rolling back. Solver Time consumed: %7.2f ms. [%7.2f "
+                               "ms]\033[0m\n",
+                               i, satResult, clkSolver * 1000.0,
+                               1000.0 * (Sasimi_WallTimeSec() - clkTotal));
                     }
                 }
 
@@ -61809,6 +62852,21 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
         }
     }
 
+    // 删除psedo-po
+    Abc_NtkRemoveTempPos(pNtkLAC);
+    // =======================================================================
+    // 对 pNtkLAC 执行 post 优化
+    // =======================================================================
+    if (pParams->post_opt_mode != NULL) {
+        if (fVerbose)
+            printf("Performing post-LAC optimizations with command \"%s\"...\n", pParams->post_opt_mode);
+        pAbc->pNtkCur = pNtkLAC;
+        Abc_CommandExecute(pAbc, pParams->post_opt_mode);
+        pNtkLAC = pAbc->pNtkCur;
+        pAbc->pNtkCur = NULL;
+        min_num_valid = Sasimi_MarkValidLogic(pNtkLAC);
+    }
+
     if (pFileNameFinal) {
         if (fVerbose)
             printf("Dumping final LAC netlist to %s...\n", pFileNameFinal);
@@ -61816,7 +62874,6 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
         Abc_NtkCleanMarkB(pNtkLAC);
         Abc_NtkCleanMarkA(pNtkGold);
         Abc_NtkCleanMarkB(pNtkGold);
-        Abc_NtkRemoveTempPos(pNtkLAC);
         Abc_Ntk_t *pNtktemp = Abc_NtkStrash(pNtkLAC, 1, 0, 0);
         Io_Write(pNtktemp, pFileNameFinal, IO_FILE_EQN);
         Abc_NtkDelete(pNtktemp);
@@ -61848,11 +62905,3213 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
     if (fUseBlacklist && pBlacklist)
         Sasimi_BlacklistAppendNewToFile(pBlacklist);
 
+    printf("Final Valid Candidates (SAT Verified): %d / %d  (blacklist_prefiltered=%d, "
+           "local_patterns=%d)\n",
+           nValidSatCands, Vec_PtrSize(vCands), nBlackListCands,
+           pLocalPatDb ? Vec_PtrSize(pLocalPatDb->vPats) : 0);
+
+    Vec_BitFree(vReplaced);
+    Vec_PtrFree(vModifiedFanouts);
+    Vec_IntFree(vModifiedFaninId);
+
+    if (pSigMan)
+        Sasimi_SigManStop(pSigMan);
+    if (pBlacklist)
+        Sasimi_BlacklistStop(pBlacklist);
+    if (pLocalPatDb)
+        Sasimi_LocalPatDbStop(pLocalPatDb);
+
+    Abc_NtkDelete(pNtkLAC);
+    fclose(pFile);
+
+    return min_num_valid;
+}
+
+static int Sasimi_VerifyAndExport_noFileWrite(Abc_Frame_t *pAbc, Abc_Ntk_t *pNtkInput,
+                                              Abc_Ntk_t *pNtkGold, Vec_Ptr_t *vCands,
+                                              Sasimi_Params_t *pParams, char *pFileNameOut,
+                                              char *pFileNameFinal, char *pFileNamePat,
+                                              int fVerbose, int fEnableFileIO) {
+    extern int Abc_NtkMiterSatCmsat(Abc_Ntk_t * pNtk, ABC_INT64_T nConfLimit, ABC_INT64_T nInsLimit,
+                                    int fVerbose, int *pModel, int *piVars, int nThreads);
+
+    FILE *pFile = NULL;
+    double clkSolver, clkTotal;
+    int nValidSatCands = 0;
+    int nBlackListCands = 0;
+    st__table *tUniquePatterns = NULL;
+
+    /* 仅在启用文件输出时打开 LAC 记录文件 */
+    if (fEnableFileIO) {
+        pFile = fopen(pFileNameOut, "w");
+        if (pFile == NULL) {
+            Abc_Print(-1, "Error: Cannot open output file %s.\n", pFileNameOut);
+            assert(false);
+            return Sasimi_MarkValidLogic(pNtkInput);
+        }
+    }
+
+    /*
+     * 注意：
+     * tUniquePatterns 不只是为了写 pattern 文件，
+     * 还用于“同一轮 SAT 反例去重 + 插入 local pattern DB”。
+     * 所以只要可能用到 pLocalPatDb 或 pattern 文件，就要建表。
+     */
+    if (pFileNamePat)
+        tUniquePatterns = st__init_table(strcmp, st__strhash);
+
+    // 当前累积修改网络
+    Abc_Ntk_t *pNtkLAC = Abc_NtkStrash(pNtkInput, 1, 0, 0);
+
+    /* =========================
+     * Signature manager / blacklist manager / local pattern db
+     * ========================= */
+    Sasimi_SigMan_t *pSigMan = Sasimi_SigManStart(pNtkLAC);
+    Sasimi_Blacklist_t *pBlacklist = NULL;
+    Sasimi_LocalPatDb_t *pLocalPatDb = Sasimi_LocalPatDbStart(pNtkGold, pNtkLAC, pParams);
+    int fUseBlacklist = 0;
+
+    /*
+     * fEnableFileIO == 1:
+     *   允许 Sasimi_EnsureFileUsable()，必要时可创建 blacklist 文件
+     * fEnableFileIO == 0:
+     *   仅在 blacklist 文件已存在且可读时启用“读 + 预过滤”，绝不创建/追加文件
+     */
+    if (pParams && pParams->pBlacklistFile && pParams->pBlacklistFile[0] != '\0') {
+        int fBlacklistUsable = 0;
+
+        if (fEnableFileIO)
+            fBlacklistUsable = Sasimi_EnsureFileUsable(pParams->pBlacklistFile);
+        else
+            fBlacklistUsable = (access(pParams->pBlacklistFile, R_OK) == 0);
+
+        if (fBlacklistUsable) {
+            pBlacklist = Sasimi_BlacklistStart(pParams->pBlacklistFile);
+            Sasimi_BlacklistLoadFromFile(pBlacklist);
+            fUseBlacklist = 1;
+
+            if (fVerbose)
+                printf("Blacklist enabled: %s%s\n", pParams->pBlacklistFile,
+                       fEnableFileIO ? "" : " (read-only, no append)");
+
+            /* 先对 vCands 做一次基于 blacklist 的预过滤 */
+            if (pSigMan && vCands && Vec_PtrSize(vCands) > 0)
+                nBlackListCands = Sasimi_PrefilterCandsByBlacklist(pNtkInput, pSigMan, pBlacklist,
+                                                                   vCands, fVerbose);
+        } else {
+            if (fVerbose) {
+                if (fEnableFileIO)
+                    printf("Blacklist disabled because file does not exist: %s\n",
+                           pParams->pBlacklistFile);
+                else
+                    printf(
+                        "Blacklist disabled in read-only mode because file is not readable: %s\n",
+                        pParams->pBlacklistFile);
+            }
+        }
+    }
+
+    int counter = Sasimi_MarkValidLogic(pNtkLAC);
+    int min_num_valid = counter;
+
+    // 获取一下pNtkLAC中makeA不等于1的节点
+    int num_fake_node = 0;
+    for (int i = 0; i < Abc_NtkObjNumMax(pNtkLAC); i++) {
+        Abc_Obj_t *pObj = Abc_NtkObj(pNtkLAC, i);
+        if (pObj && Abc_ObjIsNode(pObj) && pObj->fMarkA == 0) {
+            num_fake_node++;
+        }
+    }
+
     if (fVerbose) {
-        printf("Final Valid Candidates (SAT Verified): %d / %d  (blacklist_prefiltered=%d, "
-               "local_patterns=%d)\n",
-               nValidSatCands, Vec_PtrSize(vCands), nBlackListCands,
-               pLocalPatDb ? Vec_PtrSize(pLocalPatDb->vPats) : 0);
+        printf("Initializing Incremental LAC Verification (AIG Mode)...\n");
+        printf("==================================================================================="
+               "=== Real/Fake cone node count: %d/%d\n",
+               min_num_valid, num_fake_node);
+    }
+
+    Vec_Ptr_t *vModifiedFanouts = Vec_PtrAlloc(100);
+    Vec_Int_t *vModifiedFaninId = Vec_IntAlloc(100);
+    Vec_Bit_t *vReplaced = Vec_BitStart(Abc_NtkObjNumMax(pNtkInput) + 1);
+
+    Sasimi_Cand_t *pCand;
+    int i;
+
+    Vec_PtrForEachEntry(Sasimi_Cand_t *, vCands, pCand, i) {
+        clkTotal = Sasimi_WallTimeSec();
+        Abc_Obj_t *pPoTargLAC, *pPoSubLAC;
+        Abc_Obj_t *pDriverOld, *pDriverOldReg, *pDriverNew;
+        Abc_Obj_t *pFanout;
+        int k;
+
+        if (!pParams->is_const_lac && (i >= pParams->nTopK && nValidSatCands >= pParams->minAcc))
+            break;
+
+        // 依赖 pNtkInput 上原始对象的 pCopy 指向当前 pNtkLAC
+        pPoTargLAC = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->TargPoId)->pCopy;
+        pPoSubLAC = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->SubPoId)->pCopy;
+        Abc_Obj_t *pTargDrv = Abc_ObjFanin0(Abc_NtkObj(pNtkInput, pCand->TargPoId));
+        Abc_Obj_t *pSubDrv = Abc_ObjFanin0(Abc_NtkObj(pNtkInput, pCand->SubPoId));
+
+        if (!pPoTargLAC || !pPoSubLAC) {
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d failed because pCopy mapping is NULL (targetCopy=%p, "
+                       "subCopy=%p). [%7.2f ms]\n",
+                       i, (void *)pPoTargLAC, (void *)pPoSubLAC,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            continue;
+        }
+
+        // 打印 LAC 基本信息（定宽对齐）
+        {
+            const char *pTargName = Abc_ObjName(pPoTargLAC);
+            const char *pSubName = Abc_ObjName(pPoSubLAC);
+            const char *pTypeName = (pCand->Type == 0) ? "BUF" : (pCand->Type == 1) ? "INV" : "UNK";
+            printf("[Cand %-4d targ=%-12s sub=%-12s type=%-3s gain=%-4d rgain=%-4d fcost=%-3d "
+                   "err=%-8d] ",
+                   i, pTargName, pSubName, pTypeName, pCand->Gain, pCand->rGain, pCand->fCost,
+                   pCand->ErrorVal);
+        }
+
+        // continue case1 : target 已被成功替换过
+        if (Vec_BitEntry(vReplaced, pCand->TargPoId)) {
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d target %d<%s> has already been replaced before. "
+                       "[%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            continue;
+        }
+
+        // continue case2 : target/substitute 本体相同
+        if (Abc_ObjId(pTargDrv) == Abc_ObjId(pSubDrv) && pCand->Type == 0) {
+            if (fVerbose)
+                printf("  [Skip] Candidate %d has identical target/substitute. [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            continue;
+        }
+
+        // continue case3 : pTarg dead 检测
+        if (Sasimi_IsPseudoTargetDead(pPoTargLAC)) {
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d target %d<%s> is dead in current LAC. [%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            continue;
+        }
+
+        pDriverOld = Abc_ObjChild0(pPoTargLAC);
+        pDriverOldReg = Abc_ObjRegular(pDriverOld);
+        pDriverNew = Sasimi_GetReplacement(pPoTargLAC, pPoSubLAC, pCand->Type);
+
+        // continue case4 : literal 级 no-op 过滤
+        if (Sasimi_IsSameLit(pDriverOld, pDriverNew)) {
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d is a no-op replacement (%d<%s> <- %d<%s>, %s). "
+                       "[%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       pCand->SubPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->SubPoId)),
+                       pCand->Type == 0 ? "BUF" : "INV",
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            continue;
+        }
+
+        // - Action ：Apply Lac Patch
+        Vec_PtrClear(vModifiedFanouts);
+        Vec_IntClear(vModifiedFaninId);
+        Abc_ObjForEachFanout(pDriverOldReg, pFanout, k) {
+            int nFanins = Abc_ObjFaninNum(pFanout);
+            int idx;
+            for (idx = 0; idx < nFanins; idx++) {
+                if (Abc_ObjRegular(Abc_ObjFanin(pFanout, idx)) == pDriverOldReg) {
+                    Vec_PtrPush(vModifiedFanouts, pFanout);
+                    Vec_IntPush(vModifiedFaninId, idx);
+                }
+            }
+        }
+        if (Vec_PtrSize(vModifiedFanouts) == 0) {
+            if (fVerbose)
+                printf("  [Skip] Candidate %d has no fanout site to patch. [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            continue;
+        }
+
+        // - Action ：Apply Lac Patch
+        Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k)
+            Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k), pDriverNew);
+
+        // continue case5 : 检查是否形成环
+        if (!Abc_NtkIsAcyclic(pNtkLAC)) {
+            if (fVerbose)
+                printf("  [Skip] Candidate %d created a cycle (Rolling back). [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+            continue;
+        }
+
+        // continue case6 : 检查是否有area增益
+        counter = Sasimi_MarkValidLogic(pNtkLAC);
+        if (min_num_valid < counter) {
+            if (fVerbose)
+                printf("  [Skip] Candidate %d leads no area improve, %d <= %d (Rolling back). "
+                       "[%7.2f ms]\n",
+                       i, min_num_valid, counter, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+            // 恢复
+            Sasimi_MarkValidLogic(pNtkLAC);
+            continue;
+        }
+
+        /* continue case6-A : blacklist check */
+        if (fUseBlacklist && pSigMan) {
+            Abc_Obj_t *pSubDriverReg = Abc_ObjRegular(Abc_ObjChild0(pPoSubLAC));
+            uint64_t SigTarg = Sasimi_SigManGetObjSig(pSigMan, pDriverOldReg);
+            uint64_t SigSub = Sasimi_SigManGetObjSig(pSigMan, pSubDriverReg);
+            if (Sasimi_BlacklistHas(pBlacklist, SigTarg, SigSub, pCand->Type)) {
+                if (fVerbose) {
+                    printf("  [Skip] Candidate %d hit blacklist <SigTarg,SigSub,%s>. Rolling back. "
+                           "[%7.2f ms]\n",
+                           i, pCand->Type == 0 ? "BUF" : "INV",
+                           1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+                }
+                Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                    Abc_ObjPatchFaninId(
+                        pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                        Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+                }
+                Sasimi_MarkValidLogic(pNtkLAC);
+                continue;
+            }
+        }
+
+        /* continue case6-B : local counterexample pattern precheck */
+        if (pLocalPatDb && Vec_PtrSize(pLocalPatDb->vPats) > 0) {
+            if (Sasimi_FailsOnLocalPatterns(pLocalPatDb, pParams, fVerbose, i)) {
+                if (fVerbose) {
+                    printf("  [Skip] Candidate %d rejected by local counterexample patterns. "
+                           "Rolling back. [%7.2f ms]\n",
+                           i, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+                }
+                Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                    Abc_ObjPatchFaninId(
+                        pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                        Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+                }
+                Sasimi_MarkValidLogic(pNtkLAC);
+                continue;
+            }
+        }
+
+        // continue case7 : 误差约束验证：gold vs 当前 modified-LAC
+        {
+            Abc_Ntk_t *pMiter = NULL;
+            int satResult;
+
+            if (pParams->fUseErrorDistance) {
+                pMiter = Abc_NtkBuildErrorDistanceMiterFull(
+                    pNtkGold, pNtkLAC, pParams->pPoConfigFile,
+                    pParams->pMaxErrorDistStr ? pParams->pMaxErrorDistStr : "0");
+            } else {
+                pMiter =
+                    Abc_NtkBuildHammingDistanceMiterFull(pNtkGold, pNtkLAC, pParams->nMaxError);
+            }
+            assert(pMiter != NULL);
+
+            clkSolver = Sasimi_WallTimeSec();
+            if (pParams->fUseCmsat) {
+                int nPis = Abc_NtkPiNum(pMiter);
+                if (pMiter->pModel)
+                    ABC_FREE(pMiter->pModel);
+                pMiter->pModel = ABC_ALLOC(int, nPis);
+                memset(pMiter->pModel, 0, sizeof(int) * nPis);
+                satResult =
+                    Abc_NtkMiterSatCmsat(pMiter, (ABC_INT64_T)5000000, (ABC_INT64_T)50000000, 0,
+                                         pMiter->pModel, NULL, pParams->nCmsatThreads);
+            } else {
+                satResult = Abc_NtkMiterSat(pMiter, (ABC_INT64_T)5000000, (ABC_INT64_T)50000000, 0,
+                                            NULL, NULL);
+            }
+
+            clkSolver = Sasimi_WallTimeSec() - clkSolver;
+
+            if (satResult == 1) {
+                char *pOldName = Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId));
+                char *pNewName = Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->SubPoId));
+
+                nValidSatCands++;
+                Vec_BitWriteEntry(vReplaced, pCand->TargPoId, 1);
+                min_num_valid = counter;
+
+                /* 仅在启用文件输出时写 LAC 记录 */
+                if (pFile) {
+                    fprintf(pFile, "%s %s%s\n", Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                            ((pCand->Type == 1) ^ Abc_ObjIsComplement(Abc_ObjChild0(pPoTargLAC)) ^
+                             Abc_ObjIsComplement(Abc_ObjChild0(pPoSubLAC)))
+                                ? "!"
+                                : "",
+                            Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->SubPoId)));
+                }
+
+                /* 成功 accept 后，增量更新结构签名控制器 */
+                if (pSigMan)
+                    Sasimi_SigManUpdateFromDriverFanouts(pSigMan, pDriverOldReg);
+
+                if (fVerbose) {
+                    const char *pColor = "\033[0m";
+                    const char *pReset = "\033[0m";
+                    if (pNewName && strncmp(pNewName, "rc", 2) == 0)
+                        pColor = "\033[32m";
+                    else if (pNewName && strncmp(pNewName, "fc", 2) == 0)
+                        pColor = "\033[35m";
+
+                    printf(
+                        "%s  [Accept] Candidate %d (%d<%s> <- %d<%s>, %s, Gain: %d, rGain: %d, "
+                        "fCost: %d, Error: %d) applied, RealConeNodes = %d. Solver Time consumed: "
+                        "%7.2f ms. [%7.2f ms]%s\n",
+                        pColor, i, pCand->TargPoId, pOldName, pCand->SubPoId, pNewName,
+                        pCand->Type == 0 ? "BUF" : "INV", pCand->Gain, pCand->rGain, pCand->fCost,
+                        pCand->ErrorVal, min_num_valid, clkSolver * 1000.0,
+                        1000.0 * (Sasimi_WallTimeSec() - clkTotal), pReset);
+                }
+            } else {
+                if (satResult == 0 && tUniquePatterns) {
+                    int nPis = Abc_NtkPiNum(pMiter);
+                    char *pPatternStr = ABC_ALLOC(char, nPis + 1);
+                    Vec_Ptr_t *vPisSorted = Vec_PtrAlloc(nPis);
+                    Abc_Obj_t *pPi;
+                    int x;
+
+                    Abc_NtkForEachPi(pMiter, pPi, x) {
+                        pPi->iTemp = x;
+                        Vec_PtrPush(vPisSorted, pPi);
+                    }
+                    qsort(Vec_PtrArray(vPisSorted), Vec_PtrSize(vPisSorted), sizeof(void *),
+                          Abc_ObjNameCompare);
+
+                    Vec_PtrForEachEntry(Abc_Obj_t *, vPisSorted, pPi, x) pPatternStr[x] =
+                        (pMiter->pModel[pPi->iTemp] > 0) ? '1' : '0';
+
+                    pPatternStr[nPis] = '\0';
+                    Vec_PtrFree(vPisSorted);
+
+                    if (!st__is_member(tUniquePatterns, pPatternStr)) {
+                        st__insert(tUniquePatterns, pPatternStr, NULL);
+
+                        /* 不依赖文件输出，local pattern DB 仍然照常学习 */
+                        if (pLocalPatDb)
+                            Sasimi_LocalPatDbInsert(pLocalPatDb, Extra_UtilStrsav(pPatternStr));
+
+                        if (fVerbose) {
+                            printf("\033[33m  [Reject] Candidate %d failed SAT check with new "
+                                   "counter-example pattern. Rolling back. Solver Time consumed: "
+                                   "%7.2f "
+                                   "ms. [%7.2f ms]\033[0m\n",
+                                   i, clkSolver * 1000.0,
+                                   1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+                        }
+                    } else {
+                        ABC_FREE(pPatternStr);
+                        if (fVerbose) {
+                            printf("\033[33m  [Reject] Candidate %d failed SAT check with "
+                                   "redundant counter-example pattern. Rolling back. Solver Time "
+                                   "consumed: %7.2f ms. [%7.2f ms]\033[0m\n",
+                                   i, clkSolver * 1000.0,
+                                   1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+                        }
+                    }
+                } else {
+                    /* SAT timeout / undecided -> 记录到内存 blacklist；
+                     * 仅在 fEnableFileIO=1 时，最后 append 到文件
+                     */
+                    if (fUseBlacklist && pSigMan) {
+                        Abc_Obj_t *pSubDriverReg = Abc_ObjRegular(Abc_ObjChild0(pPoSubLAC));
+                        uint64_t SigTarg = Sasimi_SigManGetObjSig(pSigMan, pDriverOldReg);
+                        uint64_t SigSub = Sasimi_SigManGetObjSig(pSigMan, pSubDriverReg);
+                        Sasimi_BlacklistInsert(pBlacklist, SigTarg, SigSub, pCand->Type);
+                    }
+
+                    if (fVerbose) {
+                        printf("\033[31m  [Reject] Candidate %d SAT solver timeout (satResult = "
+                               "%d). Rolling back. Solver Time consumed: %7.2f ms. [%7.2f "
+                               "ms]\033[0m\n",
+                               i, satResult, clkSolver * 1000.0,
+                               1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+                    }
+                }
+
+                // rollback
+                Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                    Abc_ObjPatchFaninId(
+                        pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                        Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+                }
+                // 恢复有效计数
+                Sasimi_MarkValidLogic(pNtkLAC);
+            }
+
+            Abc_NtkDelete(pMiter);
+        }
+    }
+    // 删除psedo-po
+    Abc_NtkRemoveTempPos(pNtkLAC);
+    // =======================================================================
+    // 对 pNtkLAC 执行 post 优化
+    // =======================================================================
+    if (pParams->post_opt_mode != NULL) {
+        pAbc->pNtkCur = pNtkLAC;
+        Abc_CommandExecute(pAbc, pParams->post_opt_mode);
+        pNtkLAC = pAbc->pNtkCur;
+        pAbc->pNtkCur = NULL;
+        min_num_valid = Sasimi_MarkValidLogic(pNtkLAC);
+    }
+
+    /* 仅在启用文件输出时 dump 最终 LAC */
+    if (fEnableFileIO && pFileNameFinal) {
+        if (fVerbose)
+            printf("Dumping final LAC netlist to %s...\n", pFileNameFinal);
+
+        Abc_NtkCleanMarkA(pNtkLAC);
+        Abc_NtkCleanMarkB(pNtkLAC);
+        Abc_NtkCleanMarkA(pNtkGold);
+        Abc_NtkCleanMarkB(pNtkGold);
+        Abc_Ntk_t *pNtktemp = Abc_NtkStrash(pNtkLAC, 1, 0, 0);
+        Io_Write(pNtktemp, pFileNameFinal, IO_FILE_EQN);
+        Abc_NtkDelete(pNtktemp);
+    }
+
+    /* 仅在启用文件输出时 dump pattern 文件；
+     * 但无论是否写文件，都要释放 st table 里保存的 pattern 字符串
+     */
+    if (tUniquePatterns) {
+        if (fEnableFileIO && pFileNamePat && st__count(tUniquePatterns) > 0) {
+            if (fVerbose)
+                printf("Dumping %d unique counter-example patterns to %s...\n",
+                       st__count(tUniquePatterns), pFileNamePat);
+
+            FILE *pFilePat = fopen(pFileNamePat, "a");
+            if (pFilePat) {
+                st__generator *gen;
+                char *pPat;
+                st__foreach_item(tUniquePatterns, gen, (const char **)&pPat, NULL) {
+                    fprintf(pFilePat, "%s\n", pPat);
+                }
+                fclose(pFilePat);
+            } else {
+                Abc_Print(-1, "Error: Cannot open pattern file for writing.\n");
+            }
+        }
+
+        /* 始终释放 key 字符串，避免泄漏 */
+        {
+            st__generator *gen;
+            char *pPat;
+            st__foreach_item(tUniquePatterns, gen, (const char **)&pPat, NULL) { ABC_FREE(pPat); }
+        }
+        st__free_table(tUniquePatterns);
+    }
+
+    /* 仅在启用文件输出时追加 blacklist 新项到文件 */
+    if (fUseBlacklist && pBlacklist && fEnableFileIO)
+        Sasimi_BlacklistAppendNewToFile(pBlacklist);
+
+    printf("Final Valid Candidates (SAT Verified): %d / %d  (blacklist_prefiltered=%d, "
+           "local_patterns=%d)\n",
+           nValidSatCands, Vec_PtrSize(vCands), nBlackListCands,
+           pLocalPatDb ? Vec_PtrSize(pLocalPatDb->vPats) : 0);
+
+    Vec_BitFree(vReplaced);
+    Vec_PtrFree(vModifiedFanouts);
+    Vec_IntFree(vModifiedFaninId);
+
+    if (pSigMan)
+        Sasimi_SigManStop(pSigMan);
+    if (pBlacklist)
+        Sasimi_BlacklistStop(pBlacklist);
+    if (pLocalPatDb)
+        Sasimi_LocalPatDbStop(pLocalPatDb);
+
+    Abc_NtkDelete(pNtkLAC);
+
+    if (pFile)
+        fclose(pFile);
+
+    return min_num_valid;
+}
+
+// ---------------------------------------------------------------------------
+// - 1.9 LAC Scorer辅助函数
+// ---------------------------------------------------------------------------
+
+static void Sasimi_UpdateSimAfterLocalPatch(Abc_Ntk_t *pNtkLac, Vec_Ptr_t *vSimInfoLac,
+                                            Vec_Ptr_t *vTopoNodes, Vec_Ptr_t *vModifiedFanouts,
+                                            int nWords) {
+    Abc_Obj_t *pObj, *pSeed;
+    int i, k;
+
+    Abc_NtkCleanMarkB(pNtkLac);
+
+    /* fanout 作为增量传播起点 */
+    Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pSeed, i) {
+        if (pSeed && Abc_ObjIsNode(pSeed))
+            pSeed->fMarkB = 1;
+    }
+
+    /* 按拓扑序单向传播 */
+    Vec_PtrForEachEntry(Abc_Obj_t *, vTopoNodes, pObj, i) {
+        unsigned *pSim, *pSim0, *pSim1;
+        Abc_Obj_t *pFanin0, *pFanin1;
+        int needUpdate = 0;
+        int changed = 0;
+        int c0, c1;
+
+        if (!pObj || !Abc_ObjIsNode(pObj))
+            continue;
+
+        if (pObj->fMarkB)
+            needUpdate = 1;
+
+        if (!needUpdate && Abc_ObjFaninNum(pObj) > 0) {
+            pFanin0 = Abc_ObjRegular(Abc_ObjChild0(pObj));
+            if (pFanin0 && pFanin0->fMarkB)
+                needUpdate = 1;
+        }
+        if (!needUpdate && Abc_ObjFaninNum(pObj) > 1) {
+            pFanin1 = Abc_ObjRegular(Abc_ObjChild1(pObj));
+            if (pFanin1 && pFanin1->fMarkB)
+                needUpdate = 1;
+        }
+
+        if (!needUpdate)
+            continue;
+
+        pSim = (unsigned *)Vec_PtrEntry(vSimInfoLac, Abc_ObjId(pObj));
+        if (!pSim)
+            continue;
+
+        pFanin0 = Abc_ObjRegular(Abc_ObjChild0(pObj));
+        pFanin1 = Abc_ObjRegular(Abc_ObjChild1(pObj));
+        pSim0 = (unsigned *)Vec_PtrEntry(vSimInfoLac, Abc_ObjId(pFanin0));
+        pSim1 = (unsigned *)Vec_PtrEntry(vSimInfoLac, Abc_ObjId(pFanin1));
+        c0 = Abc_ObjFaninC0(pObj);
+        c1 = Abc_ObjFaninC1(pObj);
+
+        for (k = 0; k < nWords; k++) {
+            unsigned newVal = (c0 ? ~pSim0[k] : pSim0[k]) & (c1 ? ~pSim1[k] : pSim1[k]);
+            if (pSim[k] != newVal) {
+                pSim[k] = newVal;
+                changed = 1;
+            }
+        }
+
+        pObj->fMarkB = changed;
+    }
+
+    Abc_NtkCleanMarkB(pNtkLac);
+}
+
+static int Sasimi_FastCheckCurrentLacErrorHD(Vec_Ptr_t *vSortedPosLac, Vec_Ptr_t *vGoldPosVals,
+                                             Vec_Ptr_t *vSimInfoLac, int nWords, int nPatterns,
+                                             int nMaxError, int *pPatErrCnt) {
+    Abc_Obj_t *pPo;
+    int i, w;
+    unsigned lastMask = Sasimi_LastWordMask(nPatterns);
+
+    memset(pPatErrCnt, 0, sizeof(int) * nPatterns);
+
+    Vec_PtrForEachEntry(Abc_Obj_t *, vSortedPosLac, pPo, i) {
+        Abc_Obj_t *pDrv = Abc_ObjFanin0(pPo);
+        unsigned *pDrvSim = (unsigned *)Vec_PtrEntry(vSimInfoLac, Abc_ObjId(pDrv));
+        unsigned *pGold = (unsigned *)Vec_PtrEntry(vGoldPosVals, i);
+        int c0 = Abc_ObjFaninC0(pPo);
+
+        if (!pDrvSim || !pGold)
+            continue;
+
+        for (w = 0; w < nWords; ++w) {
+            unsigned lacVal = c0 ? ~pDrvSim[w] : pDrvSim[w];
+            unsigned diff = lacVal ^ pGold[w];
+
+            if (w == nWords - 1)
+                diff &= lastMask;
+
+            while (diff) {
+                int b = Sasimi_Ctz32(diff);
+                int patIdx = (w << 5) + b;
+
+                if (++pPatErrCnt[patIdx] > nMaxError)
+                    return 1;
+
+                diff &= (diff - 1);
+            }
+        }
+    }
+
+    return 0;
+}
+
+static int Sasimi_FastCheckCurrentLacErrorED(Vec_Ptr_t *vSortedPosLac, Vec_Ptr_t *vGoldPosVals,
+                                             Vec_Ptr_t *vSimInfoLac, int nPatterns, int *pPoBitIdx,
+                                             Sasimi_BigInt_t *pErrLimit,
+                                             Sasimi_BigInt_t *pTmpGoldVal,
+                                             Sasimi_BigInt_t *pTmpLacVal) {
+    int patIdx, i;
+
+    for (patIdx = 0; patIdx < nPatterns; ++patIdx) {
+        int wPat = patIdx >> 5;
+        int bPat = patIdx & 31;
+
+        Sasimi_BigIntZero(pTmpGoldVal);
+        Sasimi_BigIntZero(pTmpLacVal);
+
+        for (i = 0; i < Vec_PtrSize(vSortedPosLac); ++i) {
+            int bitIdx = pPoBitIdx[i];
+            Abc_Obj_t *pPo, *pDrv;
+            unsigned *pDrvSim, *pGold;
+            unsigned gBit, lBit;
+            int c0;
+
+            if (bitIdx < 0)
+                continue;
+
+            pPo = (Abc_Obj_t *)Vec_PtrEntry(vSortedPosLac, i);
+            pDrv = Abc_ObjFanin0(pPo);
+            pDrvSim = (unsigned *)Vec_PtrEntry(vSimInfoLac, Abc_ObjId(pDrv));
+            pGold = (unsigned *)Vec_PtrEntry(vGoldPosVals, i);
+            c0 = Abc_ObjFaninC0(pPo);
+
+            if (!pDrvSim || !pGold)
+                continue;
+
+            gBit = (pGold[wPat] >> bPat) & 1u;
+            lBit = ((c0 ? ~pDrvSim[wPat] : pDrvSim[wPat]) >> bPat) & 1u;
+
+            if (gBit)
+                Sasimi_BigIntSetBit(pTmpGoldVal, bitIdx);
+            if (lBit)
+                Sasimi_BigIntSetBit(pTmpLacVal, bitIdx);
+        }
+
+        if (Sasimi_BigIntAbsDiffExceedsLimit(pTmpGoldVal, pTmpLacVal, pErrLimit))
+            return 1;
+    }
+
+    return 0;
+}
+
+static int Sasimi_FastTopologyEvaluate(Abc_Frame_t *pAbc, Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold,
+                                       Vec_Ptr_t *vCands, Sasimi_Params_t *pParams, int fVerbose) {
+    Abc_Ntk_t *pNtkLAC = NULL;
+    Vec_Ptr_t *vModifiedFanouts = NULL;
+    Vec_Int_t *vModifiedFaninId = NULL;
+    Vec_Bit_t *vReplaced = NULL;
+
+    Vec_Ptr_t *vSortedPosLac = NULL;
+    Vec_Ptr_t *vSortedPosGold = NULL;
+    Vec_Ptr_t *vSimGold = NULL;
+    Vec_Ptr_t *vSimInfoLac = NULL;
+    Vec_Ptr_t *vGoldPosVals = NULL;
+    Vec_Ptr_t *vTopoNodes = NULL;
+
+    int *pPatErrCnt = NULL;
+    int *pPoBitIdx = NULL;
+    Sasimi_BigInt_t *pErrLimit = NULL;
+    Sasimi_BigInt_t *pTmpGoldVal = NULL;
+    Sasimi_BigInt_t *pTmpLacVal = NULL;
+
+    int counter, min_num_valid;
+    int num_fake_node = 0;
+    int nAccepted = 0;
+    int i;
+    unsigned seed;
+    int nWords;
+    unsigned lastMask;
+
+    Sasimi_Cand_t *pCand;
+
+    /* 1. 初始化 LAC 网络 */
+    pNtkLAC = Abc_NtkStrash(pNtkInput, 1, 0, 0);
+    counter = Sasimi_MarkValidLogic(pNtkLAC);
+    min_num_valid = counter;
+
+    for (i = 0; i < Abc_NtkObjNumMax(pNtkLAC); i++) {
+        Abc_Obj_t *pObj = Abc_NtkObj(pNtkLAC, i);
+        if (pObj && Abc_ObjIsNode(pObj) && pObj->fMarkA == 0)
+            num_fake_node++;
+    }
+
+    if (fVerbose) {
+        printf("Initializing Fast Topology Evaluation (AIG Mode + SimGuard).\n");
+        printf(
+            "======================================================================================"
+            "=== Real/Fake cone node count: %d/%d\n",
+            min_num_valid, num_fake_node);
+    }
+
+    vModifiedFanouts = Vec_PtrAlloc(100);
+    vModifiedFaninId = Vec_IntAlloc(100);
+    vReplaced = Vec_BitStart(Abc_NtkObjNumMax(pNtkInput) + 1);
+
+    /* 2. 构建 valid true PO 对齐 */
+    vSortedPosLac = Abc_NtkCollectAndSortValidPos(pNtkLAC);
+    vSortedPosGold = Abc_NtkCollectAndSortValidPos(pNtkGold);
+
+    if (Vec_PtrSize(vSortedPosLac) != Vec_PtrSize(vSortedPosGold)) {
+        printf("Error: FastTopologyEvaluate(): valid PO count mismatch (%d vs %d).\n",
+               Vec_PtrSize(vSortedPosLac), Vec_PtrSize(vSortedPosGold));
+        goto cleanup;
+    }
+
+    for (i = 0; i < Vec_PtrSize(vSortedPosLac); i++) {
+        Abc_Obj_t *pPoL = (Abc_Obj_t *)Vec_PtrEntry(vSortedPosLac, i);
+        Abc_Obj_t *pPoG = (Abc_Obj_t *)Vec_PtrEntry(vSortedPosGold, i);
+        if (strcmp(Abc_ObjName(pPoL), Abc_ObjName(pPoG)) != 0) {
+            printf("Error: FastTopologyEvaluate(): valid PO mismatch at %d (%s vs %s).\n", i,
+                   Abc_ObjName(pPoL), Abc_ObjName(pPoG));
+            goto cleanup;
+        }
+    }
+
+    /* 3. 初始化随机仿真 */
+    seed = (unsigned)pParams->random_seed;
+    nWords = Abc_BitWordNum(pParams->nPatterns);
+    lastMask = Sasimi_LastWordMask(pParams->nPatterns);
+
+    vSimGold = Sasimi_RunRandomSim(pNtkGold, pParams, seed);
+    vGoldPosVals = Vec_PtrAlloc(Vec_PtrSize(vSortedPosGold));
+    {
+        Abc_Obj_t *pPoGold;
+        int k;
+        unsigned *pSrc;
+        unsigned *pDst;
+        Vec_PtrForEachEntry(Abc_Obj_t *, vSortedPosGold, pPoGold, i) {
+            pSrc = (unsigned *)Vec_PtrEntry(vSimGold, Abc_ObjId(pPoGold));
+            pDst = ABC_ALLOC(unsigned, nWords);
+            memcpy(pDst, pSrc, sizeof(unsigned) * nWords);
+            if (nWords > 0)
+                pDst[nWords - 1] &= lastMask;
+            Vec_PtrPush(vGoldPosVals, pDst);
+        }
+        Vec_PtrForEachEntry(void *, vSimGold, pSrc, i) {
+            if (pSrc)
+                ABC_FREE(pSrc);
+        }
+        Vec_PtrFree(vSimGold);
+        vSimGold = NULL;
+    }
+
+    vSimInfoLac = Sasimi_RunRandomSim(pNtkLAC, pParams, seed);
+    vTopoNodes = Abc_NtkDfs(pNtkLAC, 0);
+
+    if (!pParams->fUseErrorDistance) {
+        pPatErrCnt = ABC_ALLOC(int, pParams->nPatterns);
+    } else {
+        int nMaxPoBit = -1;
+        int nMinWords = 1;
+        pPoBitIdx =
+            Sasimi_LocalPatBuildPoBitIdx(vSortedPosGold, pParams->pPoConfigFile, &nMaxPoBit);
+        nMinWords = (nMaxPoBit >= 0) ? ((nMaxPoBit >> 5) + 1) : 1;
+        pErrLimit = Sasimi_BigIntParseUnsignedStr(
+            (pParams->pMaxErrorDistStr && pParams->pMaxErrorDistStr[0]) ? pParams->pMaxErrorDistStr
+                                                                        : "0",
+            nMinWords);
+        pTmpGoldVal = Sasimi_BigIntAlloc(
+            (pErrLimit && pErrLimit->nWords > nMinWords) ? pErrLimit->nWords : nMinWords);
+        pTmpLacVal = Sasimi_BigIntAlloc(
+            (pErrLimit && pErrLimit->nWords > nMinWords) ? pErrLimit->nWords : nMinWords);
+    }
+
+    /* 4. 遍历候选 */
+    Vec_PtrForEachEntry(Sasimi_Cand_t *, vCands, pCand, i) {
+        double clkTotal = Sasimi_WallTimeSec();
+        Abc_Obj_t *pPoTargLAC, *pPoSubLAC;
+        Abc_Obj_t *pDriverOld, *pDriverOldReg, *pDriverNew;
+        Abc_Obj_t *pFanout;
+        Abc_Obj_t *pTargDrvInput, *pSubDrvInput;
+        int k;
+        int fErrExceeded = 0;
+
+        if (!pParams->is_const_lac && (i >= pParams->nTopK && nAccepted >= pParams->minAcc))
+            break;
+
+        pPoTargLAC = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->TargPoId)->pCopy;
+        pPoSubLAC = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->SubPoId)->pCopy;
+        pTargDrvInput = Abc_ObjFanin0(Abc_NtkObj(pNtkInput, pCand->TargPoId));
+        pSubDrvInput = Abc_ObjFanin0(Abc_NtkObj(pNtkInput, pCand->SubPoId));
+
+        if (!pPoTargLAC || !pPoSubLAC) {
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d failed because pCopy mapping is NULL. [%7.2f ms]\n",
+                       i, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            continue;
+        }
+
+        if (fVerbose) {
+            const char *pTargName = Abc_ObjName(pPoTargLAC);
+            const char *pSubName = Abc_ObjName(pPoSubLAC);
+            const char *pTypeName = (pCand->Type == 0) ? "BUF" : (pCand->Type == 1) ? "INV" : "UNK";
+            printf("[Cand %-4d targ=%-12s sub=%-12s type=%-3s gain=%-4d rgain=%-4d fcost=%-3d "
+                   "err=%-8d] ",
+                   i, pTargName, pSubName, pTypeName, pCand->Gain, pCand->rGain, pCand->fCost,
+                   pCand->ErrorVal);
+        }
+
+        if (Vec_BitEntry(vReplaced, pCand->TargPoId)) {
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d target %d<%s> has already been replaced before. "
+                       "[%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            continue;
+        }
+
+        if (Abc_ObjId(pTargDrvInput) == Abc_ObjId(pSubDrvInput) && pCand->Type == 0) {
+            if (fVerbose)
+                printf("  [Skip] Candidate %d has identical target/substitute. [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            continue;
+        }
+
+        if (Sasimi_IsPseudoTargetDead(pPoTargLAC)) {
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d target %d<%s> is dead in current LAC. [%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            continue;
+        }
+
+        pDriverOld = Abc_ObjChild0(pPoTargLAC);
+        pDriverOldReg = Abc_ObjRegular(pDriverOld);
+        pDriverNew = Sasimi_GetReplacement(pPoTargLAC, pPoSubLAC, pCand->Type);
+
+        if (Sasimi_IsSameLit(pDriverOld, pDriverNew)) {
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d is a no-op replacement (%d<%s> <- %d<%s>, %s). "
+                       "[%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       pCand->SubPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->SubPoId)),
+                       pCand->Type == 0 ? "BUF" : "INV",
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            continue;
+        }
+
+        Vec_PtrClear(vModifiedFanouts);
+        Vec_IntClear(vModifiedFaninId);
+        Abc_ObjForEachFanout(pDriverOldReg, pFanout, k) {
+            int nFanins = Abc_ObjFaninNum(pFanout);
+            int idx;
+            for (idx = 0; idx < nFanins; idx++) {
+                if (Abc_ObjRegular(Abc_ObjFanin(pFanout, idx)) == pDriverOldReg) {
+                    Vec_PtrPush(vModifiedFanouts, pFanout);
+                    Vec_IntPush(vModifiedFaninId, idx);
+                }
+            }
+        }
+        if (Vec_PtrSize(vModifiedFanouts) == 0) {
+            if (fVerbose)
+                printf("  [Skip] Candidate %d has no fanout site to patch. [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            continue;
+        }
+
+        /* --- apply patch --- */
+        Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+            Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k), pDriverNew);
+        }
+
+        /* --- check 1: acyclic --- */
+        if (!Abc_NtkIsAcyclic(pNtkLAC)) {
+            if (fVerbose)
+                printf("  [Skip] Candidate %d created a cycle (Rolling back). [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+            continue;
+        }
+
+        /* --- check 2: area improve --- */
+        counter = Sasimi_MarkValidLogic(pNtkLAC);
+        if (min_num_valid < counter) {
+            if (fVerbose)
+                printf("  [Skip] Candidate %d leads no area improve, %d <= %d (Rolling back). "
+                       "[%7.2f ms]\n",
+                       i, min_num_valid, counter, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+            Sasimi_MarkValidLogic(pNtkLAC);
+            continue;
+        }
+
+        /* --- check 3: incremental random simulation error guard --- */
+        Sasimi_UpdateSimAfterLocalPatch(pNtkLAC, vSimInfoLac, vTopoNodes, vModifiedFanouts, nWords);
+
+        if (!pParams->fUseErrorDistance) {
+            fErrExceeded = Sasimi_FastCheckCurrentLacErrorHD(
+                vSortedPosLac, vGoldPosVals, vSimInfoLac, nWords, pParams->nPatterns,
+                pParams->nMaxError, pPatErrCnt);
+        } else {
+            fErrExceeded = Sasimi_FastCheckCurrentLacErrorED(
+                vSortedPosLac, vGoldPosVals, vSimInfoLac, pParams->nPatterns, pPoBitIdx, pErrLimit,
+                pTmpGoldVal, pTmpLacVal);
+        }
+
+        if (fErrExceeded) {
+            if (fVerbose) {
+                if (!pParams->fUseErrorDistance)
+                    printf("  [Skip] Candidate %d violates random-sim HD constraint (Rolling "
+                           "back). [%7.2f ms]\n",
+                           i, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+                else
+                    printf("  [Skip] Candidate %d violates random-sim ED constraint (Rolling "
+                           "back). [%7.2f ms]\n",
+                           i, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+
+            /* rollback netlist */
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+
+            /* rollback sim */
+            Sasimi_UpdateSimAfterLocalPatch(pNtkLAC, vSimInfoLac, vTopoNodes, vModifiedFanouts,
+                                            nWords);
+
+            continue;
+        }
+
+        /* ==========================================
+         * 接受该候选
+         * ========================================== */
+        nAccepted++;
+        Vec_BitWriteEntry(vReplaced, pCand->TargPoId, 1);
+        min_num_valid = counter;
+
+        if (fVerbose) {
+            char *pOldName = Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId));
+            char *pNewName = Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->SubPoId));
+            const char *pColor = "\033[0m";
+            const char *pReset = "\033[0m";
+
+            if (pNewName && strncmp(pNewName, "rc", 2) == 0)
+                pColor = "\033[32m";
+            else if (pNewName && strncmp(pNewName, "fc", 2) == 0)
+                pColor = "\033[35m";
+
+            printf("%s  [Accept] Candidate %d (%d<%s> <- %d<%s>, %s, Gain: %d, rGain: %d, "
+                   "fCost: %d, Error: %d) applied, RealConeNodes = %d. Solver Time consumed: "
+                   "%7.2f ms. [%7.2f ms]%s\n",
+                   pColor, i, pCand->TargPoId, pOldName, pCand->SubPoId, pNewName,
+                   pCand->Type == 0 ? "BUF" : "INV", pCand->Gain, pCand->rGain, pCand->fCost,
+                   pCand->ErrorVal, min_num_valid, 0.00, 1000.0 * (Sasimi_WallTimeSec() - clkTotal),
+                   pReset);
+        }
+    }
+    // 删除psedo-po
+    Abc_NtkRemoveTempPos(pNtkLAC);
+    // =======================================================================
+    // 对 pNtkLAC 执行 post 优化
+    // =======================================================================
+    if (pParams->post_opt_mode != NULL) {
+        pAbc->pNtkCur = pNtkLAC;
+        Abc_CommandExecute(pAbc, pParams->post_opt_mode);
+        pNtkLAC = pAbc->pNtkCur;
+        pAbc->pNtkCur = NULL;
+        min_num_valid = Sasimi_MarkValidLogic(pNtkLAC);
+    }
+    printf("Final Valid Candidates (Fast Topology + Sim Verified): %d / %d\n", nAccepted,
+           Vec_PtrSize(vCands));
+    printf("  Expected Final Cost      = %d\n", min_num_valid);
+
+cleanup:
+    if (vReplaced)
+        Vec_BitFree(vReplaced);
+    if (vModifiedFanouts)
+        Vec_PtrFree(vModifiedFanouts);
+    if (vModifiedFaninId)
+        Vec_IntFree(vModifiedFaninId);
+
+    if (vTopoNodes)
+        Vec_PtrFree(vTopoNodes);
+
+    if (vGoldPosVals) {
+        void *pData;
+        Vec_PtrForEachEntry(void *, vGoldPosVals, pData, i) {
+            if (pData)
+                ABC_FREE(pData);
+        }
+        Vec_PtrFree(vGoldPosVals);
+    }
+
+    if (vSimInfoLac) {
+        void *pData;
+        Vec_PtrForEachEntry(void *, vSimInfoLac, pData, i) {
+            if (pData)
+                ABC_FREE(pData);
+        }
+        Vec_PtrFree(vSimInfoLac);
+    }
+
+    if (vSortedPosLac)
+        Vec_PtrFree(vSortedPosLac);
+    if (vSortedPosGold)
+        Vec_PtrFree(vSortedPosGold);
+
+    ABC_FREE(pPatErrCnt);
+    ABC_FREE(pPoBitIdx);
+    Sasimi_BigIntFree(pErrLimit);
+    Sasimi_BigIntFree(pTmpGoldVal);
+    Sasimi_BigIntFree(pTmpLacVal);
+
+    if (pNtkLAC)
+        Abc_NtkDelete(pNtkLAC);
+
+    return min_num_valid;
+}
+
+static int Sasimi_FastTopologyEvaluate2(Abc_Frame_t *pAbc, Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold,
+                                       Vec_Ptr_t *vCands, Sasimi_Params_t *pParams, int fVerbose) {
+    Abc_Ntk_t *pNtkLAC = NULL;
+    Vec_Ptr_t *vModifiedFanouts = NULL;
+    Vec_Int_t *vModifiedFaninId = NULL;
+    Vec_Bit_t *vReplaced = NULL;
+
+    Vec_Ptr_t *vSortedPosLac = NULL;
+    Vec_Ptr_t *vSortedPosGold = NULL;
+    Vec_Ptr_t *vSimGold = NULL;
+    Vec_Ptr_t *vSimInfoLac = NULL;
+    Vec_Ptr_t *vGoldPosVals = NULL;
+    Vec_Ptr_t *vTopoNodes = NULL;
+
+    int *pPatErrCnt = NULL;
+    int *pPoBitIdx = NULL;
+    Sasimi_BigInt_t *pErrLimit = NULL;
+    Sasimi_BigInt_t *pTmpGoldVal = NULL;
+    Sasimi_BigInt_t *pTmpLacVal = NULL;
+
+    int counter, min_num_valid;
+    int num_fake_node = 0;
+    int nAccepted = 0;
+    int i;
+    unsigned seed;
+    int nWords;
+    unsigned lastMask;
+
+    Sasimi_Cand_t *pCand;
+
+    /* 1. 初始化 LAC 网络 */
+    pNtkLAC = Abc_NtkStrash(pNtkInput, 1, 0, 0);
+    counter = Sasimi_MarkValidLogic(pNtkLAC);
+    min_num_valid = counter;
+
+    for (i = 0; i < Abc_NtkObjNumMax(pNtkLAC); i++) {
+        Abc_Obj_t *pObj = Abc_NtkObj(pNtkLAC, i);
+        if (pObj && Abc_ObjIsNode(pObj) && pObj->fMarkA == 0)
+            num_fake_node++;
+    }
+
+    if (fVerbose) {
+        printf("Initializing Fast Topology Evaluation (AIG Mode + SimGuard).\n");
+        printf(
+            "======================================================================================"
+            "=== Real/Fake cone node count: %d/%d\n",
+            min_num_valid, num_fake_node);
+    }
+
+    vModifiedFanouts = Vec_PtrAlloc(100);
+    vModifiedFaninId = Vec_IntAlloc(100);
+    vReplaced = Vec_BitStart(Abc_NtkObjNumMax(pNtkInput) + 1);
+
+    /* 2. 构建 valid true PO 对齐 */
+    vSortedPosLac = Abc_NtkCollectAndSortValidPos(pNtkLAC);
+    vSortedPosGold = Abc_NtkCollectAndSortValidPos(pNtkGold);
+
+    if (Vec_PtrSize(vSortedPosLac) != Vec_PtrSize(vSortedPosGold)) {
+        printf("Error: FastTopologyEvaluate(): valid PO count mismatch (%d vs %d).\n",
+               Vec_PtrSize(vSortedPosLac), Vec_PtrSize(vSortedPosGold));
+        goto cleanup;
+    }
+
+    for (i = 0; i < Vec_PtrSize(vSortedPosLac); i++) {
+        Abc_Obj_t *pPoL = (Abc_Obj_t *)Vec_PtrEntry(vSortedPosLac, i);
+        Abc_Obj_t *pPoG = (Abc_Obj_t *)Vec_PtrEntry(vSortedPosGold, i);
+        if (strcmp(Abc_ObjName(pPoL), Abc_ObjName(pPoG)) != 0) {
+            printf("Error: FastTopologyEvaluate(): valid PO mismatch at %d (%s vs %s).\n", i,
+                   Abc_ObjName(pPoL), Abc_ObjName(pPoG));
+            goto cleanup;
+        }
+    }
+
+    /* 3. 初始化随机仿真 */
+    seed = (unsigned)pParams->random_seed;
+    nWords = Abc_BitWordNum(pParams->nPatterns);
+    lastMask = Sasimi_LastWordMask(pParams->nPatterns);
+
+    vSimGold = Sasimi_RunRandomSim(pNtkGold, pParams, seed);
+    vGoldPosVals = Vec_PtrAlloc(Vec_PtrSize(vSortedPosGold));
+    {
+        Abc_Obj_t *pPoGold;
+        int k;
+        unsigned *pSrc;
+        unsigned *pDst;
+        Vec_PtrForEachEntry(Abc_Obj_t *, vSortedPosGold, pPoGold, i) {
+            pSrc = (unsigned *)Vec_PtrEntry(vSimGold, Abc_ObjId(pPoGold));
+            pDst = ABC_ALLOC(unsigned, nWords);
+            memcpy(pDst, pSrc, sizeof(unsigned) * nWords);
+            if (nWords > 0)
+                pDst[nWords - 1] &= lastMask;
+            Vec_PtrPush(vGoldPosVals, pDst);
+        }
+        Vec_PtrForEachEntry(void *, vSimGold, pSrc, i) {
+            if (pSrc)
+                ABC_FREE(pSrc);
+        }
+        Vec_PtrFree(vSimGold);
+        vSimGold = NULL;
+    }
+
+    vSimInfoLac = Sasimi_RunRandomSim(pNtkLAC, pParams, seed);
+    vTopoNodes = Abc_NtkDfs(pNtkLAC, 0);
+
+    if (!pParams->fUseErrorDistance) {
+        pPatErrCnt = ABC_ALLOC(int, pParams->nPatterns);
+    } else {
+        int nMaxPoBit = -1;
+        int nMinWords = 1;
+        pPoBitIdx =
+            Sasimi_LocalPatBuildPoBitIdx(vSortedPosGold, pParams->pPoConfigFile, &nMaxPoBit);
+        nMinWords = (nMaxPoBit >= 0) ? ((nMaxPoBit >> 5) + 1) : 1;
+        pErrLimit = Sasimi_BigIntParseUnsignedStr(
+            (pParams->pMaxErrorDistStr && pParams->pMaxErrorDistStr[0]) ? pParams->pMaxErrorDistStr
+                                                                        : "0",
+            nMinWords);
+        pTmpGoldVal = Sasimi_BigIntAlloc(
+            (pErrLimit && pErrLimit->nWords > nMinWords) ? pErrLimit->nWords : nMinWords);
+        pTmpLacVal = Sasimi_BigIntAlloc(
+            (pErrLimit && pErrLimit->nWords > nMinWords) ? pErrLimit->nWords : nMinWords);
+    }
+
+    /* 4. 遍历候选 */
+    Vec_PtrForEachEntry(Sasimi_Cand_t *, vCands, pCand, i) {
+        double clkTotal = Sasimi_WallTimeSec();
+        Abc_Obj_t *pPoTargLAC, *pPoSubLAC;
+        Abc_Obj_t *pDriverOld, *pDriverOldReg, *pDriverNew;
+        Abc_Obj_t *pFanout;
+        Abc_Obj_t *pTargDrvInput, *pSubDrvInput;
+        int k;
+        int fErrExceeded = 0;
+
+        // if (!pParams->is_const_lac && (i >= pParams->nTopK && nAccepted >= pParams->minAcc))
+        //     break;
+
+        pPoTargLAC = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->TargPoId)->pCopy;
+        pPoSubLAC = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->SubPoId)->pCopy;
+        pTargDrvInput = Abc_ObjFanin0(Abc_NtkObj(pNtkInput, pCand->TargPoId));
+        pSubDrvInput = Abc_ObjFanin0(Abc_NtkObj(pNtkInput, pCand->SubPoId));
+
+        if (!pPoTargLAC || !pPoSubLAC) {
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d failed because pCopy mapping is NULL. [%7.2f ms]\n",
+                       i, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            continue;
+        }
+
+        if (fVerbose) {
+            const char *pTargName = Abc_ObjName(pPoTargLAC);
+            const char *pSubName = Abc_ObjName(pPoSubLAC);
+            const char *pTypeName = (pCand->Type == 0) ? "BUF" : (pCand->Type == 1) ? "INV" : "UNK";
+            printf("[Cand %-4d targ=%-12s sub=%-12s type=%-3s gain=%-4d rgain=%-4d fcost=%-3d "
+                   "err=%-8d] ",
+                   i, pTargName, pSubName, pTypeName, pCand->Gain, pCand->rGain, pCand->fCost,
+                   pCand->ErrorVal);
+        }
+
+        if (Vec_BitEntry(vReplaced, pCand->TargPoId)) {
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d target %d<%s> has already been replaced before. "
+                       "[%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            continue;
+        }
+
+        if (Abc_ObjId(pTargDrvInput) == Abc_ObjId(pSubDrvInput) && pCand->Type == 0) {
+            if (fVerbose)
+                printf("  [Skip] Candidate %d has identical target/substitute. [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            continue;
+        }
+
+        if (Sasimi_IsPseudoTargetDead(pPoTargLAC)) {
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d target %d<%s> is dead in current LAC. [%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            continue;
+        }
+
+        pDriverOld = Abc_ObjChild0(pPoTargLAC);
+        pDriverOldReg = Abc_ObjRegular(pDriverOld);
+        pDriverNew = Sasimi_GetReplacement(pPoTargLAC, pPoSubLAC, pCand->Type);
+
+        if (Sasimi_IsSameLit(pDriverOld, pDriverNew)) {
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d is a no-op replacement (%d<%s> <- %d<%s>, %s). "
+                       "[%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       pCand->SubPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->SubPoId)),
+                       pCand->Type == 0 ? "BUF" : "INV",
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            continue;
+        }
+
+        Vec_PtrClear(vModifiedFanouts);
+        Vec_IntClear(vModifiedFaninId);
+        Abc_ObjForEachFanout(pDriverOldReg, pFanout, k) {
+            int nFanins = Abc_ObjFaninNum(pFanout);
+            int idx;
+            for (idx = 0; idx < nFanins; idx++) {
+                if (Abc_ObjRegular(Abc_ObjFanin(pFanout, idx)) == pDriverOldReg) {
+                    Vec_PtrPush(vModifiedFanouts, pFanout);
+                    Vec_IntPush(vModifiedFaninId, idx);
+                }
+            }
+        }
+        if (Vec_PtrSize(vModifiedFanouts) == 0) {
+            if (fVerbose)
+                printf("  [Skip] Candidate %d has no fanout site to patch. [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            continue;
+        }
+
+        /* --- apply patch --- */
+        Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+            Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k), pDriverNew);
+        }
+
+        /* --- check 1: acyclic --- */
+        if (!Abc_NtkIsAcyclic(pNtkLAC)) {
+            if (fVerbose)
+                printf("  [Skip] Candidate %d created a cycle (Rolling back). [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+            continue;
+        }
+
+        /* --- check 2: area improve --- */
+        counter = Sasimi_MarkValidLogic(pNtkLAC);
+        if (min_num_valid < counter) {
+            if (fVerbose)
+                printf("  [Skip] Candidate %d leads no area improve, %d <= %d (Rolling back). "
+                       "[%7.2f ms]\n",
+                       i, min_num_valid, counter, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+            Sasimi_MarkValidLogic(pNtkLAC);
+            continue;
+        }
+
+        /* --- check 3: incremental random simulation error guard --- */
+        Sasimi_UpdateSimAfterLocalPatch(pNtkLAC, vSimInfoLac, vTopoNodes, vModifiedFanouts, nWords);
+
+        if (!pParams->fUseErrorDistance) {
+            fErrExceeded = Sasimi_FastCheckCurrentLacErrorHD(
+                vSortedPosLac, vGoldPosVals, vSimInfoLac, nWords, pParams->nPatterns,
+                pParams->nMaxError, pPatErrCnt);
+        } else {
+            fErrExceeded = Sasimi_FastCheckCurrentLacErrorED(
+                vSortedPosLac, vGoldPosVals, vSimInfoLac, pParams->nPatterns, pPoBitIdx, pErrLimit,
+                pTmpGoldVal, pTmpLacVal);
+        }
+
+        if (fErrExceeded) {
+            if (fVerbose) {
+                if (!pParams->fUseErrorDistance)
+                    printf("  [Skip] Candidate %d violates random-sim HD constraint (Rolling "
+                           "back). [%7.2f ms]\n",
+                           i, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+                else
+                    printf("  [Skip] Candidate %d violates random-sim ED constraint (Rolling "
+                           "back). [%7.2f ms]\n",
+                           i, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+
+            /* rollback netlist */
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+
+            /* rollback sim */
+            Sasimi_UpdateSimAfterLocalPatch(pNtkLAC, vSimInfoLac, vTopoNodes, vModifiedFanouts,
+                                            nWords);
+
+            continue;
+        }
+
+        /* ==========================================
+         * 接受该候选
+         * ========================================== */
+        nAccepted++;
+        Vec_BitWriteEntry(vReplaced, pCand->TargPoId, 1);
+        min_num_valid = counter;
+
+        if (fVerbose) {
+            char *pOldName = Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId));
+            char *pNewName = Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->SubPoId));
+            const char *pColor = "\033[0m";
+            const char *pReset = "\033[0m";
+
+            if (pNewName && strncmp(pNewName, "rc", 2) == 0)
+                pColor = "\033[32m";
+            else if (pNewName && strncmp(pNewName, "fc", 2) == 0)
+                pColor = "\033[35m";
+
+            printf("%s  [Accept] Candidate %d (%d<%s> <- %d<%s>, %s, Gain: %d, rGain: %d, "
+                   "fCost: %d, Error: %d) applied, RealConeNodes = %d. Solver Time consumed: "
+                   "%7.2f ms. [%7.2f ms]%s\n",
+                   pColor, i, pCand->TargPoId, pOldName, pCand->SubPoId, pNewName,
+                   pCand->Type == 0 ? "BUF" : "INV", pCand->Gain, pCand->rGain, pCand->fCost,
+                   pCand->ErrorVal, min_num_valid, 0.00, 1000.0 * (Sasimi_WallTimeSec() - clkTotal),
+                   pReset);
+        }
+    }
+    // 删除psedo-po
+    Abc_NtkRemoveTempPos(pNtkLAC);
+    // =======================================================================
+    // 对 pNtkLAC 执行 post 优化
+    // =======================================================================
+    if (pParams->post_opt_mode != NULL) {
+        pAbc->pNtkCur = pNtkLAC;
+        Abc_CommandExecute(pAbc, pParams->post_opt_mode);
+        pNtkLAC = pAbc->pNtkCur;
+        pAbc->pNtkCur = NULL;
+        min_num_valid = Sasimi_MarkValidLogic(pNtkLAC);
+    }
+    printf("Final Valid Candidates (Fast Topology + Sim Verified): %d / %d\n", nAccepted,
+           Vec_PtrSize(vCands));
+    printf("  Expected Final Cost      = %d\n", min_num_valid);
+
+cleanup:
+    if (vReplaced)
+        Vec_BitFree(vReplaced);
+    if (vModifiedFanouts)
+        Vec_PtrFree(vModifiedFanouts);
+    if (vModifiedFaninId)
+        Vec_IntFree(vModifiedFaninId);
+
+    if (vTopoNodes)
+        Vec_PtrFree(vTopoNodes);
+
+    if (vGoldPosVals) {
+        void *pData;
+        Vec_PtrForEachEntry(void *, vGoldPosVals, pData, i) {
+            if (pData)
+                ABC_FREE(pData);
+        }
+        Vec_PtrFree(vGoldPosVals);
+    }
+
+    if (vSimInfoLac) {
+        void *pData;
+        Vec_PtrForEachEntry(void *, vSimInfoLac, pData, i) {
+            if (pData)
+                ABC_FREE(pData);
+        }
+        Vec_PtrFree(vSimInfoLac);
+    }
+
+    if (vSortedPosLac)
+        Vec_PtrFree(vSortedPosLac);
+    if (vSortedPosGold)
+        Vec_PtrFree(vSortedPosGold);
+
+    ABC_FREE(pPatErrCnt);
+    ABC_FREE(pPoBitIdx);
+    Sasimi_BigIntFree(pErrLimit);
+    Sasimi_BigIntFree(pTmpGoldVal);
+    Sasimi_BigIntFree(pTmpLacVal);
+
+    if (pNtkLAC)
+        Abc_NtkDelete(pNtkLAC);
+
+    return min_num_valid;
+}
+
+// ---------------------------------------------------------------------------
+// - 2.1 LAC Scorer Motivation
+// ---------------------------------------------------------------------------
+typedef struct Sasimi_MotivStats_t_ {
+    /* basic */
+    int n_total_cands;
+    int n_examined;
+    int n_accepted;
+
+    /* valid node trajectory */
+    int init_valid_nodes;
+    int pre_post_valid_nodes;
+    int final_valid_nodes;
+    int total_gain;    /* init_valid_nodes - final_valid_nodes */
+    int lac_gain_only; /* init_valid_nodes - pre_post_valid_nodes */
+    int post_opt_gain; /* pre_post_valid_nodes - final_valid_nodes */
+
+    /* skip / reject reasons */
+    int n_skip_pcopy_null;
+    int n_skip_replaced;
+    int n_skip_identical_driver;
+    int n_skip_dead_target;
+    int n_skip_same_lit;
+    int n_skip_no_fanout;
+    int n_skip_cycle;
+    int n_skip_no_area_improve;
+    int n_skip_sim_guard;
+    int n_skip_blacklist;
+    int n_skip_local_patterns;
+    int n_reject_sat_cex;
+    int n_reject_sat_timeout;
+
+    /* accepted candidate feature aggregates */
+    int acc_sum_gain;
+    int acc_sum_rgain;
+    int acc_sum_fcost;
+    int acc_sum_error;
+    int acc_sum_area_delta;
+    int acc_max_area_delta;
+    int first_accept_idx;
+    int last_accept_idx;
+
+    /* runtime */
+    double total_runtime_ms;
+    double sum_cand_runtime_ms;
+    double sum_solver_runtime_ms;
+
+    /* tail opportunity stats */
+    int tail_total_cands;
+    int tail_unique_targets;
+    int tail_live_targets;
+    int tail_best_gain_sum;
+    int tail_best_rgain_sum;
+    int tail_best_fcost_sum;
+    int tail_best_error_sum;
+    int tail_top8_gain_sum;
+    int tail_top16_gain_sum;
+    int tail_top32_gain_sum;
+
+    /* shadow tail evaluation */
+    int tail_shadow_examined;
+    int tail_shadow_passed;
+    int tail_shadow_area_delta_sum;
+    int tail_shadow_area_delta_max;
+
+    /* predicted tail gain */
+    double est_tail_pass_rate;
+    double est_tail_mean_area_delta;
+    double est_tail_lac_gain;
+    double est_tail_post_opt_gain;
+    double est_real_final_nodes;
+
+} Sasimi_MotivStats_t;
+
+typedef struct Sasimi_TailRepCand_t_ {
+    Sasimi_Cand_t *pCand;
+    double Score;
+} Sasimi_TailRepCand_t;
+
+static double Sasimi_TailCandScore(Sasimi_Cand_t *pCand)
+{
+    if (pCand == NULL)
+        return -1e30;
+
+    /* 一个保守、稳定的启发式分数：
+     * Gain 更重要，rGain 次之，fCost / ErrorVal 作为轻惩罚。
+     */
+    return (double)pCand->Gain;
+    // return (double)pCand->Gain
+    //      + 0.50 * (double)pCand->rGain
+    //      - 0.25 * (double)pCand->fCost
+    //      - 0.01 * (double)pCand->ErrorVal;
+}
+
+static int Sasimi_TailRepCandCompareDesc(const void *pA, const void *pB)
+{
+    const Sasimi_TailRepCand_t *a = (const Sasimi_TailRepCand_t *)pA;
+    const Sasimi_TailRepCand_t *b = (const Sasimi_TailRepCand_t *)pB;
+
+    if (a->Score < b->Score)
+        return 1;
+    if (a->Score > b->Score)
+        return -1;
+
+    if (a->pCand->Gain < b->pCand->Gain)
+        return 1;
+    if (a->pCand->Gain > b->pCand->Gain)
+        return -1;
+
+    return 0;
+}
+
+static int Sasimi_DoubleRoundToInt(double x)
+{
+    return (int)(x >= 0.0 ? x + 0.5 : x - 0.5);
+}
+
+static void Sasimi_ProfileRemainingTail(
+    Abc_Ntk_t *pNtkInput,
+    Abc_Ntk_t *pNtkLAC,
+    Vec_Ptr_t *vCands,
+    int start_idx,
+    Sasimi_Params_t *pParams,
+    Sasimi_MotivStats_t *pStats,
+    Vec_Bit_t *vReplaced,
+    Vec_Ptr_t *vSortedPosLac,
+    Vec_Ptr_t *vGoldPosVals,
+    Vec_Ptr_t *vSimInfoLac,
+    Vec_Ptr_t *vTopoNodes,
+    int nWords,
+    int *pPatErrCnt,
+    int *pPoBitIdx,
+    Sasimi_BigInt_t *pErrLimit,
+    Sasimi_BigInt_t *pTmpGoldVal,
+    Sasimi_BigInt_t *pTmpLacVal,
+    int cur_valid_nodes,
+    int fVerbose)
+{
+    int nCands, nObjMax, i, k;
+    int *pBestCandIdx = NULL;
+    double *pBestScore = NULL;
+    unsigned char *pSeenTarg = NULL;
+    Sasimi_TailRepCand_t *pReps = NULL;
+    int nRepCount = 0;
+
+    /* rollout copy专用对象 */
+    Abc_Ntk_t *pNtkRoll = NULL;
+    Vec_Ptr_t *vSortedPosRoll = NULL;
+    Vec_Ptr_t *vSimInfoRoll = NULL;
+    Vec_Ptr_t *vTopoNodesRoll = NULL;
+    Vec_Ptr_t *vModifiedFanouts = NULL;
+    Vec_Int_t *vModifiedFaninId = NULL;
+
+    int cur_roll_valid_nodes = 0;
+    unsigned seed;
+
+    if (pStats == NULL || vCands == NULL || pNtkInput == NULL || pNtkLAC == NULL)
+        return;
+
+    nCands = Vec_PtrSize(vCands);
+    if (start_idx < 0)
+        start_idx = 0;
+    if (start_idx >= nCands) {
+        pStats->tail_total_cands = 0;
+        return;
+    }
+
+    pStats->tail_total_cands = nCands - start_idx;
+    nObjMax = Abc_NtkObjNumMax(pNtkInput);
+
+    pBestCandIdx = ABC_ALLOC(int, nObjMax + 1);
+    pBestScore   = ABC_ALLOC(double, nObjMax + 1);
+    pSeenTarg    = ABC_ALLOC(unsigned char, nObjMax + 1);
+
+    for (i = 0; i <= nObjMax; ++i) {
+        pBestCandIdx[i] = -1;
+        pBestScore[i] = -1e30;
+        pSeenTarg[i] = 0;
+    }
+
+    /* ------------------------------------------------------------
+     * Phase 1: 在当前prefix状态上扫描tail pool，
+     *          为每个target选一个best representative
+     *          这里仍然基于 pNtkInput -> pCopy(= pNtkLAC) 来筛
+     * ------------------------------------------------------------ */
+    for (i = start_idx; i < nCands; ++i) {
+        Sasimi_Cand_t *pCand = (Sasimi_Cand_t *)Vec_PtrEntry(vCands, i);
+        Abc_Obj_t *pPoTargLAC, *pPoSubLAC;
+        Abc_Obj_t *pDriverOld, *pDriverOldReg, *pDriverNew;
+        Abc_Obj_t *pTargDrvInput, *pSubDrvInput;
+        Abc_Obj_t *pFanout;
+        int fHasFanoutSite = 0;
+        int targId;
+        double score;
+
+        if (pCand == NULL)
+            continue;
+
+        targId = pCand->TargPoId;
+        if (targId < 0 || targId > nObjMax)
+            continue;
+
+        if (Vec_BitEntry(vReplaced, targId))
+            continue;
+
+        pPoTargLAC = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->TargPoId)->pCopy;
+        pPoSubLAC  = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->SubPoId)->pCopy;
+        if (!pPoTargLAC || !pPoSubLAC)
+            continue;
+
+        if (!pSeenTarg[targId]) {
+            pSeenTarg[targId] = 1;
+            pStats->tail_unique_targets++;
+        }
+
+        if (Sasimi_IsPseudoTargetDead(pPoTargLAC))
+            continue;
+
+        pTargDrvInput = Abc_ObjFanin0(Abc_NtkObj(pNtkInput, pCand->TargPoId));
+        pSubDrvInput  = Abc_ObjFanin0(Abc_NtkObj(pNtkInput, pCand->SubPoId));
+        if (Abc_ObjId(pTargDrvInput) == Abc_ObjId(pSubDrvInput) && pCand->Type == 0)
+            continue;
+
+        pDriverOld = Abc_ObjChild0(pPoTargLAC);
+        pDriverOldReg = Abc_ObjRegular(pDriverOld);
+        pDriverNew = Sasimi_GetReplacement(pPoTargLAC, pPoSubLAC, pCand->Type);
+
+        if (Sasimi_IsSameLit(pDriverOld, pDriverNew))
+            continue;
+
+        Abc_ObjForEachFanout(pDriverOldReg, pFanout, k) {
+            int nFanins = Abc_ObjFaninNum(pFanout);
+            int idx;
+            for (idx = 0; idx < nFanins; ++idx) {
+                if (Abc_ObjRegular(Abc_ObjFanin(pFanout, idx)) == pDriverOldReg) {
+                    fHasFanoutSite = 1;
+                    break;
+                }
+            }
+            if (fHasFanoutSite)
+                break;
+        }
+
+        if (!fHasFanoutSite)
+            continue;
+
+        score = Sasimi_TailCandScore(pCand);
+        if (pBestCandIdx[targId] < 0 || score > pBestScore[targId]) {
+            pBestCandIdx[targId] = i;
+            pBestScore[targId] = score;
+        }
+    }
+
+    pReps = ABC_ALLOC(Sasimi_TailRepCand_t,
+                      (pStats->tail_unique_targets > 0) ? pStats->tail_unique_targets : 1);
+
+    for (i = 0; i <= nObjMax; ++i) {
+        if (pBestCandIdx[i] >= 0) {
+            Sasimi_Cand_t *pCand = (Sasimi_Cand_t *)Vec_PtrEntry(vCands, pBestCandIdx[i]);
+            pReps[nRepCount].pCand = pCand;
+            pReps[nRepCount].Score = pBestScore[i];
+            nRepCount++;
+            pStats->tail_best_gain_sum  += pCand->Gain;
+            pStats->tail_best_rgain_sum += pCand->rGain;
+            pStats->tail_best_fcost_sum += pCand->fCost;
+            pStats->tail_best_error_sum += pCand->ErrorVal;
+        }
+    }
+
+    pStats->tail_live_targets = nRepCount;
+
+    if (nRepCount == 0)
+        goto cleanup;
+
+    qsort(pReps, nRepCount, sizeof(Sasimi_TailRepCand_t), Sasimi_TailRepCandCompareDesc);
+
+    for (i = 0; i < nRepCount; ++i) {
+        if (i < 8)
+            pStats->tail_top8_gain_sum += pReps[i].pCand->Gain;
+        if (i < 16)
+            pStats->tail_top16_gain_sum += pReps[i].pCand->Gain;
+        if (i < 32)
+            pStats->tail_top32_gain_sum += pReps[i].pCand->Gain;
+    }
+
+    /* ------------------------------------------------------------
+     * Phase 2: 复制当前prefix状态的pNtkLAC，后续所有tail rollout都在copy上做
+     * ------------------------------------------------------------ */
+    pNtkRoll = Abc_NtkStrash(pNtkLAC, 1, 0, 0);
+    if (pNtkRoll == NULL)
+        goto cleanup;
+
+    vSortedPosRoll = Abc_NtkCollectAndSortValidPos(pNtkRoll);
+    if (vSortedPosRoll == NULL)
+        goto cleanup;
+
+    if (Vec_PtrSize(vSortedPosRoll) != Vec_PtrSize(vGoldPosVals)) {
+        if (fVerbose) {
+            printf("Warning: Tail rollout valid PO count mismatch (%d vs %d).\n",
+                   Vec_PtrSize(vSortedPosRoll), Vec_PtrSize(vGoldPosVals));
+        }
+        goto cleanup;
+    }
+
+    seed = (unsigned)pParams->random_seed;
+    vSimInfoRoll = Sasimi_RunRandomSim(pNtkRoll, pParams, seed);
+    if (vSimInfoRoll == NULL)
+        goto cleanup;
+
+    vTopoNodesRoll = Abc_NtkDfs(pNtkRoll, 0);
+    if (vTopoNodesRoll == NULL)
+        goto cleanup;
+
+    vModifiedFanouts = Vec_PtrAlloc(32);
+    vModifiedFaninId = Vec_IntAlloc(32);
+    if (vModifiedFanouts == NULL || vModifiedFaninId == NULL)
+        goto cleanup;
+
+    cur_roll_valid_nodes = Sasimi_MarkValidLogic(pNtkRoll);
+    if (fVerbose && cur_roll_valid_nodes != cur_valid_nodes) {
+        printf("Warning: Tail rollout initial valid nodes mismatch (roll=%d, base=%d).\n",
+               cur_roll_valid_nodes, cur_valid_nodes);
+    }
+
+    /* ------------------------------------------------------------
+     * Phase 3: 在 rollout copy 上做 sequential greedy rollout
+     *          节点访问方式：input -> pCopy(base LAC) -> pCopy(roll LAC)
+     * ------------------------------------------------------------ */
+    for (i = 0; i < nRepCount; ++i) {
+        Sasimi_Cand_t *pCand = pReps[i].pCand;
+
+        Abc_Obj_t *pPoTargBase, *pPoSubBase;
+        Abc_Obj_t *pPoTargRoll, *pPoSubRoll;
+        Abc_Obj_t *pDriverOld, *pDriverOldReg, *pDriverNew;
+        Abc_Obj_t *pFanout;
+        int counter;
+        int fErrExceeded = 0;
+
+        /* 第1跳：input -> current prefix pNtkLAC */
+        pPoTargBase = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->TargPoId)->pCopy;
+        pPoSubBase  = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->SubPoId)->pCopy;
+
+        /* 第2跳：prefix pNtkLAC -> rollout copy pNtkRoll */
+        pPoTargRoll = pPoTargBase ? (Abc_Obj_t *)pPoTargBase->pCopy : NULL;
+        pPoSubRoll  = pPoSubBase  ? (Abc_Obj_t *)pPoSubBase->pCopy  : NULL;
+
+        if (!pPoTargRoll || !pPoSubRoll)
+            continue;
+
+        if (Sasimi_IsPseudoTargetDead(pPoTargRoll))
+            continue;
+
+        pDriverOld = Abc_ObjChild0(pPoTargRoll);
+        pDriverOldReg = Abc_ObjRegular(pDriverOld);
+        pDriverNew = Sasimi_GetReplacement(pPoTargRoll, pPoSubRoll, pCand->Type);
+
+        if (Sasimi_IsSameLit(pDriverOld, pDriverNew))
+            continue;
+
+        Vec_PtrClear(vModifiedFanouts);
+        Vec_IntClear(vModifiedFaninId);
+
+        Abc_ObjForEachFanout(pDriverOldReg, pFanout, k) {
+            int nFanins = Abc_ObjFaninNum(pFanout);
+            int idx;
+            for (idx = 0; idx < nFanins; ++idx) {
+                if (Abc_ObjRegular(Abc_ObjFanin(pFanout, idx)) == pDriverOldReg) {
+                    Vec_PtrPush(vModifiedFanouts, pFanout);
+                    Vec_IntPush(vModifiedFaninId, idx);
+                }
+            }
+        }
+
+        if (Vec_PtrSize(vModifiedFanouts) == 0)
+            continue;
+
+        pStats->tail_shadow_examined++;
+
+        /* apply patch on rollout copy */
+        Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+            Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k), pDriverNew);
+        }
+
+        /* acyclic check */
+        if (!Abc_NtkIsAcyclic(pNtkRoll)) {
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(
+                    pFanout,
+                    Vec_IntEntry(vModifiedFaninId, k),
+                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+            continue;
+        }
+
+        /* area improve check: 必须相对当前rollout状态继续改善 */
+        counter = Sasimi_MarkValidLogic(pNtkRoll);
+        if (counter >= cur_roll_valid_nodes) {
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(
+                    pFanout,
+                    Vec_IntEntry(vModifiedFaninId, k),
+                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+            Sasimi_MarkValidLogic(pNtkRoll);
+            continue;
+        }
+
+        /* incremental sim update on rollout copy */
+        Sasimi_UpdateSimAfterLocalPatch(
+            pNtkRoll, vSimInfoRoll, vTopoNodesRoll, vModifiedFanouts, nWords);
+
+        if (!pParams->fUseErrorDistance) {
+            fErrExceeded = Sasimi_FastCheckCurrentLacErrorHD(
+                vSortedPosRoll, vGoldPosVals, vSimInfoRoll, nWords, pParams->nPatterns,
+                pParams->nMaxError, pPatErrCnt);
+        } else {
+            fErrExceeded = Sasimi_FastCheckCurrentLacErrorED(
+                vSortedPosRoll, vGoldPosVals, vSimInfoRoll, pParams->nPatterns,
+                pPoBitIdx, pErrLimit, pTmpGoldVal, pTmpLacVal);
+        }
+
+        if (fErrExceeded) {
+            /* rollback only on rollout copy */
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(
+                    pFanout,
+                    Vec_IntEntry(vModifiedFaninId, k),
+                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+
+            Sasimi_UpdateSimAfterLocalPatch(
+                pNtkRoll, vSimInfoRoll, vTopoNodesRoll, vModifiedFanouts, nWords);
+            Sasimi_MarkValidLogic(pNtkRoll);
+            continue;
+        }
+
+        /* accept in rollout copy: 真正保留 */
+        {
+            int area_delta = cur_roll_valid_nodes - counter;
+            if (area_delta < 0)
+                area_delta = 0;
+
+            pStats->tail_shadow_passed++;
+            pStats->tail_shadow_area_delta_sum += area_delta;
+            if (area_delta > pStats->tail_shadow_area_delta_max)
+                pStats->tail_shadow_area_delta_max = area_delta;
+
+            cur_roll_valid_nodes = counter;
+        }
+    }
+
+    pStats->est_tail_pass_rate =
+        (pStats->tail_shadow_examined > 0)
+            ? ((double)pStats->tail_shadow_passed / (double)pStats->tail_shadow_examined)
+            : 0.0;
+
+    pStats->est_tail_mean_area_delta =
+        (pStats->tail_shadow_passed > 0)
+            ? ((double)pStats->tail_shadow_area_delta_sum / (double)pStats->tail_shadow_passed)
+            : 0.0;
+
+    /* 不再做 sample->full 的外推，直接用 rollout 的真实累计 gain */
+    pStats->est_tail_lac_gain = (double)pStats->tail_shadow_area_delta_sum;
+    if (pStats->est_tail_lac_gain < 0.0)
+        pStats->est_tail_lac_gain = 0.0;
+
+    if (fVerbose) {
+        printf("[TailRollout-copycopy] remCands=%d uniqTargs=%d liveTargs=%d "
+               "accepted=%d/%d cumGain=%d meanDelta=%.3f finalRollValid=%d\n",
+               pStats->tail_total_cands,
+               pStats->tail_unique_targets,
+               pStats->tail_live_targets,
+               pStats->tail_shadow_passed,
+               pStats->tail_shadow_examined,
+               pStats->tail_shadow_area_delta_sum,
+               pStats->est_tail_mean_area_delta,
+               cur_roll_valid_nodes);
+    }
+
+cleanup:
+    if (vModifiedFanouts)
+        Vec_PtrFree(vModifiedFanouts);
+    if (vModifiedFaninId)
+        Vec_IntFree(vModifiedFaninId);
+
+    if (vTopoNodesRoll)
+        Vec_PtrFree(vTopoNodesRoll);
+
+    if (vSimInfoRoll) {
+        void *pData;
+        Vec_PtrForEachEntry(void *, vSimInfoRoll, pData, i) {
+            if (pData)
+                ABC_FREE(pData);
+        }
+        Vec_PtrFree(vSimInfoRoll);
+    }
+
+    if (vSortedPosRoll)
+        Vec_PtrFree(vSortedPosRoll);
+
+    if (pNtkRoll)
+        Abc_NtkDelete(pNtkRoll);
+
+    ABC_FREE(pBestCandIdx);
+    ABC_FREE(pBestScore);
+    ABC_FREE(pSeenTarg);
+    ABC_FREE(pReps);
+}
+
+static void Sasimi_MotivStatsInit(Sasimi_MotivStats_t *pStats, Vec_Ptr_t *vCands)
+{
+    memset(pStats, 0, sizeof(Sasimi_MotivStats_t));
+
+    pStats->n_total_cands = vCands ? Vec_PtrSize(vCands) : 0;
+    pStats->first_accept_idx = -1;
+    pStats->last_accept_idx = -1;
+    pStats->acc_max_area_delta = 0;
+
+    /* tail profiling defaults */
+    pStats->tail_total_cands = 0;
+    pStats->tail_unique_targets = 0;
+    pStats->tail_live_targets = 0;
+    pStats->tail_best_gain_sum = 0;
+    pStats->tail_best_rgain_sum = 0;
+    pStats->tail_best_fcost_sum = 0;
+    pStats->tail_best_error_sum = 0;
+    pStats->tail_top8_gain_sum = 0;
+    pStats->tail_top16_gain_sum = 0;
+    pStats->tail_top32_gain_sum = 0;
+    pStats->tail_shadow_examined = 0;
+    pStats->tail_shadow_passed = 0;
+    pStats->tail_shadow_area_delta_sum = 0;
+    pStats->tail_shadow_area_delta_max = 0;
+
+    pStats->est_tail_pass_rate = 0.0;
+    pStats->est_tail_mean_area_delta = 0.0;
+    pStats->est_tail_lac_gain = 0.0;
+    pStats->est_tail_post_opt_gain = 0.0;
+    pStats->est_real_final_nodes = 0.0;
+}
+
+static void Sasimi_MotivStatsOnAccept(Sasimi_MotivStats_t *pStats, Sasimi_Cand_t *pCand,
+                                      int cand_idx, int area_before, int area_after) {
+    int area_delta = area_before - area_after;
+    if (area_delta < 0)
+        area_delta = 0;
+
+    pStats->n_accepted++;
+    pStats->acc_sum_gain += pCand->Gain;
+    pStats->acc_sum_rgain += pCand->rGain;
+    pStats->acc_sum_fcost += pCand->fCost;
+    pStats->acc_sum_error += pCand->ErrorVal;
+    pStats->acc_sum_area_delta += area_delta;
+
+    if (area_delta > pStats->acc_max_area_delta)
+        pStats->acc_max_area_delta = area_delta;
+
+    if (pStats->first_accept_idx < 0)
+        pStats->first_accept_idx = cand_idx;
+    pStats->last_accept_idx = cand_idx;
+}
+
+static FILE *Sasimi_MotivOpenCsvAppend(const char *pFileName)
+{
+    FILE *pFile;
+    long file_size;
+
+    if (pFileName == NULL || pFileName[0] == '\0')
+        return NULL;
+
+    pFile = fopen(pFileName, "a+");
+    if (pFile == NULL) {
+        Abc_Print(-1, "Warning: Cannot open motivation csv file %s.\n", pFileName);
+        return NULL;
+    }
+
+    fseek(pFile, 0, SEEK_END);
+    file_size = ftell(pFile);
+
+    if (file_size == 0) {
+        fprintf(pFile,
+                "round_id,trace,"
+                "fast_total_cands,fast_examined,fast_accepted,"
+                "fast_init_valid,fast_pre_post_valid,fast_final_valid,fast_total_gain,fast_lac_gain_only,fast_post_opt_gain,"
+                "fast_skip_pcopy_null,fast_skip_replaced,fast_skip_identical_driver,fast_skip_dead_target,fast_skip_same_lit,"
+                "fast_skip_no_fanout,fast_skip_cycle,fast_skip_no_area_improve,fast_skip_sim_guard,"
+                "fast_acc_sum_gain,fast_acc_sum_rgain,fast_acc_sum_fcost,fast_acc_sum_error,"
+                "fast_acc_sum_area_delta,fast_acc_max_area_delta,fast_first_accept_idx,fast_last_accept_idx,"
+                "fast_total_runtime_ms,fast_sum_cand_runtime_ms,"
+                "fast_tail_total_cands,fast_tail_unique_targets,fast_tail_live_targets,"
+                "fast_tail_best_gain_sum,fast_tail_best_rgain_sum,fast_tail_best_fcost_sum,fast_tail_best_error_sum,"
+                "fast_tail_top8_gain_sum,fast_tail_top16_gain_sum,fast_tail_top32_gain_sum,"
+                "fast_tail_shadow_examined,fast_tail_shadow_passed,fast_tail_shadow_area_delta_sum,fast_tail_shadow_area_delta_max,"
+                "fast_est_tail_pass_rate,fast_est_tail_mean_area_delta,fast_est_tail_lac_gain,fast_est_tail_post_opt_gain,fast_est_real_final_nodes,"
+                "real_total_cands,real_examined,real_accepted,"
+                "real_init_valid,real_pre_post_valid,real_final_valid,real_total_gain,real_lac_gain_only,real_post_opt_gain,"
+                "real_skip_pcopy_null,real_skip_replaced,real_skip_identical_driver,real_skip_dead_target,real_skip_same_lit,"
+                "real_skip_no_fanout,real_skip_cycle,real_skip_no_area_improve,real_skip_sim_guard,"
+                "real_skip_blacklist,real_skip_local_patterns,real_reject_sat_cex,real_reject_sat_timeout,"
+                "real_acc_sum_gain,real_acc_sum_rgain,real_acc_sum_fcost,real_acc_sum_error,"
+                "real_acc_sum_area_delta,real_acc_max_area_delta,real_first_accept_idx,real_last_accept_idx,"
+                "real_total_runtime_ms,real_sum_cand_runtime_ms,real_sum_solver_runtime_ms,"
+                "gap_final_nodes,pred_gap_final_nodes\n");
+    }
+
+    return pFile;
+}
+
+static void Sasimi_MotivWriteSummaryRow(
+    FILE *pFile,
+    int round_id,
+    const char *pTraceName,
+    Sasimi_MotivStats_t *pFast,
+    Sasimi_MotivStats_t *pReal)
+{
+    int pred_gap_final_nodes;
+
+    if (pFile == NULL || pFast == NULL || pReal == NULL)
+        return;
+
+    pred_gap_final_nodes = Sasimi_DoubleRoundToInt(pFast->est_real_final_nodes) - pReal->final_valid_nodes;
+
+    fprintf(pFile, "%d,\"%s\",", round_id, pTraceName ? pTraceName : "NA");
+
+    fprintf(pFile,
+            "%d,%d,%d,"
+            "%d,%d,%d,%d,%d,%d,"
+            "%d,%d,%d,%d,%d,%d,%d,%d,%d,"
+            "%d,%d,%d,%d,%d,%d,%d,%d,"
+            "%.4f,%.4f,",
+            pFast->n_total_cands,
+            pFast->n_examined,
+            pFast->n_accepted,
+            pFast->init_valid_nodes,
+            pFast->pre_post_valid_nodes,
+            pFast->final_valid_nodes,
+            pFast->total_gain,
+            pFast->lac_gain_only,
+            pFast->post_opt_gain,
+            pFast->n_skip_pcopy_null,
+            pFast->n_skip_replaced,
+            pFast->n_skip_identical_driver,
+            pFast->n_skip_dead_target,
+            pFast->n_skip_same_lit,
+            pFast->n_skip_no_fanout,
+            pFast->n_skip_cycle,
+            pFast->n_skip_no_area_improve,
+            pFast->n_skip_sim_guard,
+            pFast->acc_sum_gain,
+            pFast->acc_sum_rgain,
+            pFast->acc_sum_fcost,
+            pFast->acc_sum_error,
+            pFast->acc_sum_area_delta,
+            pFast->acc_max_area_delta,
+            pFast->first_accept_idx,
+            pFast->last_accept_idx,
+            pFast->total_runtime_ms,
+            pFast->sum_cand_runtime_ms);
+
+    fprintf(pFile,
+            "%d,%d,%d,"
+            "%d,%d,%d,%d,"
+            "%d,%d,%d,"
+            "%d,%d,%d,%d,"
+            "%.6f,%.6f,%.6f,%.6f,%.6f,",
+            pFast->tail_total_cands,
+            pFast->tail_unique_targets,
+            pFast->tail_live_targets,
+            pFast->tail_best_gain_sum,
+            pFast->tail_best_rgain_sum,
+            pFast->tail_best_fcost_sum,
+            pFast->tail_best_error_sum,
+            pFast->tail_top8_gain_sum,
+            pFast->tail_top16_gain_sum,
+            pFast->tail_top32_gain_sum,
+            pFast->tail_shadow_examined,
+            pFast->tail_shadow_passed,
+            pFast->tail_shadow_area_delta_sum,
+            pFast->tail_shadow_area_delta_max,
+            pFast->est_tail_pass_rate,
+            pFast->est_tail_mean_area_delta,
+            pFast->est_tail_lac_gain,
+            pFast->est_tail_post_opt_gain,
+            pFast->est_real_final_nodes);
+
+    fprintf(pFile,
+            "%d,%d,%d,"
+            "%d,%d,%d,%d,%d,%d,"
+            "%d,%d,%d,%d,%d,%d,%d,%d,%d,"
+            "%d,%d,%d,%d,"
+            "%d,%d,%d,%d,%d,%d,%d,%d,"
+            "%.4f,%.4f,%.4f,"
+            "%d,%d\n",
+            pReal->n_total_cands,
+            pReal->n_examined,
+            pReal->n_accepted,
+            pReal->init_valid_nodes,
+            pReal->pre_post_valid_nodes,
+            pReal->final_valid_nodes,
+            pReal->total_gain,
+            pReal->lac_gain_only,
+            pReal->post_opt_gain,
+            pReal->n_skip_pcopy_null,
+            pReal->n_skip_replaced,
+            pReal->n_skip_identical_driver,
+            pReal->n_skip_dead_target,
+            pReal->n_skip_same_lit,
+            pReal->n_skip_no_fanout,
+            pReal->n_skip_cycle,
+            pReal->n_skip_no_area_improve,
+            pReal->n_skip_sim_guard,
+            pReal->n_skip_blacklist,
+            pReal->n_skip_local_patterns,
+            pReal->n_reject_sat_cex,
+            pReal->n_reject_sat_timeout,
+            pReal->acc_sum_gain,
+            pReal->acc_sum_rgain,
+            pReal->acc_sum_fcost,
+            pReal->acc_sum_error,
+            pReal->acc_sum_area_delta,
+            pReal->acc_max_area_delta,
+            pReal->first_accept_idx,
+            pReal->last_accept_idx,
+            pReal->total_runtime_ms,
+            pReal->sum_cand_runtime_ms,
+            pReal->sum_solver_runtime_ms,
+            pFast->final_valid_nodes - pReal->final_valid_nodes,
+            pred_gap_final_nodes);
+}
+
+static int Sasimi_FastTopologyEvaluate_Motivation(Abc_Frame_t *pAbc, Abc_Ntk_t *pNtkInput,
+                                                  Abc_Ntk_t *pNtkGold, Vec_Ptr_t *vCands,
+                                                  Sasimi_Params_t *pParams,
+                                                  Sasimi_MotivStats_t *pStats, int fVerbose)
+{
+    Abc_Ntk_t *pNtkLAC = NULL;
+    Vec_Ptr_t *vModifiedFanouts = NULL;
+    Vec_Int_t *vModifiedFaninId = NULL;
+    Vec_Bit_t *vReplaced = NULL;
+
+    Vec_Ptr_t *vSortedPosLac = NULL;
+    Vec_Ptr_t *vSortedPosGold = NULL;
+    Vec_Ptr_t *vSimGold = NULL;
+    Vec_Ptr_t *vSimInfoLac = NULL;
+    Vec_Ptr_t *vGoldPosVals = NULL;
+    Vec_Ptr_t *vTopoNodes = NULL;
+
+    int *pPatErrCnt = NULL;
+    int *pPoBitIdx = NULL;
+    Sasimi_BigInt_t *pErrLimit = NULL;
+    Sasimi_BigInt_t *pTmpGoldVal = NULL;
+    Sasimi_BigInt_t *pTmpLacVal = NULL;
+
+    int counter, min_num_valid;
+    int num_fake_node = 0;
+    int i;
+    int tail_start_idx;
+    unsigned seed;
+    int nWords;
+    unsigned lastMask;
+
+    Sasimi_Cand_t *pCand;
+    double clkAll = Sasimi_WallTimeSec();
+
+    if (pStats)
+        Sasimi_MotivStatsInit(pStats, vCands);
+
+    tail_start_idx = vCands ? Vec_PtrSize(vCands) : 0;
+
+    /* 1. 初始化 LAC 网络 */
+    pNtkLAC = Abc_NtkStrash(pNtkInput, 1, 0, 0);
+    counter = Sasimi_MarkValidLogic(pNtkLAC);
+    min_num_valid = counter;
+
+    if (pStats)
+        pStats->init_valid_nodes = min_num_valid;
+
+    for (i = 0; i < Abc_NtkObjNumMax(pNtkLAC); i++) {
+        Abc_Obj_t *pObj = Abc_NtkObj(pNtkLAC, i);
+        if (pObj && Abc_ObjIsNode(pObj) && pObj->fMarkA == 0)
+            num_fake_node++;
+    }
+
+    if (fVerbose) {
+        printf("Initializing Fast Topology Evaluation Motivation (AIG Mode + SimGuard).\n");
+        printf("========================================================================================="
+               "=== Real/Fake cone node count: %d/%d\n",
+               min_num_valid, num_fake_node);
+    }
+
+    vModifiedFanouts = Vec_PtrAlloc(100);
+    vModifiedFaninId = Vec_IntAlloc(100);
+    vReplaced = Vec_BitStart(Abc_NtkObjNumMax(pNtkInput) + 1);
+
+    /* 2. 构建 valid true PO 对齐 */
+    vSortedPosLac = Abc_NtkCollectAndSortValidPos(pNtkLAC);
+    vSortedPosGold = Abc_NtkCollectAndSortValidPos(pNtkGold);
+
+    if (Vec_PtrSize(vSortedPosLac) != Vec_PtrSize(vSortedPosGold)) {
+        printf("Error: FastTopologyEvaluate_Motivation(): valid PO count mismatch (%d vs %d).\n",
+               Vec_PtrSize(vSortedPosLac), Vec_PtrSize(vSortedPosGold));
+        goto cleanup;
+    }
+
+    for (i = 0; i < Vec_PtrSize(vSortedPosLac); i++) {
+        Abc_Obj_t *pPoL = (Abc_Obj_t *)Vec_PtrEntry(vSortedPosLac, i);
+        Abc_Obj_t *pPoG = (Abc_Obj_t *)Vec_PtrEntry(vSortedPosGold, i);
+        if (strcmp(Abc_ObjName(pPoL), Abc_ObjName(pPoG)) != 0) {
+            printf("Error: FastTopologyEvaluate_Motivation(): valid PO mismatch at %d (%s vs %s).\n",
+                   i, Abc_ObjName(pPoL), Abc_ObjName(pPoG));
+            goto cleanup;
+        }
+    }
+
+    /* 3. 初始化随机仿真 */
+    seed = (unsigned)pParams->random_seed;
+    nWords = Abc_BitWordNum(pParams->nPatterns);
+    lastMask = Sasimi_LastWordMask(pParams->nPatterns);
+
+    vSimGold = Sasimi_RunRandomSim(pNtkGold, pParams, seed);
+    vGoldPosVals = Vec_PtrAlloc(Vec_PtrSize(vSortedPosGold));
+    {
+        Abc_Obj_t *pPoGold;
+        unsigned *pSrc;
+        unsigned *pDst;
+        Vec_PtrForEachEntry(Abc_Obj_t *, vSortedPosGold, pPoGold, i) {
+            pSrc = (unsigned *)Vec_PtrEntry(vSimGold, Abc_ObjId(pPoGold));
+            pDst = ABC_ALLOC(unsigned, nWords);
+            memcpy(pDst, pSrc, sizeof(unsigned) * nWords);
+            if (nWords > 0)
+                pDst[nWords - 1] &= lastMask;
+            Vec_PtrPush(vGoldPosVals, pDst);
+        }
+        Vec_PtrForEachEntry(void *, vSimGold, pSrc, i) {
+            if (pSrc)
+                ABC_FREE(pSrc);
+        }
+        Vec_PtrFree(vSimGold);
+        vSimGold = NULL;
+    }
+
+    vSimInfoLac = Sasimi_RunRandomSim(pNtkLAC, pParams, seed);
+    vTopoNodes = Abc_NtkDfs(pNtkLAC, 0);
+
+    if (!pParams->fUseErrorDistance) {
+        pPatErrCnt = ABC_ALLOC(int, pParams->nPatterns);
+    } else {
+        int nMaxPoBit = -1;
+        int nMinWords = 1;
+        pPoBitIdx =
+            Sasimi_LocalPatBuildPoBitIdx(vSortedPosGold, pParams->pPoConfigFile, &nMaxPoBit);
+        nMinWords = (nMaxPoBit >= 0) ? ((nMaxPoBit >> 5) + 1) : 1;
+
+        pErrLimit = Sasimi_BigIntParseUnsignedStr(
+            (pParams->pMaxErrorDistStr && pParams->pMaxErrorDistStr[0]) ? pParams->pMaxErrorDistStr
+                                                                        : "0",
+            nMinWords);
+
+        pTmpGoldVal = Sasimi_BigIntAlloc(
+            (pErrLimit && pErrLimit->nWords > nMinWords) ? pErrLimit->nWords : nMinWords);
+        pTmpLacVal = Sasimi_BigIntAlloc(
+            (pErrLimit && pErrLimit->nWords > nMinWords) ? pErrLimit->nWords : nMinWords);
+    }
+
+    /* 4. 遍历候选 */
+    Vec_PtrForEachEntry(Sasimi_Cand_t *, vCands, pCand, i) {
+        double clkTotal = Sasimi_WallTimeSec();
+        Abc_Obj_t *pPoTargLAC, *pPoSubLAC;
+        Abc_Obj_t *pDriverOld, *pDriverOldReg, *pDriverNew;
+        Abc_Obj_t *pFanout;
+        Abc_Obj_t *pTargDrvInput, *pSubDrvInput;
+        int k;
+        int fErrExceeded = 0;
+        int area_before = min_num_valid;
+
+        if (!pParams->is_const_lac &&
+            (i >= pParams->nTopK && pStats->n_accepted >= pParams->minAcc)) {
+            tail_start_idx = i;
+            break;
+        }
+
+        if (pStats)
+            pStats->n_examined++;
+
+        pPoTargLAC = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->TargPoId)->pCopy;
+        pPoSubLAC = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->SubPoId)->pCopy;
+
+        pTargDrvInput = Abc_ObjFanin0(Abc_NtkObj(pNtkInput, pCand->TargPoId));
+        pSubDrvInput = Abc_ObjFanin0(Abc_NtkObj(pNtkInput, pCand->SubPoId));
+
+        if (!pPoTargLAC || !pPoSubLAC) {
+            if (pStats)
+                pStats->n_skip_pcopy_null++;
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d failed because pCopy mapping is NULL. [%7.2f ms]\n",
+                       i, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            if (pStats)
+                pStats->sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        if (Vec_BitEntry(vReplaced, pCand->TargPoId)) {
+            if (pStats)
+                pStats->n_skip_replaced++;
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d target %d<%s> has already been replaced before. [%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            if (pStats)
+                pStats->sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        if (Abc_ObjId(pTargDrvInput) == Abc_ObjId(pSubDrvInput) && pCand->Type == 0) {
+            if (pStats)
+                pStats->n_skip_identical_driver++;
+            if (fVerbose)
+                printf("  [Skip] Candidate %d has identical target/substitute. [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            if (pStats)
+                pStats->sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        if (Sasimi_IsPseudoTargetDead(pPoTargLAC)) {
+            if (pStats)
+                pStats->n_skip_dead_target++;
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d target %d<%s> is dead in current LAC. [%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            if (pStats)
+                pStats->sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        pDriverOld = Abc_ObjChild0(pPoTargLAC);
+        pDriverOldReg = Abc_ObjRegular(pDriverOld);
+        pDriverNew = Sasimi_GetReplacement(pPoTargLAC, pPoSubLAC, pCand->Type);
+
+        if (Sasimi_IsSameLit(pDriverOld, pDriverNew)) {
+            if (pStats)
+                pStats->n_skip_same_lit++;
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d is a no-op replacement (%d<%s> <- %d<%s>, %s). [%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       pCand->SubPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->SubPoId)),
+                       pCand->Type == 0 ? "BUF" : "INV",
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            if (pStats)
+                pStats->sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        Vec_PtrClear(vModifiedFanouts);
+        Vec_IntClear(vModifiedFaninId);
+
+        Abc_ObjForEachFanout(pDriverOldReg, pFanout, k) {
+            int nFanins = Abc_ObjFaninNum(pFanout);
+            int idx;
+            for (idx = 0; idx < nFanins; idx++) {
+                if (Abc_ObjRegular(Abc_ObjFanin(pFanout, idx)) == pDriverOldReg) {
+                    Vec_PtrPush(vModifiedFanouts, pFanout);
+                    Vec_IntPush(vModifiedFaninId, idx);
+                }
+            }
+        }
+
+        if (Vec_PtrSize(vModifiedFanouts) == 0) {
+            if (pStats)
+                pStats->n_skip_no_fanout++;
+            if (fVerbose)
+                printf("  [Skip] Candidate %d has no fanout site to patch. [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            if (pStats)
+                pStats->sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        /* --- apply patch --- */
+        Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+            Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k), pDriverNew);
+        }
+
+        /* --- check 1: acyclic --- */
+        if (!Abc_NtkIsAcyclic(pNtkLAC)) {
+            if (pStats)
+                pStats->n_skip_cycle++;
+            if (fVerbose)
+                printf("  [Skip] Candidate %d created a cycle (Rolling back). [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+            if (pStats)
+                pStats->sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        /* --- check 2: area improve --- */
+        counter = Sasimi_MarkValidLogic(pNtkLAC);
+        if (min_num_valid < counter) {
+            if (pStats)
+                pStats->n_skip_no_area_improve++;
+            if (fVerbose)
+                printf("  [Skip] Candidate %d leads no area improve, %d <= %d (Rolling back). [%7.2f ms]\n",
+                       i, min_num_valid, counter, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+            Sasimi_MarkValidLogic(pNtkLAC);
+            if (pStats)
+                pStats->sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        /* --- check 3: incremental random simulation error guard --- */
+        Sasimi_UpdateSimAfterLocalPatch(pNtkLAC, vSimInfoLac, vTopoNodes, vModifiedFanouts, nWords);
+
+        if (!pParams->fUseErrorDistance) {
+            fErrExceeded = Sasimi_FastCheckCurrentLacErrorHD(
+                vSortedPosLac, vGoldPosVals, vSimInfoLac, nWords, pParams->nPatterns,
+                pParams->nMaxError, pPatErrCnt);
+        } else {
+            fErrExceeded = Sasimi_FastCheckCurrentLacErrorED(
+                vSortedPosLac, vGoldPosVals, vSimInfoLac, pParams->nPatterns, pPoBitIdx, pErrLimit,
+                pTmpGoldVal, pTmpLacVal);
+        }
+
+        if (fErrExceeded) {
+            if (pStats)
+                pStats->n_skip_sim_guard++;
+            if (fVerbose) {
+                if (!pParams->fUseErrorDistance)
+                    printf("  [Skip] Candidate %d violates random-sim HD constraint (Rolling back). [%7.2f ms]\n",
+                           i, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+                else
+                    printf("  [Skip] Candidate %d violates random-sim ED constraint (Rolling back). [%7.2f ms]\n",
+                           i, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+
+            /* rollback netlist */
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+
+            /* rollback sim */
+            Sasimi_UpdateSimAfterLocalPatch(pNtkLAC, vSimInfoLac, vTopoNodes, vModifiedFanouts,
+                                            nWords);
+            Sasimi_MarkValidLogic(pNtkLAC);
+
+            if (pStats)
+                pStats->sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        /* --- accept fast candidate --- */
+        Vec_BitWriteEntry(vReplaced, pCand->TargPoId, 1);
+
+        if (pStats)
+            Sasimi_MotivStatsOnAccept(pStats, pCand, i, area_before, counter);
+
+        min_num_valid = counter;
+
+        if (fVerbose) {
+            char *pOldName = Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId));
+            char *pNewName = Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->SubPoId));
+            const char *pColor = "\033[0m";
+            const char *pReset = "\033[0m";
+
+            if (pNewName && strncmp(pNewName, "rc", 2) == 0)
+                pColor = "\033[32m";
+            else if (pNewName && strncmp(pNewName, "fc", 2) == 0)
+                pColor = "\033[35m";
+
+            printf("%s  [Accept] Candidate %d (%d<%s> <- %d<%s>, %s, Gain: %d, rGain: %d, "
+                   "fCost: %d, Error: %d) applied, RealConeNodes = %d. [%7.2f ms]%s\n",
+                   pColor, i, pCand->TargPoId, pOldName, pCand->SubPoId, pNewName,
+                   pCand->Type == 0 ? "BUF" : "INV", pCand->Gain, pCand->rGain, pCand->fCost,
+                   pCand->ErrorVal, min_num_valid, 1000.0 * (Sasimi_WallTimeSec() - clkTotal),
+                   pReset);
+        }
+
+        if (pStats)
+            pStats->sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+    }
+
+    /* 4.5 profile remaining tail before removing pseudo POs / post-opt */
+    // 添加计时器
+    double clkTail = Sasimi_WallTimeSec();
+    if (pStats && tail_start_idx < Vec_PtrSize(vCands)) {
+        Sasimi_ProfileRemainingTail(
+            pNtkInput,
+            pNtkLAC,
+            vCands,
+            tail_start_idx,
+            pParams,
+            pStats,
+            vReplaced,
+            vSortedPosLac,
+            vGoldPosVals,
+            vSimInfoLac,
+            vTopoNodes,
+            nWords,
+            pPatErrCnt,
+            pPoBitIdx,
+            pErrLimit,
+            pTmpGoldVal,
+            pTmpLacVal,
+            min_num_valid,
+            0);
+    }
+    printf("  [Profile] Remaining tail profiling completed. [%7.2f ms]\n",
+           1000.0 * (Sasimi_WallTimeSec() - clkTail));
+
+    /* 删除 pseudo-po */
+    Abc_NtkRemoveTempPos(pNtkLAC);
+
+    if (pStats)
+        pStats->pre_post_valid_nodes = min_num_valid;
+
+    /* post opt */
+    if (pParams->post_opt_mode != NULL) {
+        pAbc->pNtkCur = pNtkLAC;
+        Abc_CommandExecute(pAbc, pParams->post_opt_mode);
+        pNtkLAC = pAbc->pNtkCur;
+        pAbc->pNtkCur = NULL;
+        min_num_valid = Sasimi_MarkValidLogic(pNtkLAC);
+    }
+
+    if (pStats) {
+        double rho_post = 0.0;
+
+        pStats->final_valid_nodes = min_num_valid;
+        pStats->lac_gain_only = pStats->init_valid_nodes - pStats->pre_post_valid_nodes;
+        pStats->post_opt_gain = pStats->pre_post_valid_nodes - pStats->final_valid_nodes;
+        pStats->total_gain = pStats->init_valid_nodes - pStats->final_valid_nodes;
+        pStats->total_runtime_ms = 1000.0 * (Sasimi_WallTimeSec() - clkAll);
+
+        if (pStats->lac_gain_only > 0)
+            rho_post = (double)pStats->post_opt_gain / (double)pStats->lac_gain_only;
+        if (rho_post < 0.0)
+            rho_post = 0.0;
+
+        pStats->est_tail_post_opt_gain = rho_post * pStats->est_tail_lac_gain;
+        pStats->est_real_final_nodes =
+            (double)pStats->final_valid_nodes
+            - pStats->est_tail_lac_gain
+            - pStats->est_tail_post_opt_gain;
+
+        if (pStats->est_real_final_nodes < 0.0)
+            pStats->est_real_final_nodes = 0.0;
+    }
+
+    if (fVerbose) {
+        printf("Final Valid Candidates (Fast Topology + Sim Verified): %d / %d\n",
+               pStats ? pStats->n_accepted : 0, Vec_PtrSize(vCands));
+        printf("  Expected Final Cost = %d\n", min_num_valid);
+        if (pStats) {
+            printf("  Predicted Real Final Cost = %.3f (tail_lac=%.3f, tail_post=%.3f)\n",
+                   pStats->est_real_final_nodes,
+                   pStats->est_tail_lac_gain,
+                   pStats->est_tail_post_opt_gain);
+        }
+    }
+
+cleanup:
+    if (vReplaced)
+        Vec_BitFree(vReplaced);
+    if (vModifiedFanouts)
+        Vec_PtrFree(vModifiedFanouts);
+    if (vModifiedFaninId)
+        Vec_IntFree(vModifiedFaninId);
+
+    if (vTopoNodes)
+        Vec_PtrFree(vTopoNodes);
+
+    if (vGoldPosVals) {
+        void *pData;
+        Vec_PtrForEachEntry(void *, vGoldPosVals, pData, i) {
+            if (pData)
+                ABC_FREE(pData);
+        }
+        Vec_PtrFree(vGoldPosVals);
+    }
+
+    if (vSimInfoLac) {
+        void *pData;
+        Vec_PtrForEachEntry(void *, vSimInfoLac, pData, i) {
+            if (pData)
+                ABC_FREE(pData);
+        }
+        Vec_PtrFree(vSimInfoLac);
+    }
+
+    if (vSortedPosLac)
+        Vec_PtrFree(vSortedPosLac);
+    if (vSortedPosGold)
+        Vec_PtrFree(vSortedPosGold);
+
+    ABC_FREE(pPatErrCnt);
+    ABC_FREE(pPoBitIdx);
+    Sasimi_BigIntFree(pErrLimit);
+    Sasimi_BigIntFree(pTmpGoldVal);
+    Sasimi_BigIntFree(pTmpLacVal);
+
+    if (pNtkLAC)
+        Abc_NtkDelete(pNtkLAC);
+
+    return min_num_valid;
+}
+
+static int Sasimi_VerifyAndExport_Motivation(Abc_Frame_t *pAbc, Abc_Ntk_t *pNtkInput,
+                                             Abc_Ntk_t *pNtkGold, Vec_Ptr_t *vCands,
+                                             Sasimi_Params_t *pParams, char *pFileNameOut,
+                                             char *pFileNameFinal, char *pFileNamePat,
+                                             char *pFileNameMotivCsv, int fVerbose) {
+    extern int Abc_NtkMiterSatCmsat(Abc_Ntk_t * pNtk, ABC_INT64_T nConfLimit, ABC_INT64_T nInsLimit,
+                                    int fVerbose, int *pModel, int *piVars, int nThreads);
+
+    FILE *pFile = fopen(pFileNameOut, "w");
+    FILE *pCsv = NULL;
+    double clkSolver, clkTotal;
+    double clkAll = Sasimi_WallTimeSec();
+
+    int nValidSatCands = 0;
+    int nBlackListCands = 0;
+    st__table *tUniquePatterns = NULL;
+
+    Abc_Ntk_t *pNtkLAC = NULL;
+    Sasimi_SigMan_t *pSigMan = NULL;
+    Sasimi_Blacklist_t *pBlacklist = NULL;
+    Sasimi_LocalPatDb_t *pLocalPatDb = NULL;
+    int fUseBlacklist = 0;
+
+    Vec_Ptr_t *vModifiedFanouts = NULL;
+    Vec_Int_t *vModifiedFaninId = NULL;
+    Vec_Bit_t *vReplaced = NULL;
+
+    int counter, min_num_valid;
+    int num_fake_node = 0;
+    Sasimi_Cand_t *pCand;
+    int i;
+
+    Sasimi_MotivStats_t fastStats;
+    Sasimi_MotivStats_t realStats;
+
+    Sasimi_MotivStatsInit(&fastStats, vCands);
+    Sasimi_MotivStatsInit(&realStats, vCands);
+
+    if (pFile == NULL) {
+        Abc_Print(-1, "Error: Cannot open output file %s.\n", pFileNameOut);
+        assert(false);
+        return Sasimi_MarkValidLogic(pNtkInput);
+    }
+
+    if (pFileNamePat)
+        tUniquePatterns = st__init_table(strcmp, st__strhash);
+
+    /* =========================================================
+     * 0) 先收集 fast motivation trace
+     * ========================================================= */
+    Sasimi_FastTopologyEvaluate_Motivation(pAbc, pNtkInput, pNtkGold, vCands, pParams, &fastStats,
+                                           0);
+
+    /* =========================================================
+     * 1) 真实 VerifyAndExport 主流程
+     * ========================================================= */
+    pNtkLAC = Abc_NtkStrash(pNtkInput, 1, 0, 0);
+
+    pSigMan = Sasimi_SigManStart(pNtkLAC);
+    pBlacklist = NULL;
+    pLocalPatDb = Sasimi_LocalPatDbStart(pNtkGold, pNtkLAC, pParams);
+    fUseBlacklist = 0;
+
+    if (pParams && pParams->pBlacklistFile && Sasimi_EnsureFileUsable(pParams->pBlacklistFile)) {
+        pBlacklist = Sasimi_BlacklistStart(pParams->pBlacklistFile);
+        Sasimi_BlacklistLoadFromFile(pBlacklist);
+        fUseBlacklist = 1;
+
+        if (fVerbose)
+            printf("Blacklist enabled: %s\n", pParams->pBlacklistFile);
+
+        if (pSigMan && vCands && Vec_PtrSize(vCands) > 0)
+            nBlackListCands =
+                Sasimi_PrefilterCandsByBlacklist(pNtkInput, pSigMan, pBlacklist, vCands, fVerbose);
+    } else {
+        if (fVerbose && pParams && pParams->pBlacklistFile && pParams->pBlacklistFile[0] != '\0')
+            printf("Blacklist disabled because file does not exist: %s\n", pParams->pBlacklistFile);
+    }
+
+    counter = Sasimi_MarkValidLogic(pNtkLAC);
+    min_num_valid = counter;
+    realStats.init_valid_nodes = min_num_valid;
+
+    for (i = 0; i < Abc_NtkObjNumMax(pNtkLAC); i++) {
+        Abc_Obj_t *pObj = Abc_NtkObj(pNtkLAC, i);
+        if (pObj && Abc_ObjIsNode(pObj) && pObj->fMarkA == 0)
+            num_fake_node++;
+    }
+
+    if (fVerbose) {
+        printf("Initializing Incremental LAC Verification (AIG Mode)...\n");
+        printf("==================================================================================="
+               "=== Real/Fake cone node count: %d/%d\n",
+               min_num_valid, num_fake_node);
+    }
+
+    vModifiedFanouts = Vec_PtrAlloc(100);
+    vModifiedFaninId = Vec_IntAlloc(100);
+    vReplaced = Vec_BitStart(Abc_NtkObjNumMax(pNtkInput) + 1);
+
+    Vec_PtrForEachEntry(Sasimi_Cand_t *, vCands, pCand, i) {
+        Abc_Obj_t *pPoTargLAC, *pPoSubLAC;
+        Abc_Obj_t *pDriverOld, *pDriverOldReg, *pDriverNew;
+        Abc_Obj_t *pFanout;
+        Abc_Obj_t *pTargDrv, *pSubDrv;
+        int k;
+        int area_before = min_num_valid;
+
+        clkTotal = Sasimi_WallTimeSec();
+
+        if (!pParams->is_const_lac && (i >= pParams->nTopK && nValidSatCands >= pParams->minAcc))
+            break;
+
+        realStats.n_examined++;
+
+        pPoTargLAC = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->TargPoId)->pCopy;
+        pPoSubLAC = (Abc_Obj_t *)Abc_NtkObj(pNtkInput, pCand->SubPoId)->pCopy;
+        pTargDrv = Abc_ObjFanin0(Abc_NtkObj(pNtkInput, pCand->TargPoId));
+        pSubDrv = Abc_ObjFanin0(Abc_NtkObj(pNtkInput, pCand->SubPoId));
+
+        if (!pPoTargLAC || !pPoSubLAC) {
+            realStats.n_skip_pcopy_null++;
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d failed because pCopy mapping is NULL (targetCopy=%p, "
+                       "subCopy=%p). [%7.2f ms]\n",
+                       i, (void *)pPoTargLAC, (void *)pPoSubLAC,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            realStats.sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        if (fVerbose) {
+            const char *pTargName = Abc_ObjName(pPoTargLAC);
+            const char *pSubName = Abc_ObjName(pPoSubLAC);
+            const char *pTypeName = (pCand->Type == 0) ? "BUF" : (pCand->Type == 1) ? "INV" : "UNK";
+            printf("[Cand %-4d targ=%-12s sub=%-12s type=%-3s gain=%-4d rgain=%-4d fcost=%-3d "
+                   "err=%-8d] ",
+                   i, pTargName, pSubName, pTypeName, pCand->Gain, pCand->rGain, pCand->fCost,
+                   pCand->ErrorVal);
+        }
+
+        if (Vec_BitEntry(vReplaced, pCand->TargPoId)) {
+            realStats.n_skip_replaced++;
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d target %d<%s> has already been replaced before. "
+                       "[%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            realStats.sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        if (Abc_ObjId(pTargDrv) == Abc_ObjId(pSubDrv) && pCand->Type == 0) {
+            realStats.n_skip_identical_driver++;
+            if (fVerbose)
+                printf("  [Skip] Candidate %d has identical target/substitute. [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            realStats.sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        if (Sasimi_IsPseudoTargetDead(pPoTargLAC)) {
+            realStats.n_skip_dead_target++;
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d target %d<%s> is dead in current LAC. [%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            realStats.sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        pDriverOld = Abc_ObjChild0(pPoTargLAC);
+        pDriverOldReg = Abc_ObjRegular(pDriverOld);
+        pDriverNew = Sasimi_GetReplacement(pPoTargLAC, pPoSubLAC, pCand->Type);
+
+        if (Sasimi_IsSameLit(pDriverOld, pDriverNew)) {
+            realStats.n_skip_same_lit++;
+            if (fVerbose) {
+                printf("  [Skip] Candidate %d is a no-op replacement (%d<%s> <- %d<%s>, %s). "
+                       "[%7.2f ms]\n",
+                       i, pCand->TargPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                       pCand->SubPoId, Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->SubPoId)),
+                       pCand->Type == 0 ? "BUF" : "INV",
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            }
+            realStats.sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        Vec_PtrClear(vModifiedFanouts);
+        Vec_IntClear(vModifiedFaninId);
+        Abc_ObjForEachFanout(pDriverOldReg, pFanout, k) {
+            int nFanins = Abc_ObjFaninNum(pFanout);
+            int idx;
+            for (idx = 0; idx < nFanins; idx++) {
+                if (Abc_ObjRegular(Abc_ObjFanin(pFanout, idx)) == pDriverOldReg) {
+                    Vec_PtrPush(vModifiedFanouts, pFanout);
+                    Vec_IntPush(vModifiedFaninId, idx);
+                }
+            }
+        }
+
+        if (Vec_PtrSize(vModifiedFanouts) == 0) {
+            realStats.n_skip_no_fanout++;
+            if (fVerbose)
+                printf("  [Skip] Candidate %d has no fanout site to patch. [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+            realStats.sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k)
+            Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k), pDriverNew);
+
+        if (!Abc_NtkIsAcyclic(pNtkLAC)) {
+            realStats.n_skip_cycle++;
+            if (fVerbose)
+                printf("  [Skip] Candidate %d created a cycle (Rolling back). [%7.2f ms]\n", i,
+                       1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+            realStats.sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        counter = Sasimi_MarkValidLogic(pNtkLAC);
+        if (min_num_valid < counter) {
+            realStats.n_skip_no_area_improve++;
+            if (fVerbose)
+                printf("  [Skip] Candidate %d leads no area improve, %d <= %d (Rolling back). "
+                       "[%7.2f ms]\n",
+                       i, min_num_valid, counter, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+
+            Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                Abc_ObjPatchFaninId(pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                                    Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+            }
+            Sasimi_MarkValidLogic(pNtkLAC);
+            realStats.sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+            continue;
+        }
+
+        if (fUseBlacklist && pSigMan) {
+            Abc_Obj_t *pSubDriverReg = Abc_ObjRegular(Abc_ObjChild0(pPoSubLAC));
+            uint64_t SigTarg = Sasimi_SigManGetObjSig(pSigMan, pDriverOldReg);
+            uint64_t SigSub = Sasimi_SigManGetObjSig(pSigMan, pSubDriverReg);
+            if (Sasimi_BlacklistHas(pBlacklist, SigTarg, SigSub, pCand->Type)) {
+                realStats.n_skip_blacklist++;
+                if (fVerbose) {
+                    printf("  [Skip] Candidate %d hit blacklist <SigTarg,SigSub,%s>. Rolling back. "
+                           "[%7.2f ms]\n",
+                           i, pCand->Type == 0 ? "BUF" : "INV",
+                           1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+                }
+                Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                    Abc_ObjPatchFaninId(
+                        pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                        Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+                }
+                Sasimi_MarkValidLogic(pNtkLAC);
+                realStats.sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+                continue;
+            }
+        }
+
+        if (pLocalPatDb && Vec_PtrSize(pLocalPatDb->vPats) > 0) {
+            if (Sasimi_FailsOnLocalPatterns(pLocalPatDb, pParams, fVerbose, i)) {
+                realStats.n_skip_local_patterns++;
+                if (fVerbose) {
+                    printf("  [Skip] Candidate %d rejected by local counterexample patterns. "
+                           "Rolling back. [%7.2f ms]\n",
+                           i, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+                }
+                Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                    Abc_ObjPatchFaninId(
+                        pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                        Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+                }
+                Sasimi_MarkValidLogic(pNtkLAC);
+                realStats.sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+                continue;
+            }
+        }
+
+        {
+            Abc_Ntk_t *pMiter = NULL;
+            int satResult;
+
+            if (pParams->fUseErrorDistance) {
+                pMiter = Abc_NtkBuildErrorDistanceMiterFull(
+                    pNtkGold, pNtkLAC, pParams->pPoConfigFile,
+                    pParams->pMaxErrorDistStr ? pParams->pMaxErrorDistStr : "0");
+            } else {
+                pMiter =
+                    Abc_NtkBuildHammingDistanceMiterFull(pNtkGold, pNtkLAC, pParams->nMaxError);
+            }
+            assert(pMiter != NULL);
+
+            clkSolver = Sasimi_WallTimeSec();
+            if (pParams->fUseCmsat) {
+                int nPis = Abc_NtkPiNum(pMiter);
+
+                if (pMiter->pModel)
+                    ABC_FREE(pMiter->pModel);
+                pMiter->pModel = ABC_ALLOC(int, nPis);
+                memset(pMiter->pModel, 0, sizeof(int) * nPis);
+
+                satResult =
+                    Abc_NtkMiterSatCmsat(pMiter, (ABC_INT64_T)5000000, (ABC_INT64_T)50000000, 0,
+                                         pMiter->pModel, NULL, pParams->nCmsatThreads);
+            } else {
+                satResult = Abc_NtkMiterSat(pMiter, (ABC_INT64_T)5000000, (ABC_INT64_T)50000000, 0,
+                                            NULL, NULL);
+            }
+
+            clkSolver = Sasimi_WallTimeSec() - clkSolver;
+            realStats.sum_solver_runtime_ms += clkSolver * 1000.0;
+
+            if (satResult == 1) {
+                char *pOldName = Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId));
+                char *pNewName = Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->SubPoId));
+
+                nValidSatCands++;
+                Vec_BitWriteEntry(vReplaced, pCand->TargPoId, 1);
+
+                Sasimi_MotivStatsOnAccept(&realStats, pCand, i, area_before, counter);
+
+                min_num_valid = counter;
+
+                fprintf(pFile, "%s %s%s\n", Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->TargPoId)),
+                        ((pCand->Type == 1) ^ Abc_ObjIsComplement(Abc_ObjChild0(pPoTargLAC)) ^
+                         Abc_ObjIsComplement(Abc_ObjChild0(pPoSubLAC)))
+                            ? "!"
+                            : "",
+                        Abc_ObjName(Abc_NtkObj(pNtkInput, pCand->SubPoId)));
+
+                if (pSigMan)
+                    Sasimi_SigManUpdateFromDriverFanouts(pSigMan, pDriverOldReg);
+
+                if (fVerbose) {
+                    const char *pColor = "\033[0m";
+                    const char *pReset = "\033[0m";
+
+                    if (pNewName && strncmp(pNewName, "rc", 2) == 0)
+                        pColor = "\033[32m";
+                    else if (pNewName && strncmp(pNewName, "fc", 2) == 0)
+                        pColor = "\033[35m";
+
+                    printf(
+                        "%s  [Accept] Candidate %d (%d<%s> <- %d<%s>, %s, Gain: %d, rGain: %d, "
+                        "fCost: %d, Error: %d) applied, RealConeNodes = %d. Solver Time consumed: "
+                        "%7.2f ms. [%7.2f ms]%s\n",
+                        pColor, i, pCand->TargPoId, pOldName, pCand->SubPoId, pNewName,
+                        pCand->Type == 0 ? "BUF" : "INV", pCand->Gain, pCand->rGain, pCand->fCost,
+                        pCand->ErrorVal, min_num_valid, clkSolver * 1000.0,
+                        1000.0 * (Sasimi_WallTimeSec() - clkTotal), pReset);
+                }
+
+            } else {
+                if (satResult == 0 && tUniquePatterns) {
+                    int nPis = Abc_NtkPiNum(pMiter);
+                    char *pPatternStr = ABC_ALLOC(char, nPis + 1);
+                    Vec_Ptr_t *vPisSorted = Vec_PtrAlloc(nPis);
+                    Abc_Obj_t *pPi;
+                    int x;
+
+                    realStats.n_reject_sat_cex++;
+
+                    Abc_NtkForEachPi(pMiter, pPi, x) {
+                        pPi->iTemp = x;
+                        Vec_PtrPush(vPisSorted, pPi);
+                    }
+                    qsort(Vec_PtrArray(vPisSorted), Vec_PtrSize(vPisSorted), sizeof(void *),
+                          Abc_ObjNameCompare);
+
+                    Vec_PtrForEachEntry(Abc_Obj_t *, vPisSorted, pPi, x) {
+                        pPatternStr[x] = (pMiter->pModel[pPi->iTemp] > 0) ? '1' : '0';
+                    }
+
+                    pPatternStr[nPis] = '\0';
+                    Vec_PtrFree(vPisSorted);
+
+                    if (!st__is_member(tUniquePatterns, pPatternStr)) {
+                        st__insert(tUniquePatterns, pPatternStr, NULL);
+                        if (pLocalPatDb)
+                            Sasimi_LocalPatDbInsert(pLocalPatDb, Extra_UtilStrsav(pPatternStr));
+
+                        if (fVerbose) {
+                            printf(
+                                "\033[33m  [Reject] Candidate %d failed SAT check with new "
+                                "counter-example pattern. "
+                                "Rolling back. Solver Time consumed: %7.2f ms. [%7.2f ms]\033[0m\n",
+                                i, clkSolver * 1000.0, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+                        }
+                    } else {
+                        ABC_FREE(pPatternStr);
+                        if (fVerbose) {
+                            printf(
+                                "\033[33m  [Reject] Candidate %d failed SAT check with redundant "
+                                "counter-example pattern. "
+                                "Rolling back. Solver Time consumed: %7.2f ms. [%7.2f ms]\033[0m\n",
+                                i, clkSolver * 1000.0, 1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+                        }
+                    }
+
+                } else {
+                    realStats.n_reject_sat_timeout++;
+
+                    if (fUseBlacklist && pSigMan) {
+                        Abc_Obj_t *pSubDriverReg = Abc_ObjRegular(Abc_ObjChild0(pPoSubLAC));
+                        uint64_t SigTarg = Sasimi_SigManGetObjSig(pSigMan, pDriverOldReg);
+                        uint64_t SigSub = Sasimi_SigManGetObjSig(pSigMan, pSubDriverReg);
+                        Sasimi_BlacklistInsert(pBlacklist, SigTarg, SigSub, pCand->Type);
+                    }
+
+                    if (fVerbose) {
+                        printf("\033[31m  [Reject] Candidate %d SAT solver timeout (satResult = "
+                               "%d). Rolling back. "
+                               "Solver Time consumed: %7.2f ms. [%7.2f ms]\033[0m\n",
+                               i, satResult, clkSolver * 1000.0,
+                               1000.0 * (Sasimi_WallTimeSec() - clkTotal));
+                    }
+                }
+
+                Vec_PtrForEachEntry(Abc_Obj_t *, vModifiedFanouts, pFanout, k) {
+                    Abc_ObjPatchFaninId(
+                        pFanout, Vec_IntEntry(vModifiedFaninId, k),
+                        Abc_ObjNotCond(pDriverOldReg, Abc_ObjIsComplement(pDriverNew)));
+                }
+
+                Sasimi_MarkValidLogic(pNtkLAC);
+            }
+
+            Abc_NtkDelete(pMiter);
+        }
+
+        realStats.sum_cand_runtime_ms += 1000.0 * (Sasimi_WallTimeSec() - clkTotal);
+    }
+
+    Abc_NtkRemoveTempPos(pNtkLAC);
+    realStats.pre_post_valid_nodes = min_num_valid;
+
+    if (pParams->post_opt_mode != NULL) {
+        pAbc->pNtkCur = pNtkLAC;
+        Abc_CommandExecute(pAbc, pParams->post_opt_mode);
+        pNtkLAC = pAbc->pNtkCur;
+        pAbc->pNtkCur = NULL;
+        min_num_valid = Sasimi_MarkValidLogic(pNtkLAC);
+    }
+
+    if (pFileNameFinal) {
+        if (fVerbose)
+            printf("Dumping final LAC netlist to %s...\n", pFileNameFinal);
+
+        Abc_NtkCleanMarkA(pNtkLAC);
+        Abc_NtkCleanMarkB(pNtkLAC);
+        Abc_NtkCleanMarkA(pNtkGold);
+        Abc_NtkCleanMarkB(pNtkGold);
+        {
+            Abc_Ntk_t *pNtktemp = Abc_NtkStrash(pNtkLAC, 1, 0, 0);
+            Io_Write(pNtktemp, pFileNameFinal, IO_FILE_EQN);
+            Abc_NtkDelete(pNtktemp);
+        }
+    }
+
+    if (tUniquePatterns) {
+        if (st__count(tUniquePatterns) > 0) {
+            if (fVerbose)
+                printf("Dumping %d unique counter-example patterns to %s...\n",
+                       st__count(tUniquePatterns), pFileNamePat);
+
+            {
+                FILE *pFilePat = fopen(pFileNamePat, "a");
+                if (pFilePat) {
+                    st__generator *gen;
+                    char *pPat;
+                    st__foreach_item(tUniquePatterns, gen, (const char **)&pPat, NULL) {
+                        fprintf(pFilePat, "%s\n", pPat);
+                        ABC_FREE(pPat);
+                    }
+                    fclose(pFilePat);
+                } else {
+                    Abc_Print(-1, "Error: Cannot open pattern file for writing.\n");
+                }
+            }
+        }
+        st__free_table(tUniquePatterns);
+        tUniquePatterns = NULL;
+    }
+
+    if (fUseBlacklist && pBlacklist)
+        Sasimi_BlacklistAppendNewToFile(pBlacklist);
+
+    realStats.final_valid_nodes = min_num_valid;
+    realStats.lac_gain_only = realStats.init_valid_nodes - realStats.pre_post_valid_nodes;
+    realStats.post_opt_gain = realStats.pre_post_valid_nodes - realStats.final_valid_nodes;
+    realStats.total_gain = realStats.init_valid_nodes - realStats.final_valid_nodes;
+    realStats.total_runtime_ms = 1000.0 * (Sasimi_WallTimeSec() - clkAll);
+
+    printf("Final Valid Candidates (SAT Verified): %d / %d  (blacklist_prefiltered=%d, "
+           "local_patterns=%d)\n",
+           nValidSatCands, Vec_PtrSize(vCands), nBlackListCands,
+           pLocalPatDb ? Vec_PtrSize(pLocalPatDb->vPats) : 0);
+
+    /* =========================================================
+     * 2) append motivation summary row
+     * ========================================================= */
+    pCsv = Sasimi_MotivOpenCsvAppend(pFileNameMotivCsv);
+    if (pCsv) {
+        Sasimi_MotivWriteSummaryRow(
+            pCsv,
+            pParams ? pParams->round_id : -1,
+            pFileNameOut ? pFileNameOut : "NA",
+            &fastStats,
+            &realStats );
+        fclose(pCsv);
+        pCsv = NULL;
     }
 
     Vec_BitFree(vReplaced);
@@ -61869,7 +66128,73 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
     Abc_NtkDelete(pNtkLAC);
     fclose(pFile);
 
-    return nValidSatCands;
+    return min_num_valid;
+}
+
+static char *Sasimi_BuildMotivationCsvPath(const char *pBasePath) {
+    char *pDir = NULL;
+    char *pBase = NULL;
+    char *pStem = NULL;
+    char *pFolder = NULL;
+    char *pCsvPath = NULL;
+    const char *pSlash;
+    const char *pDot;
+    int nDirLen, nStemLen, nFolderLen, nCsvLen;
+
+    if (pBasePath == NULL || pBasePath[0] == '\0')
+        return NULL;
+
+    /* 1) split dir + basename */
+    pSlash = strrchr(pBasePath, '/');
+    if (pSlash) {
+        nDirLen = (int)(pSlash - pBasePath);
+        pDir = ABC_ALLOC(char, nDirLen + 1);
+        memcpy(pDir, pBasePath, nDirLen);
+        pDir[nDirLen] = '\0';
+
+        pBase = Extra_UtilStrsav(pSlash + 1);
+    } else {
+        pDir = Extra_UtilStrsav(".");
+        pBase = Extra_UtilStrsav(pBasePath);
+    }
+
+    /* 2) remove extension -> stem */
+    pDot = strrchr(pBase, '.');
+    if (pDot && pDot != pBase)
+        nStemLen = (int)(pDot - pBase);
+    else
+        nStemLen = (int)strlen(pBase);
+
+    pStem = ABC_ALLOC(char, nStemLen + 1);
+    memcpy(pStem, pBase, nStemLen);
+    pStem[nStemLen] = '\0';
+
+    /* 3) create folder: <dir>/<stem>/ */
+    nFolderLen = (int)strlen(pDir) + 1 + (int)strlen(pStem) + 1;
+    pFolder = ABC_ALLOC(char, nFolderLen);
+    sprintf(pFolder, "%s/%s", pDir, pStem);
+
+    if (mkdir(pFolder, 0777) != 0) {
+        if (errno != EEXIST) {
+            printf("Error: failed to create motivation directory %s\n", pFolder);
+            ABC_FREE(pDir);
+            ABC_FREE(pBase);
+            ABC_FREE(pStem);
+            ABC_FREE(pFolder);
+            return NULL;
+        }
+    }
+
+    /* 4) fixed csv file name: <dir>/<stem>/motivation_summary.csv */
+    nCsvLen = (int)strlen(pFolder) + (int)strlen("/motivation_summary.csv") + 1;
+    pCsvPath = ABC_ALLOC(char, nCsvLen);
+    sprintf(pCsvPath, "%s/motivation_summary.csv", pFolder);
+
+    ABC_FREE(pDir);
+    ABC_FREE(pBase);
+    ABC_FREE(pStem);
+    ABC_FREE(pFolder);
+    return pCsvPath;
 }
 
 // ---------------------------------------------------------------------------
@@ -61878,19 +66203,26 @@ static int Sasimi_VerifyAndExport(Abc_Ntk_t *pNtkInput, Abc_Ntk_t *pNtkGold, Vec
 int Abc_CommandDumpSASIMILACClassesWithSATcheck(Abc_Frame_t *pAbc, int argc, char **argv) {
     Sasimi_Params_t Params;
     memset(&Params, 0, sizeof(Sasimi_Params_t));
+    Params.round_id = -1;
+    Params.random_seed = 3407;
     Params.nPatterns = 2048;
     Params.nMinGain = 0;
     Params.nMinLevelDiff = 0;
     Params.nMaxError = 0;
     Params.nTopK = 50;
+    Params.minAcc = 1;
     Params.pExtPatterns = NULL;
     Params.nExtPatNum = 0;
+    Params.is_const_lac = false;
     Params.nWorks = 0;
+    Params.fUseCmsat = 0;
+    Params.nCmsatThreads = 1;
+    Params.pre_opt_mode = NULL;
+    Params.post_opt_mode = NULL;
 
     Params.fUseErrorDistance = 0;
-    Params.pPoConfigFile = NULL; // OPTIONAL now
-    Params.pMaxErrorDistStr = NULL;
-    Params.is_const_lac = false;
+    Params.pPoConfigFile = NULL;    // OPTIONAL now
+    Params.pMaxErrorDistStr = NULL; // 对齐主函数，初始设为 NULL
     Params.pBlacklistFile = NULL;
 
     int c, i;
@@ -61907,8 +66239,13 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheck(Abc_Frame_t *pAbc, int argc, cha
     Abc_Ntk_t *pNtkGold = NULL;
 
     Extra_UtilGetoptReset();
-    while ((c = Extra_UtilGetopt(argc, argv, "RtdmkpgvhocEPMCBW")) != EOF) {
+    while ((c = Extra_UtilGetopt(argc, argv, "RrtdmkpgvhocEPMCBWTsAO")) != EOF) {
         switch (c) {
+        case 'r':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.round_id = atoi(argv[globalUtilOptind++]);
+            break;
         case 'R':
             if (globalUtilOptind >= argc)
                 goto usage;
@@ -61949,6 +66286,30 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheck(Abc_Frame_t *pAbc, int argc, cha
                 goto usage;
             pFileNameFinal = argv[globalUtilOptind++];
             break;
+        case 'O': // 模式例如[][]-[][]：例如 2if-2compress2rs, 将其spilt然后存储到
+                  // Params.pre_opt_mode;  Params.post_opt_mode; 中：
+            if (globalUtilOptind >= argc)
+                goto usage;
+            {
+                // 获取完整的参数字符串，例如 "2if-2compress2rs"
+                char *pOptStr = argv[globalUtilOptind++];
+                // 查找 '-' 的位置
+                char *pDash = strchr(pOptStr, '-');
+                if (pDash != NULL) {
+                    // 原地截断：将 '-' 替换为 '\0'
+                    *pDash = '\0';
+                    // 前半部分赋值给 pre_opt_mode
+                    Params.pre_opt_mode = pOptStr;
+                    // 后半部分（即 '-' 的下一个字符开始）赋值给 post_opt_mode
+                    Params.post_opt_mode = pDash + 1;
+                } else {
+                    // 异常处理：如果没有找到 '-'，可以报错并退出，或者根据你的需求给默认值
+                    printf(
+                        "Error: Option -o requires format [pre]-[post] (e.g., 2if-2compress2rs)\n");
+                    goto usage;
+                }
+            }
+            break;
         case 'c':
             if (globalUtilOptind >= argc)
                 goto usage;
@@ -61979,6 +66340,26 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheck(Abc_Frame_t *pAbc, int argc, cha
             if (globalUtilOptind >= argc)
                 goto usage;
             Params.nWorks = atoi(argv[globalUtilOptind++]);
+            break;
+        case 'T':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.nCmsatThreads = atoi(argv[globalUtilOptind++]);
+            if (Params.nCmsatThreads <= 0)
+                Params.fUseCmsat = 0;
+            else {
+                Params.fUseCmsat = 1;
+            }
+            break;
+        case 's':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.random_seed = atoi(argv[globalUtilOptind++]);
+            break;
+        case 'A':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.minAcc = atoi(argv[globalUtilOptind++]);
             break;
         case 'v':
             fVerbose ^= 1;
@@ -62032,6 +66413,17 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheck(Abc_Frame_t *pAbc, int argc, cha
         Abc_Ntk_t *pTemp = Abc_NtkStrash(pNtkInput, 1, 0, 0);
         Abc_NtkDelete(pNtkInput);
         pNtkInput = pTemp;
+    }
+    // =======================================================================
+    // 对 pNtkInput 执行 pre 优化
+    // =======================================================================
+    if (Params.pre_opt_mode != NULL) {
+        if (fVerbose)
+            printf("Applying pre-optimization '%s' to Input netlist...\n", Params.pre_opt_mode);
+        pAbc->pNtkCur = pNtkInput;
+        Abc_CommandExecute(pAbc, Params.pre_opt_mode);
+        pNtkInput = pAbc->pNtkCur;
+        pAbc->pNtkCur = NULL;
     }
 
     if (pFileNameGold) {
@@ -62111,18 +66503,20 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheck(Abc_Frame_t *pAbc, int argc, cha
         if (fVerbose)
             printf("Running SASIMI (Pats = %d, Ext = %d, minGain = %d, Err = %d)...\n",
                    Params.nPatterns, Params.nExtPatNum, Params.nMinGain, Params.nMaxError);
-        vCands = Abc_NtkSasimiFindCandidates_Parallel(pNtkInput, pNtkGold, &Params, Params.nWorks);
+        vCands = Abc_NtkSasimiFindCandidates_Parallel_Dynamic(pNtkInput, pNtkGold, &Params,
+                                                              Params.nWorks);
     }
-    double TimeStop  = Sasimi_WallTimeSec();
+    double TimeStop = Sasimi_WallTimeSec();
     if (fVerbose) {
-        printf("Found %d SASIMI LAC candidates.  Candidate search wall time = %8.2f sec\n", Vec_PtrSize(vCands), TimeStop - TimeStart);
+        printf("Found %d SASIMI LAC candidates.  Candidate search wall time = %8.2f sec\n",
+               Vec_PtrSize(vCands), TimeStop - TimeStart);
     }
 
     // 5. SAT verify/export (HD or ED)
     TimeStart = Sasimi_WallTimeSec();
-    Sasimi_VerifyAndExport(pNtkInput, pNtkGold, vCands, &Params, pFileNameOut, pFileNameFinal,
+    Sasimi_VerifyAndExport(pAbc, pNtkInput, pNtkGold, vCands, &Params, pFileNameOut, pFileNameFinal,
                            pFileNamePat, fVerbose);
-    TimeStop  = Sasimi_WallTimeSec();               
+    TimeStop = Sasimi_WallTimeSec();
     if (fVerbose) {
         printf("SAT verification and export time = %8.2f sec\n", TimeStop - TimeStart);
     }
@@ -62140,88 +66534,63 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheck(Abc_Frame_t *pAbc, int argc, cha
     return 0;
 
 usage:
-    Abc_Print(-2, "usage: get_sasimi_classes -g <gold> [opts] <in> <out>\n");
+    Abc_Print(-2,
+              "usage: get_sasimi_classes [-R <num>] [-p <file>] -g <file> [-t <num>] [-d <num>]\n");
+    Abc_Print(-2, "                          [-m <num>] [-E] [-M <str>] [-P <po.cfg>] [-k <num>] "
+                  "[-o <file>]\n");
+    Abc_Print(-2, "                          [-c <file>] [-B <blacklist>] [-W <num>] [-T <num>] "
+                  "[-C] [-v] <file_in> <file_out>\n");
     Abc_Print(-2, "\t         generates SASIMI LAC candidates with SAT verification\n");
+    Abc_Print(-2, "\t-g <file>: golden model file (.eqn) [REQUIRED]\n");
     Abc_Print(-2, "\t-R <num> : total simulation patterns [default = %d]\n", Params.nPatterns);
     Abc_Print(-2, "\t-p <file>: external pattern file (.pat)\n");
-    Abc_Print(-2, "\t-g <file>: golden model file (.eqn)\n");
     Abc_Print(-2, "\t-t <num> : minimum gain threshold [default = %d]\n", Params.nMinGain);
-    Abc_Print(-2, "\t-d <num> : minimum level difference (-d)\n");
+    Abc_Print(-2, "\t-d <num> : minimum level difference\n");
     Abc_Print(-2, "\t-m <num> : maximum error count for HD mode [default = %d]\n",
               Params.nMaxError);
-    Abc_Print(-2, "\t-k <num> : max candidates to output [default = %d]\n", Params.nTopK);
-    Abc_Print(-2, "\t-o <file>: output final LAC netlist (.eqn)\n");
-    Abc_Print(-2, "\t-c <file>: external candidate file (union_lac_cands.txt) [OPTIONAL]\n");
-    Abc_Print(-2, "\t-E       : use Error Distance mode (default: Hamming)\n");
+    Abc_Print(-2, "\t-E       : enable Error Distance (ED) mode (default: Hamming Distance)\n");
+    Abc_Print(-2, "\t-M <str> : max ED threshold (decimal or 0xHEX)\n");
     Abc_Print(-2, "\t-P <file>: OPTIONAL PO-weight config file (name 2^k). If omitted, weights are "
                   "assigned by PO name order: 2^0,2^1,...\n");
-    Abc_Print(-2, "\t-M <str> : max ED threshold (decimal or 0xHEX)\n");
+    Abc_Print(-2, "\t-k <num> : max candidates to output [default = %d]\n", Params.nTopK);
+    Abc_Print(-2, "\t-C       : enable Const-LAC mode (evaluate constant 0/1 replacements)\n");
+    Abc_Print(
+        -2, "\t-W <num> : number of worker threads for candidate generation (default: 0 = auto)\n");
+    Abc_Print(-2, "\t-T <num> : number of threads for CMSAT solver (default: %d)\n",
+              Params.nCmsatThreads);
+    Abc_Print(-2, "\t-o <file>: output final LAC netlist (.eqn)\n");
+    Abc_Print(-2, "\t-c <file>: external candidate file (union_lac_cands.txt) [OPTIONAL]\n");
     Abc_Print(-2, "\t-B <file>: blacklist file path; if omitted or file does not exist, blacklist "
                   "is disabled\n");
     Abc_Print(-2, "\t-v       : verbose output\n");
+    Abc_Print(-2, "\t<file_in>: input network file (.eqn)\n");
+    Abc_Print(-2, "\t<file_out>: output candidate list file (.txt)\n");
     return 1;
 }
 
-/**
- * @brief 为 Baseline 准备网表：遍历所有内部节点，强制创建 rc_ 开头的 PO
- * 这样做的目的是模拟 E-graph 导出的 "展平" 结构，使 SASIMI 能够看到网表内部的所有节点。
- */
-static void Abc_NtkInjectBaselinePseudoPos(Abc_Ntk_t *pNtk) {
-    Abc_Obj_t *pObj, *pPoNew;
-    int i;
-    char Buffer[2000];
-
-    // 务必确保是在 Logic Network (Netlist) 状态下操作，或者 AIG 状态下
-    // 这里我们遍历所有的 Node (Logic Gates)
-    // 注意：使用 Vec_Ptr 收集现有节点，因为我们将在循环中添加新 PO，这会改变 ObjList
-    Vec_Ptr_t *vNodes = Abc_NtkDfs(pNtk, 0);
-
-    Vec_PtrForEachEntry(Abc_Obj_t *, vNodes, pObj, i) {
-        // 跳过 PI, PO, Constant, Box 等，只关注内部逻辑节点
-        if (!Abc_ObjIsNode(pObj))
-            continue;
-
-        // 创建新的 PO
-        pPoNew = Abc_NtkCreatePo(pNtk);
-        // 连接：新 PO 的输入是当前内部节点
-        Abc_ObjAddFanin(pPoNew, pObj);
-
-        // 命名：强制使用 rc_ 前缀 + 原节点名 (或 ID)
-        // 如果原节点有名，用原名；否则用 ID
-        char *pName = Abc_ObjName(pObj);
-        if (pName)
-            sprintf(Buffer, "rc_%s", pName);
-        else
-            sprintf(Buffer, "rc_n%d", Abc_ObjId(pObj));
-
-        Abc_ObjAssignName(pPoNew, Buffer, NULL);
-    }
-
-    Vec_PtrFree(vNodes);
-
-    // 更新网表的 PI/PO 计数信息等
-    Abc_NtkOrderCisCos(pNtk);
-}
-
-// ===========================================================================
-// Baseline 命令: 对普通 EQN 强制暴露内部节点后运行 SASIMI + SAT 验证
-// ===========================================================================
 int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t *pAbc, int argc, char **argv) {
     Sasimi_Params_t Params;
     memset(&Params, 0, sizeof(Sasimi_Params_t));
+    Params.round_id = -1;
+    Params.random_seed = 3407;
     Params.nPatterns = 2048;
     Params.nMinGain = 0;
     Params.nMinLevelDiff = 0;
     Params.nMaxError = 0;
     Params.nTopK = 50;
+    Params.minAcc = 1;
     Params.pExtPatterns = NULL;
     Params.nExtPatNum = 0;
     Params.is_const_lac = false;
     Params.nWorks = 0;
+    Params.fUseCmsat = 0;
+    Params.nCmsatThreads = 1;
+    Params.pre_opt_mode = NULL;
+    Params.post_opt_mode = NULL;
 
     Params.fUseErrorDistance = 0;
-    Params.pPoConfigFile = NULL; // OPTIONAL now
-    Params.pMaxErrorDistStr = "0";
+    Params.pPoConfigFile = NULL;    // OPTIONAL now
+    Params.pMaxErrorDistStr = NULL; // 对齐主函数，初始设为 NULL
     Params.pBlacklistFile = NULL;
 
     int c, i;
@@ -62238,8 +66607,14 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t *pAbc, int a
     Abc_Ntk_t *pNtkGold = NULL;
 
     Extra_UtilGetoptReset();
-    while ((c = Extra_UtilGetopt(argc, argv, "RtmkpgvhocdePCBW")) != EOF) {
+    // 对齐参数解析字符串，将 e 替换为 E, M
+    while ((c = Extra_UtilGetopt(argc, argv, "RrtdmkpgvhocEPMCBWTsAO")) != EOF) {
         switch (c) {
+        case 'r':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.round_id = atoi(argv[globalUtilOptind++]);
+            break;
         case 'R':
             if (globalUtilOptind >= argc)
                 goto usage;
@@ -62260,21 +66635,6 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t *pAbc, int a
                 goto usage;
             Params.nMaxError = atoi(argv[globalUtilOptind++]);
             break;
-
-        // Error-Distance mode
-        case 'e':
-            if (globalUtilOptind >= argc)
-                goto usage;
-            Params.pMaxErrorDistStr = argv[globalUtilOptind++];
-            Params.fUseErrorDistance = 1;
-            break;
-        case 'P':
-            if (globalUtilOptind >= argc)
-                goto usage;
-            Params.pPoConfigFile = argv[globalUtilOptind++];
-            Params.fUseErrorDistance = 1;
-            break; // OPTIONAL now
-
         case 'k':
             if (globalUtilOptind >= argc)
                 goto usage;
@@ -62295,10 +66655,47 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t *pAbc, int a
                 goto usage;
             pFileNameFinal = argv[globalUtilOptind++];
             break;
+        case 'O': // 模式例如[][]-[][]：例如 2if-2compress2rs, 将其spilt然后存储到
+                  // Params.pre_opt_mode;  Params.post_opt_mode; 中：
+            if (globalUtilOptind >= argc)
+                goto usage;
+            {
+                // 获取完整的参数字符串，例如 "2if-2compress2rs"
+                char *pOptStr = argv[globalUtilOptind++];
+                // 查找 '-' 的位置
+                char *pDash = strchr(pOptStr, '-');
+                if (pDash != NULL) {
+                    // 原地截断：将 '-' 替换为 '\0'
+                    *pDash = '\0';
+                    // 前半部分赋值给 pre_opt_mode
+                    Params.pre_opt_mode = pOptStr;
+                    // 后半部分（即 '-' 的下一个字符开始）赋值给 post_opt_mode
+                    Params.post_opt_mode = pDash + 1;
+                } else {
+                    // 异常处理：如果没有找到 '-'，可以报错并退出，或者根据你的需求给默认值
+                    printf(
+                        "Error: Option -o requires format [pre]-[post] (e.g., 2if-2compress2rs)\n");
+                    goto usage;
+                }
+            }
+            break;
         case 'c':
             if (globalUtilOptind >= argc)
                 goto usage;
             pFileNameCands = argv[globalUtilOptind++];
+            break;
+        case 'E':
+            Params.fUseErrorDistance = 1;
+            break;
+        case 'P':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.pPoConfigFile = argv[globalUtilOptind++];
+            break; // OPTIONAL now
+        case 'M':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.pMaxErrorDistStr = argv[globalUtilOptind++];
             break;
         case 'C':
             Params.is_const_lac = true;
@@ -62312,6 +66709,26 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t *pAbc, int a
             if (globalUtilOptind >= argc)
                 goto usage;
             Params.nWorks = atoi(argv[globalUtilOptind++]);
+            break;
+        case 'T':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.nCmsatThreads = atoi(argv[globalUtilOptind++]);
+            if (Params.nCmsatThreads <= 0)
+                Params.fUseCmsat = 0;
+            else {
+                Params.fUseCmsat = 1;
+            }
+            break;
+        case 's':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.random_seed = atoi(argv[globalUtilOptind++]);
+            break;
+        case 'A':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.minAcc = atoi(argv[globalUtilOptind++]);
             break;
         case 'v':
             fVerbose ^= 1;
@@ -62338,20 +66755,24 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t *pAbc, int a
         Params.pBlacklistFile = NULL;
     }
 
-    // ED params: config optional
+    // --- ED Mode 参数校验与打印对齐 ---
     if (Params.fUseErrorDistance) {
         if (Params.pMaxErrorDistStr == NULL)
             Params.pMaxErrorDistStr = "0";
         if (!IsValidBigIntStr(Params.pMaxErrorDistStr)) {
-            Abc_Print(-1, "Error: invalid -e value \"%s\". Use decimal or 0xHEX.\n",
+            Abc_Print(-1, "Error: invalid -M value \"%s\". Use decimal or 0xHEX.\n",
                       Params.pMaxErrorDistStr);
-            goto usage;
+            return 1;
         }
         if (Params.pPoConfigFile == NULL || Params.pPoConfigFile[0] == '\0') {
             Abc_Print(
                 1, "Info: ED mode without -P. Using lexicographic PO order weights: 2^0,2^1,...\n");
+        } else {
+            Abc_Print(1, "Info: ED mode with -P %s. Using custom PO order weights from file.\n",
+                      Params.pPoConfigFile);
         }
     }
+    // ---------------------------------
 
     // 1) Read Input
     pNtkInput = Io_Read(pFileNameIn, IO_FILE_EQN, 1, 0);
@@ -62370,6 +66791,18 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t *pAbc, int a
         Abc_NtkDelete(pNtkInput);
         pNtkInput = pTemp;
     }
+    // =======================================================================
+    // 对 pNtkInput 执行 pre 优化
+    // =======================================================================
+    if (Params.pre_opt_mode != NULL) {
+        if (fVerbose)
+            printf("Applying pre-optimization '%s' to Input netlist...\n", Params.pre_opt_mode);
+        pAbc->pNtkCur = pNtkInput;
+        Abc_CommandExecute(pAbc, Params.pre_opt_mode);
+        pNtkInput = pAbc->pNtkCur;
+        pAbc->pNtkCur = NULL;
+    }
+    // =======================================================================
 
     // 4) Read Gold (clean)
     if (pFileNameGold) {
@@ -62427,14 +66860,18 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t *pAbc, int a
 
     // 7) run sasimi
     if (fVerbose) {
+        // --- 对齐输出信息 ---
         if (Params.fUseErrorDistance)
-            printf("Running SASIMI Baseline (Pats=%d, Gain=%d, ErrDist>%s, Config=%s)...\n",
-                   Params.nPatterns, Params.nMinGain, Params.pMaxErrorDistStr,
+            printf("Running SASIMI Baseline in Error Distance mode (Pats=%d, Gain=%d, Config=%s, "
+                   "MaxED=%s)...\n",
+                   Params.nPatterns, Params.nMinGain,
                    (Params.pPoConfigFile && Params.pPoConfigFile[0]) ? Params.pPoConfigFile
-                                                                     : "(lexicographic)");
+                                                                     : "(lexicographic)",
+                   Params.pMaxErrorDistStr);
         else
-            printf("Running SASIMI Baseline (Pats=%d, Gain=%d, Err=%d)...\n", Params.nPatterns,
-                   Params.nMinGain, Params.nMaxError);
+            printf("Running SASIMI Baseline in Hamming Distance mode (Pats=%d, Gain=%d, "
+                   "MaxHD=%d)...\n",
+                   Params.nPatterns, Params.nMinGain, Params.nMaxError);
 
         if (Params.pBlacklistFile)
             printf("Configured blacklist file: %s\n", Params.pBlacklistFile);
@@ -62447,24 +66884,34 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t *pAbc, int a
             printf("Running SASIMI in Verification Mode (Cands=%s)...\n", pFileNameCands);
         vCands = Abc_NtkSasimiGetExtCandidates(pNtkInput, pNtkGold, &Params, pFileNameCands);
     } else {
-        vCands = Abc_NtkSasimiFindCandidates_Parallel(pNtkInput, pNtkGold, &Params, Params.nWorks);
+        vCands = Abc_NtkSasimiFindCandidates_Parallel_Dynamic(pNtkInput, pNtkGold, &Params,
+                                                              Params.nWorks);
     }
-    double TimeStop  = Sasimi_WallTimeSec();
+    double TimeStop = Sasimi_WallTimeSec();
     if (fVerbose) {
         printf("Found %d SASIMI LAC candidates. Candidate search wall time = %8.2f sec\n",
                Vec_PtrSize(vCands), TimeStop - TimeStart);
     }
-    
 
     // 8) SAT verify/export
     TimeStart = Sasimi_WallTimeSec();
-    Sasimi_VerifyAndExport(pNtkInput, pNtkGold, vCands, &Params, pFileNameOut, pFileNameFinal,
-                           pFileNamePat, fVerbose);
-    TimeStop  = Sasimi_WallTimeSec();
+    bool collect_motivation_data = false;
+
+    if (collect_motivation_data) {
+        char *pFileNameMotivCsv = Sasimi_BuildMotivationCsvPath(pFileNameOut);
+        Sasimi_VerifyAndExport_Motivation(pAbc, pNtkInput, pNtkGold, vCands, &Params, pFileNameOut,
+                                          pFileNameFinal, pFileNamePat, pFileNameMotivCsv,
+                                          fVerbose);
+        ABC_FREE(pFileNameMotivCsv);
+    } else {
+        Sasimi_VerifyAndExport(pAbc, pNtkInput, pNtkGold, vCands, &Params, pFileNameOut,
+                               pFileNameFinal, pFileNamePat, fVerbose);
+    }
+
+    TimeStop = Sasimi_WallTimeSec();
     if (fVerbose) {
         printf("SAT verification and export time = %8.2f sec\n", TimeStop - TimeStart);
     }
-
 
     // cleanup
     Vec_PtrForEachEntry(Sasimi_Cand_t *, vCands, pCand, i) ABC_FREE(pCand);
@@ -62479,9 +66926,13 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t *pAbc, int a
     return 0;
 
 usage:
-    Abc_Print(-2, "usage: sasimi_baseline_sat [-R <num>] [-p <file>] [-g <file>] [-t <num>] [-d "
-                  "<num>] [-m <num>] [-e <num/hex>] [-P <po.cfg>] [-k <num>] [-o <file>] [-c "
-                  "<file>] [-B <blacklist>] [-v] <file_in> <file_out>\n");
+    Abc_Print(
+        -2,
+        "usage: sasimi_baseline_sat [-R <num>] [-p <file>] [-g <file>] [-t <num>] [-d <num>]\n");
+    Abc_Print(-2, "                           [-m <num>] [-E] [-M <str>] [-P <po.cfg>] [-k <num>] "
+                  "[-o <file>]\n");
+    Abc_Print(-2, "                           [-c <file>] [-B <blacklist>] [-W <num>] [-C] [-v] "
+                  "<file_in> <file_out>\n");
     Abc_Print(-2, "\t          performs SASIMI approximate synthesis on a standard netlist "
                   "(Baseline Mode)\n");
     Abc_Print(-2, "\t          Note: Injects 'rc_' pseudo-POs for all internal nodes to enable "
@@ -62494,22 +66945,385 @@ usage:
     Abc_Print(-2, "\t-p <file> : external pattern file (.pat)\n");
     Abc_Print(-2, "\t-t <num>  : minimum gain threshold [default = %d]\n", Params.nMinGain);
     Abc_Print(-2, "\t-d <num>  : minimum level difference\n");
-    Abc_Print(-2, "\t-m <num>  : maximum error count allowed (Hamming distance)\n");
     Abc_Print(
         -2,
-        "\t-e <thr>  : enable weighted error-distance mode; threshold can be decimal or 0x hex\n");
+        "\t-m <num>  : maximum error count allowed for HD mode (Hamming distance) [default = %d]\n",
+        Params.nMaxError);
+    Abc_Print(-2, "\t-E        : enable Error Distance (ED) mode (default: Hamming Distance)\n");
+    Abc_Print(-2, "\t-M <str>  : max ED threshold (decimal or 0xHEX)\n");
     Abc_Print(-2, "\t-P <file> : OPTIONAL PO-weight config file (name 2^k). If omitted, weights "
                   "are assigned by PO name order: 2^0,2^1,...\n");
-    Abc_Print(-2, "\t-k <num>  : max candidates to keep/output\n");
+    Abc_Print(-2, "\t-k <num>  : max candidates to keep/output [default = %d]\n", Params.nTopK);
+    Abc_Print(-2, "\t-C        : enable Const-LAC mode (evaluate constant 0/1 replacements)\n");
+    Abc_Print(-2, "\t-W <num>  : number of parallel workers [default = %d]\n", Params.nWorks);
     Abc_Print(-2, "\t-o <file> : output final approximated netlist file (.eqn)\n");
     Abc_Print(-2, "\t-c <file> : external candidate file (for Verification Mode only)\n");
     Abc_Print(-2, "\t-B <file> : blacklist file path; if omitted or file does not exist, blacklist "
                   "is disabled\n");
+    Abc_Print(-2, "\t-T <num> : number of threads for CMSAT solver (default: %d)\n",
+              Params.nCmsatThreads);
     Abc_Print(-2, "\t-v        : verbose output\n");
     Abc_Print(-2, "\t<file_in> : input network file (.eqn)\n");
     Abc_Print(-2, "\t<file_out>: output candidate list file (.txt)\n");
     return 1;
 }
+
+int Abc_CommandDumpSASIMISimScoreBaseline(Abc_Frame_t *pAbc, int argc, char **argv) {
+    Sasimi_Params_t Params;
+    memset(&Params, 0, sizeof(Sasimi_Params_t));
+    Params.round_id = -1;
+    Params.random_seed = 3407;
+    Params.nPatterns = 2048;
+    Params.nMinGain = 0;
+    Params.nMinLevelDiff = 0;
+    Params.nMaxError = 0;
+    Params.nTopK = 50;
+    Params.minAcc = 1;
+    Params.pExtPatterns = NULL;
+    Params.nExtPatNum = 0;
+    Params.is_const_lac = false;
+    Params.nWorks = 0;
+    Params.fUseCmsat = 0;
+    Params.nCmsatThreads = 1;
+    Params.pre_opt_mode = NULL;
+    Params.post_opt_mode = NULL;
+
+    Params.fUseErrorDistance = 0;
+    Params.pPoConfigFile = NULL;    // OPTIONAL now
+    Params.pMaxErrorDistStr = NULL; // 对齐主函数，初始设为 NULL
+    Params.pBlacklistFile = NULL;
+
+    int c, i;
+    Sasimi_Cand_t *pCand;
+    char *pFileNameIn;
+    char *pFileNameGold = NULL;
+    char *pFileNamePat = NULL;
+    int fVerbose = 0;
+
+    // 【新增】：用于控制是否使用真实 SAT 验证来计算代价
+    int fUseSatScore = 0;
+
+    Abc_Ntk_t *pNtkInput = NULL;
+    Abc_Ntk_t *pNtkGold = NULL;
+    Vec_Ptr_t *vCands = NULL;
+
+    Extra_UtilGetoptReset();
+    while ((c = Extra_UtilGetopt(argc, argv, "RrtdmkpgvhCWPEMBSsAO")) != EOF) {
+        switch (c) {
+        case 'r':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.round_id = atoi(argv[globalUtilOptind++]);
+            break;
+        case 'R':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.nPatterns = atoi(argv[globalUtilOptind++]);
+            break;
+        case 't':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.nMinGain = atoi(argv[globalUtilOptind++]);
+            break;
+        case 'd':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.nMinLevelDiff = atoi(argv[globalUtilOptind++]);
+            break;
+        case 'm':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.nMaxError = atoi(argv[globalUtilOptind++]);
+            break;
+        case 'E':
+            Params.fUseErrorDistance = 1;
+            break;
+        case 'M':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.pMaxErrorDistStr = argv[globalUtilOptind++];
+            break;
+        case 'P':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.pPoConfigFile = argv[globalUtilOptind++];
+            break;
+        case 'k':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.nTopK = atoi(argv[globalUtilOptind++]);
+            break;
+        case 'p':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            pFileNamePat = argv[globalUtilOptind++];
+            break;
+        case 'g':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            pFileNameGold = argv[globalUtilOptind++];
+            break;
+        case 'C':
+            Params.is_const_lac = true;
+            break;
+        case 'B':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.pBlacklistFile = argv[globalUtilOptind++];
+            break;
+        case 'W':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.nWorks = atoi(argv[globalUtilOptind++]);
+            break;
+        case 'S':
+            fUseSatScore = 1;
+            break;
+        case 's':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.random_seed = atoi(argv[globalUtilOptind++]);
+            break;
+        case 'A':
+            if (globalUtilOptind >= argc)
+                goto usage;
+            Params.minAcc = atoi(argv[globalUtilOptind++]);
+            break;
+        case 'O': // 模式例如[][]-[][]：例如 2if-2compress2rs, 将其spilt然后存储到
+                  // Params.pre_opt_mode;  Params.post_opt_mode; 中：
+            if (globalUtilOptind >= argc)
+                goto usage;
+            {
+                // 获取完整的参数字符串，例如 "2if-2compress2rs"
+                char *pOptStr = argv[globalUtilOptind++];
+                // 查找 '-' 的位置
+                char *pDash = strchr(pOptStr, '-');
+                if (pDash != NULL) {
+                    // 原地截断：将 '-' 替换为 '\0'
+                    *pDash = '\0';
+                    // 前半部分赋值给 pre_opt_mode
+                    Params.pre_opt_mode = pOptStr;
+                    // 后半部分（即 '-' 的下一个字符开始）赋值给 post_opt_mode
+                    Params.post_opt_mode = pDash + 1;
+                } else {
+                    // 异常处理：如果没有找到 '-'，可以报错并退出，或者根据你的需求给默认值
+                    printf(
+                        "Error: Option -o requires format [pre]-[post] (e.g., 2if-2compress2rs)\n");
+                    goto usage;
+                }
+            }
+            break;
+        case 'v':
+            fVerbose ^= 1;
+            break;
+        case 'h':
+            goto usage;
+        default:
+            goto usage;
+        }
+    }
+
+    if (argc - globalUtilOptind != 1) {
+        Abc_Print(-1, "Error: Missing input filename.\n");
+        goto usage;
+    }
+    pFileNameIn = argv[globalUtilOptind];
+
+    /* --- Blacklist 检查 --- */
+    if (Params.pBlacklistFile && !Sasimi_EnsureFileUsable(Params.pBlacklistFile)) {
+        Abc_Print(1, "Info: blacklist file \"%s\" cannot be opened. Blacklist disabled.\n",
+                  Params.pBlacklistFile);
+        Params.pBlacklistFile = NULL;
+    }
+
+    /* --- ED Mode 参数校验与打印对齐 --- */
+    if (Params.fUseErrorDistance) {
+        if (Params.pMaxErrorDistStr == NULL)
+            Params.pMaxErrorDistStr = "0";
+        if (!IsValidBigIntStr(Params.pMaxErrorDistStr)) {
+            Abc_Print(-1, "Error: invalid -M value \"%s\". Use decimal or 0xHEX.\n",
+                      Params.pMaxErrorDistStr);
+            return 1;
+        }
+    }
+
+    /* ---------- read input ---------- */
+    pNtkInput = Io_Read(pFileNameIn, IO_FILE_EQN, 1, 0);
+    if (pNtkInput == NULL)
+        return 1;
+
+    /* ---------- IMPORTANT ----------
+     * 普通 EQN 里很多内部 wire 没连到 PO。
+     * 为了让 SASIMI 能看到深层节点，这里必须像 baseline 一样注入 pseudo-PO。
+     */
+    if (fVerbose)
+        printf("SimScore Baseline: Injecting 'rc_' pseudo-POs for all internal nodes...\n");
+    Abc_NtkInjectBaselinePseudoPos(pNtkInput);
+
+    if (!Abc_NtkIsStrash(pNtkInput)) {
+        Abc_NtkSweep(pNtkInput, 1);
+        {
+            Abc_Ntk_t *pTemp = Abc_NtkStrash(pNtkInput, 1, 0, 0);
+            Abc_NtkDelete(pNtkInput);
+            pNtkInput = pTemp;
+        }
+    }
+
+    // =======================================================================
+    // 对 pNtkInput 执行 pre 优化
+    // =======================================================================
+    if (Params.pre_opt_mode != NULL) {
+        if (fVerbose)
+            printf("Applying pre-optimization '%s' to Input netlist...\n", Params.pre_opt_mode);
+        pAbc->pNtkCur = pNtkInput;
+        Abc_CommandExecute(pAbc, Params.pre_opt_mode);
+        pNtkInput = pAbc->pNtkCur;
+        pAbc->pNtkCur = NULL;
+    }
+    // =======================================================================
+
+    /* ---------- read gold ---------- */
+    if (pFileNameGold) {
+        pNtkGold = Io_Read(pFileNameGold, IO_FILE_EQN, 1, 0);
+        if (pNtkGold == NULL) {
+            Abc_NtkDelete(pNtkInput);
+            return 1;
+        }
+        if (!Abc_NtkIsStrash(pNtkGold)) {
+            Abc_NtkSweep(pNtkGold, 1);
+            {
+                Abc_Ntk_t *pTemp = Abc_NtkStrash(pNtkGold, 1, 0, 0);
+                Abc_NtkDelete(pNtkGold);
+                pNtkGold = pTemp;
+            }
+        }
+    } else {
+        if (fVerbose)
+            printf("Warning: No Golden Model provided. Using clean Input as Gold.\n");
+        pNtkGold = Io_Read(pFileNameIn, IO_FILE_EQN, 1, 0);
+        if (pNtkGold == NULL) {
+            Abc_NtkDelete(pNtkInput);
+            return 1;
+        }
+        if (!Abc_NtkIsStrash(pNtkGold)) {
+            Abc_NtkSweep(pNtkGold, 1);
+            {
+                Abc_Ntk_t *pTemp = Abc_NtkStrash(pNtkGold, 1, 0, 0);
+                Abc_NtkDelete(pNtkGold);
+                pNtkGold = pTemp;
+            }
+        }
+    }
+
+    /* ---------- PI alignment ---------- */
+    {
+        int nTotalPis = Abc_NtkPiNum(pNtkGold);
+        if (Abc_NtkPiNum(pNtkInput) > nTotalPis)
+            nTotalPis = Abc_NtkPiNum(pNtkInput);
+
+        Params.nTotalPis = nTotalPis;
+        Abc_NtkInsertPseudoPis(pNtkInput, nTotalPis);
+        Abc_NtkInsertPseudoPis(pNtkGold, nTotalPis);
+        Abc_NtkSortPisByName(pNtkInput);
+        Abc_NtkSortPisByName(pNtkGold);
+    }
+
+    /* ---------- load external patterns if provided ---------- */
+    if (pFileNamePat) {
+        int nLoaded = 0;
+        int *pFilePats =
+            LoadPatternsFromFile(pFileNamePat, Params.nTotalPis, &nLoaded, Params.nPatterns);
+        if (pFilePats) {
+            Params.pExtPatterns = pFilePats;
+            Params.nExtPatNum = nLoaded;
+            if (Params.nExtPatNum > Params.nPatterns) {
+                Params.nPatterns = Params.nExtPatNum;
+                if (Params.nPatterns % 32 != 0)
+                    Params.nPatterns = ((Params.nPatterns / 32) + 1) * 32;
+            }
+        }
+    }
+
+    if (fVerbose) {
+        if (Params.fUseErrorDistance)
+            printf("Running SASIMI SimScore Probe (Pats=%d, Gain=%d, Config=%s, MaxED=%s, "
+                   "SatVerify=%s)\n",
+                   Params.nPatterns, Params.nMinGain,
+                   (Params.pPoConfigFile && Params.pPoConfigFile[0]) ? Params.pPoConfigFile
+                                                                     : "(lexicographic)",
+                   Params.pMaxErrorDistStr, fUseSatScore ? "ON" : "OFF");
+        else
+            printf("Running SASIMI SimScore Probe (Pats=%d, Gain=%d, MaxHD=%d, SatVerify=%s)\n",
+                   Params.nPatterns, Params.nMinGain, Params.nMaxError,
+                   fUseSatScore ? "ON" : "OFF");
+    }
+
+    /* ---------- candidate generation only ---------- */
+    vCands =
+        Abc_NtkSasimiFindCandidates_Parallel_Dynamic(pNtkInput, pNtkGold, &Params, Params.nWorks);
+
+    /* ========================================================= */
+    /* ================= 核心分支：打分策略选择 ================= */
+    /* ========================================================= */
+    if (fUseSatScore) {
+        // 模式 B：严格物理打分（执行真实的 SAT 验证与替换）
+        if (fVerbose)
+            printf("SASIMI Cost Evaluation: Running full SAT verification to extract exact valid "
+                   "nodes...\n");
+        int nValidNodesExact =
+            Sasimi_VerifyAndExport_noFileWrite(pAbc, pNtkInput, pNtkGold, vCands, &Params,
+                                               "/dev/null", NULL, pFileNamePat, fVerbose, 0);
+        printf("SASIMI Exact Cost (SAT Verified):\n");
+        printf("  Expected Final Cost      = %.6f\n", (double)nValidNodesExact);
+    } else {
+        // 模式 A：快速仿真打分
+        Sasimi_FastTopologyEvaluate2(pAbc, pNtkInput, pNtkGold, vCands, &Params, fVerbose);
+    }
+
+    /* ---------- cleanup ---------- */
+    Vec_PtrForEachEntry(Sasimi_Cand_t *, vCands, pCand, i) ABC_FREE(pCand);
+    Vec_PtrFree(vCands);
+
+    if (Params.pExtPatterns)
+        ABC_FREE(Params.pExtPatterns);
+    if (pNtkInput)
+        Abc_NtkDelete(pNtkInput);
+    if (pNtkGold)
+        Abc_NtkDelete(pNtkGold);
+
+    return 0;
+
+usage:
+    Abc_Print(-2, "usage: sasimi_simscore_baseline [-R <num>] [-p <file>] [-g <file>] [-t <num>] "
+                  "[-d <num>]\n");
+    Abc_Print(
+        -2,
+        "                                [-m <num>] [-E] [-M <str>] [-P <po.cfg>] [-k <num>]\n");
+    Abc_Print(
+        -2,
+        "                                [-B <blacklist>] [-C] [-W <num>] [-S] [-v] <file_in>\n");
+    Abc_Print(-2, "\t          computes a SASIMI representation score for a standard EQN.\n");
+    Abc_Print(-2, "\t-g <file> : golden model file (.eqn) [optional, default = clean input]\n");
+    Abc_Print(-2, "\t-R <num>  : number of random simulation patterns [default = %d]\n",
+              Params.nPatterns);
+    Abc_Print(-2, "\t-p <file> : external pattern file (.pat)\n");
+    Abc_Print(-2, "\t-t <num>  : minimum gain threshold [default = %d]\n", Params.nMinGain);
+    Abc_Print(-2, "\t-d <num>  : minimum level difference\n");
+    Abc_Print(-2, "\t-m <num>  : maximum Hamming-distance threshold\n");
+    Abc_Print(-2, "\t-E        : enable Error Distance (ED) mode\n");
+    Abc_Print(-2, "\t-M <str>  : max ED threshold (decimal or 0xHEX)\n");
+    Abc_Print(-2, "\t-P <file> : OPTIONAL PO-weight config file for ED mode\n");
+    Abc_Print(-2, "\t-k <num>  : top-K candidates used for scoring [default = %d]\n", Params.nTopK);
+    Abc_Print(-2, "\t-C        : enable Const-LAC mode\n");
+    Abc_Print(-2, "\t-B <file> : blacklist file path\n");
+    Abc_Print(-2, "\t-W <num>  : number of parallel workers\n");
+    Abc_Print(-2, "\t-S        : EXACT MODE. Run full SAT verification to compute exact valid node "
+                  "cost.\n"); // 【新增】
+    Abc_Print(-2, "\t-v        : verbose output\n");
+    Abc_Print(-2, "\t<file_in> : input network file (.eqn)\n");
+    return 1;
+}
+
 // ----------------------------------------查找SASIM等价点
 // endin------------------------------------------
 
@@ -63695,6 +68509,753 @@ usage:
 }
 // ----------------------------------------误差距离 miter SAT solver
 // endin------------------------------------------
+
+// ---------------------------------------- 相对误差距离 miter SAT solver begin
+// ===========================================================================
+// Relative Error Distance (RED) helpers
+// Definition of violation:
+//     |Gold - Approx| / Gold > Ratio
+// Rewritten as:
+//     Den * |Gold - Approx| > Num * Gold
+//
+// Notes:
+//  1) If Gold == 0:
+//       - Approx == 0  => no violation
+//       - Approx != 0  => violation
+//     This is naturally handled by the above inequality.
+//  2) Ratio supports:
+//       "0.1", "0.05", "10%", "12.5%", "1", "0"
+// ===========================================================================
+
+static ABC_INT64_T Abc_Gcd64(ABC_INT64_T a, ABC_INT64_T b) {
+    ABC_INT64_T t;
+    if (a < 0)
+        a = -a;
+    if (b < 0)
+        b = -b;
+    while (b != 0) {
+        t = a % b;
+        a = b;
+        b = t;
+    }
+    return a == 0 ? 1 : a;
+}
+
+/* Parse ratio string into Num/Den.
+ * Examples:
+ *   "0.1"   -> 1/10
+ *   "0.05"  -> 1/20
+ *   "10%"   -> 1/10
+ *   "12.5%" -> 1/8
+ *   "1"     -> 1/1
+ *   "0"     -> 0/1
+ */
+static int ParseRatioToFraction(char *pStr, ABC_INT64_T *pNum, ABC_INT64_T *pDen) {
+    char *pTemp;
+    char *pDot;
+    int fPercent = 0;
+    int nFrac = 0;
+    int i, j, len;
+    ABC_INT64_T Num = 0, Den = 1, G;
+
+    if (pNum == NULL || pDen == NULL || pStr == NULL || pStr[0] == '\0')
+        return 0;
+
+    pTemp = Extra_UtilStrsav(pStr);
+    len = (int)strlen(pTemp);
+    if (len <= 0) {
+        ABC_FREE(pTemp);
+        return 0;
+    }
+
+    if (pTemp[len - 1] == '%') {
+        fPercent = 1;
+        pTemp[len - 1] = '\0';
+    }
+
+    pDot = strchr(pTemp, '.');
+    if (pDot == NULL) {
+        /* integer or percent integer */
+        for (i = 0; pTemp[i]; i++) {
+            if (pTemp[i] < '0' || pTemp[i] > '9') {
+                ABC_FREE(pTemp);
+                return 0;
+            }
+            if (Num > (ABC_INT64_T)0x7fffffffffffffffLL / 10) {
+                ABC_FREE(pTemp);
+                return 0;
+            }
+            Num = Num * 10 + (pTemp[i] - '0');
+        }
+        Den = 1;
+    } else {
+        char Digits[256];
+        int nDigits = 0;
+
+        for (i = 0; pTemp[i]; i++) {
+            if (pTemp[i] == '.') {
+                nFrac = len - i - 1 - (fPercent ? 1 : 0);
+                continue;
+            }
+            if (pTemp[i] < '0' || pTemp[i] > '9') {
+                ABC_FREE(pTemp);
+                return 0;
+            }
+            Digits[nDigits++] = pTemp[i];
+        }
+        Digits[nDigits] = '\0';
+
+        for (i = 0; i < nDigits; i++) {
+            if (Num > (ABC_INT64_T)0x7fffffffffffffffLL / 10) {
+                ABC_FREE(pTemp);
+                return 0;
+            }
+            Num = Num * 10 + (Digits[i] - '0');
+        }
+
+        Den = 1;
+        for (j = 0; j < nFrac; j++) {
+            if (Den > (ABC_INT64_T)0x7fffffffffffffffLL / 10) {
+                ABC_FREE(pTemp);
+                return 0;
+            }
+            Den *= 10;
+        }
+    }
+
+    if (fPercent) {
+        if (Den > (ABC_INT64_T)0x7fffffffffffffffLL / 100) {
+            ABC_FREE(pTemp);
+            return 0;
+        }
+        Den *= 100;
+    }
+
+    if (Den <= 0) {
+        ABC_FREE(pTemp);
+        return 0;
+    }
+
+    G = Abc_Gcd64(Num, Den);
+    Num /= G;
+    Den /= G;
+
+    *pNum = Num;
+    *pDen = Den;
+
+    ABC_FREE(pTemp);
+    return 1;
+}
+
+/* Return bit i from vector; out-of-range -> const0 */
+static Abc_Obj_t *VecBitOrZero(Abc_Ntk_t *pNtk, Vec_Ptr_t *vBits, int i) {
+    if (i < 0 || i >= Vec_PtrSize(vBits))
+        return Abc_AigConst0(pNtk);
+    return (Abc_Obj_t *)Vec_PtrEntry(vBits, i);
+}
+
+/* Clone vector into a zero-extended new vector of size nSize */
+static Vec_Ptr_t *CloneVectorExtendTo(Abc_Ntk_t *pNtk, Vec_Ptr_t *vBits, int nSize) {
+    Vec_Ptr_t *vRes = Vec_PtrAlloc(nSize);
+    int i;
+    for (i = 0; i < nSize; i++)
+        Vec_PtrPush(vRes, VecBitOrZero(pNtk, vBits, i));
+    return vRes;
+}
+
+/* Shift-left vector by nShift bits */
+static Vec_Ptr_t *ShiftLeftVector(Abc_Ntk_t *pNtk, Vec_Ptr_t *vBits, int nShift) {
+    Vec_Ptr_t *vRes;
+    int i;
+
+    vRes = Vec_PtrAlloc(Vec_PtrSize(vBits) + nShift);
+    for (i = 0; i < nShift; i++)
+        Vec_PtrPush(vRes, Abc_AigConst0(pNtk));
+    for (i = 0; i < Vec_PtrSize(vBits); i++)
+        Vec_PtrPush(vRes, Vec_PtrEntry(vBits, i));
+    return vRes;
+}
+
+/* Add two arbitrary-width vectors */
+static Vec_Ptr_t *BuildAddVectors(Abc_Ntk_t *pNtk, Vec_Ptr_t *vBitsA, Vec_Ptr_t *vBitsB) {
+    Abc_Aig_t *pMan = (Abc_Aig_t *)pNtk->pManFunc;
+    Vec_Ptr_t *vSum;
+    Abc_Obj_t *a, *b, *s, *c_out;
+    Abc_Obj_t *carry = Abc_AigConst0(pNtk);
+    int nSize, i;
+
+    nSize = Vec_PtrSize(vBitsA) > Vec_PtrSize(vBitsB) ? Vec_PtrSize(vBitsA) : Vec_PtrSize(vBitsB);
+    vSum = Vec_PtrAlloc(nSize + 1);
+
+    for (i = 0; i < nSize; i++) {
+        a = VecBitOrZero(pNtk, vBitsA, i);
+        b = VecBitOrZero(pNtk, vBitsB, i);
+        CreateFullAdder(pNtk, a, b, carry, &s, &c_out);
+        Vec_PtrPush(vSum, s);
+        carry = c_out;
+    }
+    Vec_PtrPush(vSum, carry);
+
+    (void)pMan;
+    return vSum;
+}
+
+/* Multiply bit-vector by positive constant c using shift-add */
+static Vec_Ptr_t *BuildMulConstBig(Abc_Ntk_t *pNtk, Vec_Ptr_t *vBits, ABC_INT64_T c) {
+    Vec_Ptr_t *vRes, *vTmp, *vShift;
+    int i;
+
+    if (c < 0)
+        c = -c;
+
+    /* zero result */
+    vRes = Vec_PtrAlloc(1);
+    Vec_PtrPush(vRes, Abc_AigConst0(pNtk));
+
+    if (c == 0)
+        return vRes;
+
+    for (i = 0; i < 63; i++) {
+        if (((c >> i) & 1) == 0)
+            continue;
+
+        vShift = ShiftLeftVector(pNtk, vBits, i);
+        vTmp = BuildAddVectors(pNtk, vRes, vShift);
+
+        Vec_PtrFree(vRes);
+        Vec_PtrFree(vShift);
+        vRes = vTmp;
+    }
+    return vRes;
+}
+
+/* Compare two vectors: return 1-bit logic for (A > B) */
+static Abc_Obj_t *BuildGreaterThanVector(Abc_Ntk_t *pNtk, Vec_Ptr_t *vBitsA, Vec_Ptr_t *vBitsB) {
+    Abc_Aig_t *pMan = (Abc_Aig_t *)pNtk->pManFunc;
+    Abc_Obj_t *isGT = Abc_AigConst0(pNtk);
+    Abc_Obj_t *isEQ = Abc_AigConst1(pNtk);
+    Abc_Obj_t *a, *b, *termGT, *xnorAB;
+    int nBits, i;
+
+    nBits = Vec_PtrSize(vBitsA) > Vec_PtrSize(vBitsB) ? Vec_PtrSize(vBitsA) : Vec_PtrSize(vBitsB);
+
+    for (i = nBits - 1; i >= 0; i--) {
+        a = VecBitOrZero(pNtk, vBitsA, i);
+        b = VecBitOrZero(pNtk, vBitsB, i);
+
+        /* GT |= EQ & a & !b */
+        termGT = Abc_AigAnd(pMan, isEQ, Abc_AigAnd(pMan, a, Abc_ObjNot(b)));
+        isGT = Abc_AigOr(pMan, isGT, termGT);
+
+        /* EQ &= (a == b) */
+        xnorAB = Abc_ObjNot(Abc_AigXor(pMan, a, b));
+        isEQ = Abc_AigAnd(pMan, isEQ, xnorAB);
+    }
+    return isGT;
+}
+
+// ===========================================================================
+// Build Relative Error Distance Miter
+// Violation condition:
+//     Den * |Gold - Approx| > Num * Gold
+// ===========================================================================
+static Abc_Ntk_t *Abc_NtkBuildRelativeErrorDistanceMiterFull(Abc_Ntk_t *pNtk1, /* gold */
+                                                             Abc_Ntk_t *pNtk2, /* approx */
+                                                             char *pConfigFileName,
+                                                             char *pRatioStr) {
+    Abc_Obj_t *pObj, *pObj1, *pObj2, *pNewPi;
+    Vec_Ptr_t *vNodes = NULL;
+    Vec_Ptr_t *vAllNames = NULL;
+    Vec_Ptr_t *vBitsA = NULL;
+    Vec_Ptr_t *vBitsB = NULL;
+    Vec_Ptr_t *vAbsDiff = NULL;
+    Vec_Ptr_t *vScaledErr = NULL;
+    Vec_Ptr_t *vScaledGold = NULL;
+
+    Vec_Ptr_t *vConfig = NULL;
+    PoWeightInfo_t *pEntry;
+
+    Vec_Ptr_t *vValidPosA = NULL;
+    Vec_Ptr_t *vValidPosB = NULL;
+
+    Abc_Ntk_t *pMiter = NULL;
+    st__table *tMiterPis = NULL;
+
+    Abc_Obj_t *pRes, *pMiterPo;
+    char *pName;
+    int i;
+    int maxWeight = 0;
+    int vecSize = 0;
+    int fUseCfg = !(pConfigFileName == NULL || pConfigFileName[0] == '\0');
+    ABC_INT64_T Num = 0, Den = 1;
+
+    if (!ParseRatioToFraction(pRatioStr, &Num, &Den)) {
+        Abc_Print(-1, "Error: invalid relative error ratio \"%s\".\n",
+                  pRatioStr ? pRatioStr : "(null)");
+        return NULL;
+    }
+
+    // =======================================================================
+    // 1) Decide result bit-width base vecSize
+    // =======================================================================
+    if (fUseCfg && (vConfig = ReadPoConfig(pConfigFileName)) != NULL) {
+        Vec_PtrForEachEntry(PoWeightInfo_t *, vConfig, pEntry, i) if (pEntry->weightIdx > maxWeight)
+            maxWeight = pEntry->weightIdx;
+        vecSize = maxWeight + 1;
+        if (vecSize <= 0)
+            vecSize = 1;
+    } else {
+        vValidPosA = Abc_NtkCollectAndSortValidPos(pNtk1);
+        vValidPosB = Abc_NtkCollectAndSortValidPos(pNtk2);
+
+        vecSize = Vec_PtrSize(vValidPosA);
+        if (vecSize <= 0)
+            vecSize = 1;
+
+        if (Vec_PtrSize(vValidPosA) != Vec_PtrSize(vValidPosB)) {
+            Abc_Print(1,
+                      "Warning: valid PO count mismatch in RED fallback (A=%d, B=%d). Missing POs "
+                      "treated as 0.\n",
+                      Vec_PtrSize(vValidPosA), Vec_PtrSize(vValidPosB));
+        } else {
+            int t;
+            for (t = 0; t < Vec_PtrSize(vValidPosA); t++) {
+                Abc_Obj_t *pa = (Abc_Obj_t *)Vec_PtrEntry(vValidPosA, t);
+                Abc_Obj_t *pb = (Abc_Obj_t *)Vec_PtrEntry(vValidPosB, t);
+                if (strcmp(Abc_ObjName(pa), Abc_ObjName(pb)) != 0) {
+                    Abc_Print(1,
+                              "Warning: valid PO name order mismatch in RED fallback at %d: A=%s, "
+                              "B=%s. Using A-order.\n",
+                              t, Abc_ObjName(pa), Abc_ObjName(pb));
+                    break;
+                }
+            }
+        }
+    }
+
+    // =======================================================================
+    // 2) Init Miter + const1 mapping
+    // =======================================================================
+    Abc_NtkCleanCopy(pNtk1);
+    Abc_NtkCleanCopy(pNtk2);
+    pMiter = Abc_NtkAlloc(ABC_NTK_STRASH, ABC_FUNC_AIG, 1);
+    pMiter->pName = Extra_UtilStrsav("rel_err_dist_miter");
+    Abc_AigConst1(pNtk1)->pCopy = Abc_AigConst1(pMiter);
+    Abc_AigConst1(pNtk2)->pCopy = Abc_AigConst1(pMiter);
+
+    // =======================================================================
+    // 3) PI union + lexicographic alignment
+    // =======================================================================
+    tMiterPis = st__init_table(strcmp, st__strhash);
+    vAllNames = Vec_PtrAlloc(Abc_NtkPiNum(pNtk1) + Abc_NtkPiNum(pNtk2));
+
+    Abc_NtkForEachPi(pNtk1, pObj1, i) {
+        pName = Abc_ObjName(pObj1);
+        if (pName && !st__is_member(tMiterPis, pName)) {
+            st__insert(tMiterPis, pName, NULL);
+            Vec_PtrPush(vAllNames, pName);
+        }
+    }
+    Abc_NtkForEachPi(pNtk2, pObj2, i) {
+        pName = Abc_ObjName(pObj2);
+        if (pName && !st__is_member(tMiterPis, pName)) {
+            st__insert(tMiterPis, pName, NULL);
+            Vec_PtrPush(vAllNames, pName);
+        }
+    }
+    st__free_table(tMiterPis);
+    tMiterPis = NULL;
+
+    Vec_PtrSort(vAllNames, StrNameCompare);
+
+    Vec_PtrForEachEntry(char *, vAllNames, pName, i) {
+        pNewPi = Abc_NtkCreatePi(pMiter);
+        Abc_ObjAssignName(pNewPi, pName, NULL);
+
+        pObj1 = Abc_NtkFindCi(pNtk1, pName);
+        if (pObj1)
+            pObj1->pCopy = pNewPi;
+
+        pObj2 = Abc_NtkFindCi(pNtk2, pName);
+        if (pObj2)
+            pObj2->pCopy = pNewPi;
+    }
+    Vec_PtrFree(vAllNames);
+    vAllNames = NULL;
+
+    // =======================================================================
+    // 4) Copy logic cones by DFS
+    // =======================================================================
+    vNodes = Abc_NtkDfs(pNtk1, 0);
+    Vec_PtrForEachEntry(Abc_Obj_t *, vNodes, pObj, i) pObj->pCopy =
+        Abc_AigAnd((Abc_Aig_t *)pMiter->pManFunc, Abc_ObjChild0Copy(pObj), Abc_ObjChild1Copy(pObj));
+    Vec_PtrFree(vNodes);
+    vNodes = NULL;
+
+    vNodes = Abc_NtkDfs(pNtk2, 0);
+    Vec_PtrForEachEntry(Abc_Obj_t *, vNodes, pObj, i) pObj->pCopy =
+        Abc_AigAnd((Abc_Aig_t *)pMiter->pManFunc, Abc_ObjChild0Copy(pObj), Abc_ObjChild1Copy(pObj));
+    Vec_PtrFree(vNodes);
+    vNodes = NULL;
+
+    // =======================================================================
+    // 5) Build weighted vectors:
+    //    vBitsA = Gold
+    //    vBitsB = Approx
+    // =======================================================================
+    vBitsA = Vec_PtrAlloc(vecSize);
+    vBitsB = Vec_PtrAlloc(vecSize);
+    for (i = 0; i < vecSize; i++) {
+        Vec_PtrPush(vBitsA, Abc_AigConst0(pMiter));
+        Vec_PtrPush(vBitsB, Abc_AigConst0(pMiter));
+    }
+
+    if (fUseCfg) {
+        Abc_NtkForEachPo(pNtk1, pObj1, i) {
+            int w = GetWeightIndex(vConfig, Abc_ObjName(pObj1));
+            if (w >= 0 && w < vecSize)
+                Vec_PtrWriteEntry(vBitsA, w, Abc_ObjChild0Copy(pObj1));
+        }
+        Abc_NtkForEachPo(pNtk2, pObj2, i) {
+            int w = GetWeightIndex(vConfig, Abc_ObjName(pObj2));
+            if (w >= 0 && w < vecSize)
+                Vec_PtrWriteEntry(vBitsB, w, Abc_ObjChild0Copy(pObj2));
+        }
+        FreePoConfig(vConfig);
+        vConfig = NULL;
+    } else {
+        int nA = Vec_PtrSize(vValidPosA);
+        int lim = (nA < vecSize) ? nA : vecSize;
+
+        for (i = 0; i < lim; i++) {
+            Abc_Obj_t *pPoA = (Abc_Obj_t *)Vec_PtrEntry(vValidPosA, i);
+            char *name = Abc_ObjName(pPoA);
+
+            Vec_PtrWriteEntry(vBitsA, i, Abc_ObjChild0Copy(pPoA));
+
+            pObj2 = Abc_NtkFindCo(pNtk2, name);
+            if (pObj2)
+                Vec_PtrWriteEntry(vBitsB, i, Abc_ObjChild0Copy(pObj2));
+        }
+
+        Vec_PtrFree(vValidPosA);
+        vValidPosA = NULL;
+        Vec_PtrFree(vValidPosB);
+        vValidPosB = NULL;
+    }
+
+    // =======================================================================
+    // 6) Build |Gold - Approx|
+    // =======================================================================
+    vAbsDiff = BuildAbsoluteDiff(pMiter, vBitsA, vBitsB);
+
+    // =======================================================================
+    // 7) Build:
+    //        Den * |Gold - Approx| > Num * Gold
+    // =======================================================================
+    vScaledErr = BuildMulConstBig(pMiter, vAbsDiff, Den);
+    vScaledGold = BuildMulConstBig(pMiter, vBitsA, Num);
+
+    pRes = BuildGreaterThanVector(pMiter, vScaledErr, vScaledGold);
+
+    pMiterPo = Abc_NtkCreatePo(pMiter);
+    Abc_ObjAddFanin(pMiterPo, pRes);
+    Abc_ObjAssignName(pMiterPo, "rel_err_miter_flag", NULL);
+
+    // =======================================================================
+    // cleanup locals
+    // =======================================================================
+    if (vBitsA) {
+        Vec_PtrFree(vBitsA);
+        vBitsA = NULL;
+    }
+    if (vBitsB) {
+        Vec_PtrFree(vBitsB);
+        vBitsB = NULL;
+    }
+    if (vAbsDiff) {
+        Vec_PtrFree(vAbsDiff);
+        vAbsDiff = NULL;
+    }
+    if (vScaledErr) {
+        Vec_PtrFree(vScaledErr);
+        vScaledErr = NULL;
+    }
+    if (vScaledGold) {
+        Vec_PtrFree(vScaledGold);
+        vScaledGold = NULL;
+    }
+
+    if (!Abc_NtkCheck(pMiter)) {
+        Abc_Print(-1, "Abc_NtkCheck failed for relative-error-distance miter.\n");
+        Abc_NtkDelete(pMiter);
+        return NULL;
+    }
+
+    return pMiter;
+}
+
+// ===========================================================================
+// Command: relative_error_distance_check
+// ===========================================================================
+int Abc_CommandRelativeErrorDistanceCheck(Abc_Frame_t *pAbc, int argc, char **argv) {
+    char *pFileNameOri = NULL;
+    char *pFileNameAls = NULL;
+    char *pFileNamePat = NULL;
+    char *pFileNameMiter = NULL;
+    char *pFileNameConfig = NULL;
+    char *pRatioStr = NULL;
+    int c;
+
+    Extra_UtilGetoptReset();
+    while ((c = Extra_UtilGetopt(argc, argv, "rohdp")) != EOF) {
+        switch (c) {
+        case 'r':
+            pRatioStr = argv[globalUtilOptind++];
+            break;
+        case 'o':
+            pFileNamePat = argv[globalUtilOptind++];
+            break;
+        case 'd':
+            pFileNameMiter = argv[globalUtilOptind++];
+            break;
+        case 'p':
+            pFileNameConfig = argv[globalUtilOptind++];
+            break;
+        case 'h':
+            goto usage;
+        default:
+            goto usage;
+        }
+    }
+
+    if (argc - globalUtilOptind != 2)
+        goto usage;
+
+    pFileNameOri = argv[globalUtilOptind];
+    pFileNameAls = argv[globalUtilOptind + 1];
+
+    if (pRatioStr == NULL)
+        pRatioStr = "0";
+
+    {
+        ABC_INT64_T NumTmp = 0, DenTmp = 0;
+        if (!ParseRatioToFraction(pRatioStr, &NumTmp, &DenTmp)) {
+            Abc_Print(-1, "Error: invalid -r value \"%s\". Use forms like 0.1, 0.05, 10%%.\n",
+                      pRatioStr);
+            return 1;
+        }
+    }
+
+    if (pFileNameConfig == NULL || pFileNameConfig[0] == '\0') {
+        Abc_Print(1, "Info: No -p config provided. Using lexicographic PO order weights: 1st "
+                     "PO=2^0, 2nd PO=2^1, ...\n");
+    }
+
+    Abc_Ntk_t *pNtkOri = Io_Read(pFileNameOri, IO_FILE_EQN, 1, 0);
+    if (!pNtkOri)
+        return 1;
+
+    Abc_Ntk_t *pNtkAls = Io_Read(pFileNameAls, IO_FILE_EQN, 1, 0);
+    if (!pNtkAls) {
+        Abc_NtkDelete(pNtkOri);
+        return 1;
+    }
+
+    if (!Abc_NtkIsStrash(pNtkOri)) {
+        Abc_Ntk_t *pTemp = Abc_NtkStrash(pNtkOri, 0, 0, 0);
+        Abc_NtkDelete(pNtkOri);
+        pNtkOri = pTemp;
+    }
+    if (!Abc_NtkIsStrash(pNtkAls)) {
+        Abc_Ntk_t *pTemp = Abc_NtkStrash(pNtkAls, 0, 0, 0);
+        Abc_NtkDelete(pNtkAls);
+        pNtkAls = pTemp;
+    }
+
+    Abc_Print(1, "Building Relative Error Distance Miter for RED > %s ...\n", pRatioStr);
+
+    Abc_Ntk_t *pMiter =
+        Abc_NtkBuildRelativeErrorDistanceMiterFull(pNtkOri, pNtkAls, pFileNameConfig, pRatioStr);
+
+    if (!pMiter) {
+        Abc_NtkDelete(pNtkOri);
+        Abc_NtkDelete(pNtkAls);
+        return 1;
+    }
+
+    if (pFileNameMiter) {
+        Io_Write(pMiter, pFileNameMiter, IO_FILE_BLIF);
+        Abc_Print(1, "Debug: Miter network saved to %s\n", pFileNameMiter);
+    }
+
+    {
+        int satResult = Abc_NtkMiterSat(pMiter, 0, 0, 0, NULL, NULL);
+
+        if (satResult == 1) {
+            Abc_Print(1, "Result: UNSAT. No input produces Relative Error Distance > %s.\n",
+                      pRatioStr);
+        } else if (satResult == 0) {
+            Abc_Print(1, "Result: SAT! Found input with Relative Error Distance > %s.\n",
+                      pRatioStr);
+
+            if (pFileNamePat && pMiter->pModel) {
+                FILE *pFile = fopen(pFileNamePat, "w");
+                if (!pFile) {
+                    Abc_Print(-1, "Error: Cannot open output file %s\n", pFileNamePat);
+                } else {
+                    Vec_Ptr_t *vPisSorted = Vec_PtrAlloc(Abc_NtkPiNum(pMiter));
+                    Abc_Obj_t *pPi;
+                    int k;
+
+                    Abc_NtkForEachPi(pMiter, pPi, k) {
+                        pPi->iTemp = k;
+                        Vec_PtrPush(vPisSorted, pPi);
+                    }
+                    qsort(Vec_PtrArray(vPisSorted), Vec_PtrSize(vPisSorted), sizeof(void *),
+                          Abc_ObjNameCompare);
+
+                    Vec_PtrForEachEntry(Abc_Obj_t *, vPisSorted, pPi, k)
+                        fprintf(pFile, "%d", pMiter->pModel[pPi->iTemp]);
+
+                    fprintf(pFile, "\n");
+                    fclose(pFile);
+                    Vec_PtrFree(vPisSorted);
+
+                    Abc_Print(1, "Pattern saved to %s (Sorted by Name)\n", pFileNamePat);
+                }
+            }
+        } else {
+            Abc_Print(1, "Result: UNDECIDED (Timeout).\n");
+        }
+    }
+
+    Abc_NtkDelete(pMiter);
+    Abc_NtkDelete(pNtkOri);
+    Abc_NtkDelete(pNtkAls);
+    return 0;
+
+usage:
+    Abc_Print(-2, "usage: relative_error_distance_check <ori.eqn> <als.eqn> [-r <ratio>] [-p "
+                  "<config>] [-o <file>] [-d <miter.blif>]\n");
+    Abc_Print(-2,
+              "\t          Checks if Relative Error Distance > ratio using internal SAT solver\n");
+    Abc_Print(-2, "\t-r : ratio string (examples: 0.1, 0.05, 10%%, 12.5%%). Default: 0\n");
+    Abc_Print(-2, "\t-p : OPTIONAL po config file (format: name 2^k). If omitted, weights are "
+                  "assigned by PO name order: 2^0,2^1,...\n");
+    Abc_Print(-2, "\t-o : counterexample pattern file (if SAT)\n");
+    Abc_Print(-2, "\t-d : dump the constructed miter for debugging\n");
+    return 1;
+}
+
+// ===========================================================================
+// Command: get_relative_error_distance_check_cnf
+// ===========================================================================
+int Abc_CommandGetRelativeErrorDistanceCheckCNF(Abc_Frame_t *pAbc, int argc, char **argv) {
+    char *pFileNameOri = NULL;
+    char *pFileNameAls = NULL;
+    char *pFileNameMiter = NULL;
+    char *pFileNameConfig = NULL;
+    char *pRatioStr = NULL;
+    int c;
+
+    Extra_UtilGetoptReset();
+    while ((c = Extra_UtilGetopt(argc, argv, "rhdp")) != EOF) {
+        switch (c) {
+        case 'r':
+            pRatioStr = argv[globalUtilOptind++];
+            break;
+        case 'd':
+            pFileNameMiter = argv[globalUtilOptind++];
+            break;
+        case 'p':
+            pFileNameConfig = argv[globalUtilOptind++];
+            break;
+        case 'h':
+            goto usage;
+        default:
+            goto usage;
+        }
+    }
+
+    if (argc - globalUtilOptind != 2)
+        goto usage;
+
+    pFileNameOri = argv[globalUtilOptind];
+    pFileNameAls = argv[globalUtilOptind + 1];
+
+    if (pRatioStr == NULL)
+        pRatioStr = "0";
+
+    {
+        ABC_INT64_T NumTmp = 0, DenTmp = 0;
+        if (!ParseRatioToFraction(pRatioStr, &NumTmp, &DenTmp)) {
+            Abc_Print(-1, "Error: invalid -r value \"%s\". Use forms like 0.1, 0.05, 10%%.\n",
+                      pRatioStr);
+            return 1;
+        }
+    }
+
+    if (pFileNameConfig == NULL || pFileNameConfig[0] == '\0') {
+        Abc_Print(1, "Info: No -p config provided. Using lexicographic PO order weights: 1st "
+                     "PO=2^0, 2nd PO=2^1, ...\n");
+    }
+
+    Abc_Ntk_t *pNtkOri = Io_Read(pFileNameOri, IO_FILE_EQN, 1, 0);
+    if (!pNtkOri)
+        return 1;
+
+    Abc_Ntk_t *pNtkAls = Io_Read(pFileNameAls, IO_FILE_EQN, 1, 0);
+    if (!pNtkAls) {
+        Abc_NtkDelete(pNtkOri);
+        return 1;
+    }
+
+    if (!Abc_NtkIsStrash(pNtkOri)) {
+        Abc_Ntk_t *pTemp = Abc_NtkStrash(pNtkOri, 0, 0, 0);
+        Abc_NtkDelete(pNtkOri);
+        pNtkOri = pTemp;
+    }
+    if (!Abc_NtkIsStrash(pNtkAls)) {
+        Abc_Ntk_t *pTemp = Abc_NtkStrash(pNtkAls, 0, 0, 0);
+        Abc_NtkDelete(pNtkAls);
+        pNtkAls = pTemp;
+    }
+
+    Abc_Print(1, "Building Relative Error Distance Miter for RED > %s ...\n", pRatioStr);
+
+    Abc_Ntk_t *pMiter =
+        Abc_NtkBuildRelativeErrorDistanceMiterFull(pNtkOri, pNtkAls, pFileNameConfig, pRatioStr);
+
+    if (!pMiter) {
+        Abc_NtkDelete(pNtkOri);
+        Abc_NtkDelete(pNtkAls);
+        return 1;
+    }
+
+    if (pFileNameMiter) {
+        Io_WriteMiterCnf(pMiter, pFileNameMiter);
+        Abc_Print(1, "Debug: Miter CNF saved to %s\n", pFileNameMiter);
+    } else {
+        Abc_Print(1, "Warning: -d <miter.cnf> not specified. Nothing was written.\n");
+    }
+
+    Abc_NtkDelete(pMiter);
+    Abc_NtkDelete(pNtkOri);
+    Abc_NtkDelete(pNtkAls);
+    return 0;
+
+usage:
+    Abc_Print(-2, "usage: get_relative_error_distance_check_cnf <ori.eqn> <als.eqn> [-r <ratio>] "
+                  "[-p <config>] [-d <miter.cnf>]\n");
+    Abc_Print(-2, "\t          constructs the CNF for checking Relative Error Distance > ratio\n");
+    Abc_Print(-2, "\t-r : ratio string (examples: 0.1, 0.05, 10%%, 12.5%%). Default: 0\n");
+    Abc_Print(-2, "\t-p : OPTIONAL po config file (format: name 2^k). If omitted, weights are "
+                  "assigned by PO name order: 2^0,2^1,...\n");
+    Abc_Print(-2, "\t-d : dump the constructed miter CNF for debugging\n");
+    return 1;
+}
+// ---------------------------------------- 相对误差距离 miter SAT solver endin
 
 // ----------------------------------------------------------------------------------#
 // ----------------------------- my function endin-----------------------------------#

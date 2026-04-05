@@ -526,6 +526,7 @@ dependencies = [
  "egg",
  "egraph-serialize",
  "env_logger 0.10.0",
+ "fxhash",
  "im-rc",
  "indexmap 2.0.0",
  "indicatif",

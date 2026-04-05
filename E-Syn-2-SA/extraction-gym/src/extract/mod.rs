@@ -45,7 +45,6 @@ use std::future::Future;
 // Extractor trait defines the interface for extracting a result from an EGraph
 pub trait Extractor: Sync {
     /* ---------- 现有接口 ---------- */
-
     fn extract(
         &self,
         egraph: &EGraph,
@@ -175,7 +174,6 @@ enum Status {
 struct Wrapper<T> {
     choices: T,
 }
-
 
 // Implement methods for ExtractionResult
 impl ExtractionResult {

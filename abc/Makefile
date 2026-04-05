@@ -27,7 +27,7 @@ MODULES := \
 	src/opt/cut src/opt/fxu src/opt/fxch src/opt/rwr src/opt/mfs src/opt/sim \
 	src/opt/ret src/opt/fret src/opt/res src/opt/lpk src/opt/nwk src/opt/rwt \
 	src/opt/cgt src/opt/csw src/opt/dar src/opt/dau src/opt/dsc src/opt/sfm src/opt/sbd \
-	src/sat/bsat src/sat/xsat src/sat/satoko src/sat/csat src/sat/msat src/sat/psat src/sat/cnf src/sat/bmc src/sat/glucose src/sat/glucose2 \
+	src/sat/bsat src/sat/xsat src/sat/satoko src/sat/csat src/sat/msat src/sat/psat src/sat/cnf src/sat/bmc src/sat/glucose src/sat/glucose2 src/sat/cmsat \
 	src/bool/bdc src/bool/deco src/bool/dec src/bool/kit src/bool/lucky \
 	src/bool/rsb src/bool/rpo \
 	src/proof/pdr src/proof/abs src/proof/live src/proof/ssc src/proof/int \
@@ -141,6 +141,20 @@ KAHYPAR_LIB = third/kahypar-master/build/lib
 KAHYPAR_INC = third/kahypar-master/include
 CFLAGS += -I$(KAHYPAR_INC)  
 LIBS += -L$(KAHYPAR_LIB) -lkahypar -lstdc++ -lboost_program_options
+
+# CryptoMiniSat
+CMSAT_INC = third/cryptominisat/build/include
+CMSAT_LIB = third/cryptominisat/build/lib/libcryptominisat5.a
+CMSAT_CADIBACK = third/cryptominisat/build/cadiback/libcadiback_static.a
+CMSAT_CADICAL = third/cryptominisat/build/cadical_install/libcadical.a
+
+CFLAGS += -I$(CMSAT_INC)
+LIBS += -Wl,--start-group \
+        $(CMSAT_LIB) \
+        $(CMSAT_CADIBACK) \
+        $(CMSAT_CADICAL) \
+        -Wl,--end-group \
+        -lz -lpthread -ldl -lgmp -lgmpxx -lstdc++
 
 
 # LIBS := -ldl -lrt

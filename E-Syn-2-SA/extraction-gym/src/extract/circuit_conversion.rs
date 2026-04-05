@@ -180,7 +180,7 @@ fn json_to_eqn(json_str: &str, prefix_mapping_path: &str, is_large: bool) -> Res
     let graph: Graph = serde_json::from_str(json_str)?;
 
     if is_cyclic_graph(&graph.nodes) {
-        println!("The graph is cyclic, shutdowning down the process...");
+        // println!("The graph is cyclic, shutdowning down the process...");
         return Err("The graph is cyclic.".into());
     }
 
@@ -348,6 +348,38 @@ pub fn build_eqns_pipeline(
     Ok(pairs) // 与输入顺序一致
 }
 
+pub fn build_eqns_pipeline_light_(      
+    extractions: Vec<ExtractionResult>,      
+    saturated_graph: &egraph_serialize::EGraph,  
+    prefix_mapping_path: &str,      
+    is_large: bool,      
+    dump_intermediate: bool,      
+) -> Vec<Result<(String, String), String>> {
+        
+    let nodes = &saturated_graph.nodes; 
+    let root_eclasses = &saturated_graph.root_eclasses;  
+
+    // 将整个转换流程包装在一个闭包里，方便对每一个 Extraction 单独处理
+    extractions.into_par_iter().enumerate().map(|(idx, e)| {
+        // 内部逻辑：将原来的 5 个阶段合并对单体进行操作，这样某个单体失败不会影响他人
+        let dag_json = e.dag_cost_json
+            .as_deref()
+            .ok_or_else(|| format!("[{idx}] missing dag_cost_json"))?;
+
+        let j1 = stage1_choices_optimized(dag_json, nodes, root_eclasses)
+            .map_err(|e| e.to_string())?;
+
+        let j2 = stage2_simplify(&j1).map_err(|e| e.to_string())?;
+
+        let j3 = stage3_add_roots_optimized(root_eclasses, &j2)
+            .map_err(|e| e.to_string())?;
+
+        let eqn = stage4_to_eqn(&j3, prefix_mapping_path, is_large)
+            .map_err(|e| format!("Cyclic Error at [{}]: {}", idx, e))?;
+
+        Ok((j3, eqn))
+    }).collect() // 这里不再有 ?，返回 Vec<Result<...>>
+}
 
 pub fn build_eqns_pipeline_light(      
     extractions: Vec<ExtractionResult>,      

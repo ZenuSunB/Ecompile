@@ -1,13 +1,17 @@
 use crate::extract::circuit_conversion::build_eqns_pipeline;
 use crate::extract::circuit_conversion::build_eqns_pipeline_light;
+use crate::extract::circuit_conversion::build_eqns_pipeline_light_;
 use crate::extract::circuit_conversion::process_circuit_conversion;
 use crate::extract::faster_bottom_up::VERILOG_COUNTER;
+use crate::extract::faster_bottom_up::SasimiConfig;
 use crate::extract::lib::Abc;
 use crate::extract::ExtractionResult;
 use rayon::iter::IndexedParallelIterator;
 use rayon::iter::IntoParallelIterator;
 use rayon::iter::ParallelIterator;
 use regex::Regex;
+use rand::seq::SliceRandom;
+use rand::{Rng, SeedableRng, rngs::StdRng};
 use serde::ser::StdError;
 use std::error::Error;
 use std::path::{Path, PathBuf};
@@ -28,6 +32,62 @@ pub fn call_abc_external(
 ) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
     //在这里传入默认参数 "delay"
     call_abc_external_with_mode(eqn, work_dir, "delay", is_post_opt)
+}
+
+
+pub fn call_abc_sasimi_score(
+    eqn: &str,
+    _work_dir: PathBuf, 
+    cfg: &SasimiConfig,
+    opt_mode: &str, // 【新增】：接收优化模式参数
+) -> Result<f64, Box<dyn Error + Send + Sync>> {
+    let mut file = NamedTempFile::new_in("/dev/shm")?;
+    file.write_all(eqn.as_bytes())?;
+    let path = file.path();
+
+    let error_flags = if cfg.error_mode == "error" {
+        format!("-E -M {}", cfg.max_error_dist)
+    } else {
+        format!("-m {}", cfg.max_ham_dist)
+    };
+    let const_lac_flag = if cfg.lac_mode == 0 || cfg.lac_mode == 2 { "-C" } else { "" };
+    let po_config_flag = if !cfg.poconfig.is_empty() {
+        format!("-P {}", cfg.poconfig)
+    } else {
+        String::new()
+    };
+
+    // 【修改】：在命令中注入 -O {opt_mode}
+    let script = format!(
+        "get_sasimi_sim_score -R {R} -t 1 -g {g} {err_flags} -p {p} {P} -k {nTopk} -A {minACC} -W {W} {C} -O {opt_mode} -v {file_in}",
+        R = cfg.n_patterns,
+        g = cfg.golden_eqn_path,
+        err_flags = error_flags, 
+        p = cfg.counter_example_path,
+        P = po_config_flag,
+        W = cfg.n_works,
+        C = const_lac_flag,
+        opt_mode = opt_mode, // 绑定随机模式
+        nTopk = cfg.n_topk,
+        minACC = cfg.min_acc,
+        file_in = path.display()
+    );
+
+    let out = Command::new("abc")
+        .args(["-c", &script])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .output()?;
+
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    if !out.status.success() {
+        return Err(format!("abc sasimi exited with {}\nStderr: {}", out.status, String::from_utf8_lossy(&out.stderr)).into());
+    }
+
+    match parse_sasimi_score_external(&stdout) {
+        Some(score) => Ok(score),
+        None => Err(format!("failed to parse sasimi score. ABC output:\n{}", stdout).into()),
+    }
 }
 
 pub fn call_abc_external_area(
@@ -590,6 +650,35 @@ pub fn get_num_pi(text: &str) -> Option<f32> {
     }
     None
 }
+
+/// 解析 ABC 终端打印的 SASIMI 评估分数
+fn parse_sasimi_score_external(stdout: &str) -> Option<f64> {
+    for line in stdout.lines() {
+        let trimmed_line = line.trim();
+        
+        // 关键词对齐 C 语言的新 printf 输出
+        if trimmed_line.starts_with("Expected Final Cost") {
+            if let Some(val_str) = trimmed_line.split('=').nth(1) {
+                if let Ok(val) = val_str.trim().parse::<f64>() {
+                    // 因为已经是 Cost (预期节点数)，越小越好，直接返回正值即可
+                    return Some(val); 
+                }
+            }
+        }
+    }
+    
+    // 如果碰巧是以非 Verbose 模式运行，只有纯数字的一行
+    if let Some(last_line) = stdout.lines().last() {
+        if let Ok(val) = last_line.trim().parse::<f64>() {
+            return Some(val);
+        }
+    }
+
+    // [修改点]：如果解析彻底失败，不返回 None 导致上层报错，
+    // 而是返回一个极大的惩罚代价，让模拟退火算法自然拒绝这个损坏的候选解。
+    Some(1_000_000_000.0) 
+}
+
 pub fn call_abc_ml(eqn_content: &str) -> Result<(), Box<dyn Error>> {
     let mut temp_file = NamedTempFile::new()?;
     temp_file.write_all(eqn_content.as_bytes())?;
@@ -784,5 +873,227 @@ pub fn evaluate_candidates_parallel(
         .collect::<Result<Vec<_>, String>>()?;
 
     sorted_results.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap());
+    Ok(sorted_results)
+}
+
+// pub fn evaluate_LAC_candidates_parallel(
+//     results: Vec<ExtractionResult>,
+//     saturated_graph: &egraph_serialize::EGraph, 
+//     _cost_function: &str, 
+//     prefix_path: &str,
+//     work_dir: PathBuf,
+//     cfg: &SasimiConfig, 
+//     seed: u64, // 【新增】：传入种子以保证随机可复现
+// ) -> Result<Vec<(ExtractionResult, String, f64, String, String)>, String> {
+//     let pipeline_results = build_eqns_pipeline_light_(
+//         results.clone(),
+//         saturated_graph,
+//         prefix_path,
+//         false,
+//         false,
+//     );
+    
+//     // 预先生成随机的优化模式列表
+//     let pre_opt_choices = ["1resyn2rs", "1compress2rs", "1if", "1dc2", "1resyn2", "1b-rw_l-rf_l-b", "1fast"];
+//     let post_opt = "1compress2rs";
+//     let mut rng = StdRng::seed_from_u64(seed);
+
+//     let mut pre_modes = Vec::with_capacity(results.len());
+//     for i in 0..results.len() {
+//         pre_modes.push(pre_opt_choices[i % pre_opt_choices.len()].to_string());
+//     }
+//     pre_modes.shuffle(&mut rng);
+
+//     let opt_modes: Vec<String> = pre_modes
+//         .into_iter()
+//         .map(|pre| format!("{}-{}", pre, post_opt))
+//         .collect();
+
+//     // 2. 并行评估
+//     let sorted_results = results
+//         .into_par_iter()
+//         .zip(pipeline_results.into_par_iter())
+//         .zip(opt_modes.into_par_iter()) // 【新增】：将随机模式和任务绑定
+//         .map(|((extraction, pipeline_res), opt_mode)| {
+//             match pipeline_res {
+//                 Ok((final_json, eqn)) => {
+//                     // 1. 传递 opt_mode 进行代价计算
+//                     let score = call_abc_sasimi_score(&eqn, work_dir.clone(), cfg, &opt_mode)
+//                         .unwrap_or(1_000_000_000.0); 
+//                     // 2. 【修改】：将 opt_mode 作为注释追加到 eqn 字符串的最后一行
+//                     let mut annotated_eqn = eqn;
+//                     // 在字符串最末尾追加换行符和注释信息
+//                     annotated_eqn.push_str(&format!("\n# OPT_MODE: {}\n", opt_mode));
+//                     Ok::<_, String>((extraction, final_json, score, String::new(), annotated_eqn))
+//                 }
+//                 Err(_e) => {
+//                     Ok::<_, String>((
+//                         extraction, String::new(), 1_000_000_000.0, String::new(), String::new()
+//                     ))
+//                 }
+//             }
+//         })
+//         .collect::<Result<Vec<_>, String>>()?;
+
+//     let mut final_vec = sorted_results;
+//     final_vec.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+    
+//     Ok(final_vec)
+// }
+
+
+// pub fn noEvaluate_LAC_candidates_parallel(
+//     results: Vec<ExtractionResult>,
+//     saturated_graph: &egraph_serialize::EGraph, 
+//     _cost_function: &str, 
+//     prefix_path: &str,
+//     _work_dir: PathBuf,   // 【修改】：不再用于评估，加下划线消警
+//     _cfg: &SasimiConfig,  // 【修改】：不再用于评估，加下划线消警
+//     seed: u64,
+// ) -> Result<Vec<(ExtractionResult, String, f64, String, String)>, String> {
+    
+//     let pipeline_results = build_eqns_pipeline_light_(
+//         results.clone(),
+//         saturated_graph,
+//         prefix_path,
+//         false,
+//         false,
+//     );
+    
+//     // 预先生成随机的优化模式列表 (保留不变)
+//     let pre_opt_choices = ["1resyn2rs", "1compress2rs", "1if", "1dc2", "1resyn2", "1b-rw_l-rf_l-b", "1fast"];
+//     let post_opt = "1compress2rs";
+//     let mut rng = StdRng::seed_from_u64(seed);
+
+//     let mut pre_modes = Vec::with_capacity(results.len());
+//     for i in 0..results.len() {
+//         pre_modes.push(pre_opt_choices[i % pre_opt_choices.len()].to_string());
+//     }
+//     pre_modes.shuffle(&mut rng);
+
+//     let opt_modes: Vec<String> = pre_modes
+//         .into_iter()
+//         .map(|pre| format!("{}-{}", pre, post_opt))
+//         .collect();
+
+//     // 2. 并行处理 (直接转换，不评估)
+//     let sorted_results = results
+//         .into_par_iter()
+//         .zip(pipeline_results.into_par_iter())
+//         .zip(opt_modes.into_par_iter())
+//         .map(|((extraction, pipeline_res), opt_mode)| {
+//             match pipeline_res {
+//                 Ok((final_json, eqn)) => {
+//                     // 1. 【核心修改】：直接给定一个默认的虚假分数，彻底跳过 ABC 调用
+//                     let dummy_score = 0.0; 
+                    
+//                     // 2. 依然将 opt_mode 作为注释追加到 eqn 字符串的最后一行
+//                     let mut annotated_eqn = eqn;
+//                     annotated_eqn.push_str(&format!("\n# OPT_MODE: {}\n", opt_mode));
+                    
+//                     Ok::<_, String>((extraction, final_json, dummy_score, String::new(), annotated_eqn))
+//                 }
+//                 Err(_e) => {
+//                     // 如果 pipeline 转换失败，依然给一个巨大的惩罚值，方便后面的排序把它踢到队尾
+//                     Ok::<_, String>((
+//                         extraction, String::new(), 1_000_000_000.0, String::new(), String::new()
+//                     ))
+//                 }
+//             }
+//         })
+//         .collect::<Result<Vec<_>, String>>()?;
+
+//     // 3. 排序 (由于大家都是 0.0，正常的解会保留它们原来的顺序，而转换失败的 10 亿惩罚值会被排到最后)
+//     let mut final_vec = sorted_results;
+//     final_vec.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+    
+//     Ok(final_vec)
+// }
+
+pub fn evaluate_LAC_candidates_parallel(
+    results: Vec<ExtractionResult>,
+    saturated_graph: &egraph_serialize::EGraph, 
+    _cost_function: &str, 
+    prefix_path: &str,
+    work_dir: PathBuf,
+    cfg: &SasimiConfig, 
+    seed: u64, // 【新增】：传入种子以保证随机可复现
+) -> Result<Vec<(ExtractionResult, String, f64, String, String)>, String> {
+    // 【修改为轻量级接口并解包】
+    let pipeline_results = build_eqns_pipeline_light(
+        results.clone(),
+        saturated_graph,
+        prefix_path,
+        false,
+        false,
+    )?; 
+    
+    // 预先生成随机的优化模式列表
+    let pre_opt_choices: [&str; 7] = ["1resyn2rs", "1compress2rs", "1if", "1dc2", "1resyn2", "1b-rw_l-rf_l-b", "1fast"];
+    let post_opt = "1compress2rs";
+    let mut rng = StdRng::seed_from_u64(seed);
+
+    let mut pre_modes = Vec::with_capacity(results.len());
+    for i in 0..results.len() {
+        pre_modes.push(pre_opt_choices[i % pre_opt_choices.len()].to_string());
+    }
+    pre_modes.shuffle(&mut rng);
+
+    let opt_modes: Vec<String> = pre_modes
+        .into_iter()
+        .map(|pre| format!("{}-{}", pre, post_opt))
+        .collect();
+
+    // 2. 并行评估
+    let sorted_results = results
+        .into_par_iter()
+        .zip(pipeline_results.into_par_iter())
+        .zip(opt_modes.into_par_iter()) 
+        .map(|((extraction, (final_json, mut eqn)), opt_mode)| {
+            // 1. 传递 opt_mode 进行代价计算
+            let score = call_abc_sasimi_score(&eqn, work_dir.clone(), cfg, &opt_mode)
+                .unwrap_or(1_000_000_000.0); 
+            // 2. 追加参数注释
+            eqn.push_str(&format!("\n# OPT_MODE: {}\n", opt_mode));
+            Ok::<_, String>((extraction, final_json, score, String::new(), eqn))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+
+    let mut final_vec = sorted_results;
+    final_vec.sort_by(|a, b| a.2.partial_cmp(&b.2).unwrap_or(std::cmp::Ordering::Equal));
+    
+    Ok(final_vec)
+}
+
+
+pub fn noEvaluate_LAC_candidates_parallel(
+    results: Vec<ExtractionResult>,
+    saturated_graph: &egraph_serialize::EGraph, 
+    _cost_function: &str, 
+    prefix_path: &str,
+    _work_dir: PathBuf,   // 不再用于评估，加下划线消警
+    _cfg: &SasimiConfig,  // 不再用于评估，加下划线消警
+    _seed: u64,           // 【修改】：不再生成随机 opt_mode，加下划线消警
+) -> Result<Vec<(ExtractionResult, String, f64, String, String)>, String> {
+    
+    // 【修改为轻量级接口并解包】
+    let pipeline_results = build_eqns_pipeline_light(
+        results.clone(),
+        saturated_graph,
+        prefix_path,
+        false,
+        false,
+    )?;
+    
+    // 2. 并行处理 (直接转换，不评估，不附加随机 opt_mode)
+    let sorted_results = results
+        .into_par_iter()
+        .zip(pipeline_results.into_par_iter())
+        .map(|(extraction, (final_json, eqn))| {
+            let dummy_score = 0.0; 
+            Ok::<_, String>((extraction, final_json, dummy_score, String::new(), eqn))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+
     Ok(sorted_results)
 }
