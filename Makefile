@@ -11,7 +11,7 @@ cadical:
 kahypar-master:
 	@echo "Building kahypar-master..."
 	mkdir -p abc/third/kahypar-master/build
-	cd abc/third/kahypar-master/build && cmake .. -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
+	cd abc/third/kahypar-master/build && cmake .. -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DBUILD_SHARED_LIBS=OFF -DKAHYPAR_PYTHON_INTERFACE=OFF
 	cd abc/third/kahypar-master/build && $(MAKE)
 
 cryptominisat:

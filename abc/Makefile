@@ -136,7 +136,6 @@ endif
 endif
 
 #  设置KAHYPAR  
-# 添加KaHyPar库路径  
 KAHYPAR_LIB = third/kahypar-master/build/lib
 KAHYPAR_INC = third/kahypar-master/include
 CFLAGS += -I$(KAHYPAR_INC)  
