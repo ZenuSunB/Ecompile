@@ -1,0 +1,29 @@
+# Auto-generated config for s344 (Matches 's344')
+TYPE UNSIGNED
+
+po00 2^0
+po01 2^1
+po02 2^2
+po03 2^3
+po04 2^4
+po05 2^5
+po06 2^6
+po07 2^7
+po08 2^8
+po09 2^9
+po10 2^10
+li00 2^11
+li01 2^12
+li02 2^13
+li03 2^14
+li04 2^15
+li05 2^16
+li06 2^17
+li07 2^18
+li08 2^19
+li09 2^20
+li10 2^21
+li11 2^22
+li12 2^23
+li13 2^24
+li14 2^25

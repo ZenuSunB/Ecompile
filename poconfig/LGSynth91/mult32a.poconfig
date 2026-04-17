@@ -1,0 +1,36 @@
+# Auto-generated config for mult32a (Matches 'mult32a')
+TYPE UNSIGNED
+
+po0 2^0
+li00 2^1
+li01 2^2
+li02 2^3
+li03 2^4
+li04 2^5
+li05 2^6
+li06 2^7
+li07 2^8
+li08 2^9
+li09 2^10
+li10 2^11
+li11 2^12
+li12 2^13
+li13 2^14
+li14 2^15
+li15 2^16
+li16 2^17
+li17 2^18
+li18 2^19
+li19 2^20
+li20 2^21
+li21 2^22
+li22 2^23
+li23 2^24
+li24 2^25
+li25 2^26
+li26 2^27
+li27 2^28
+li28 2^29
+li29 2^30
+li30 2^31
+li31 2^32

@@ -1,0 +1,5 @@
+# Auto-generated config for sqrt4 (Matches 'sqrt4')
+TYPE UNSIGNED
+
+asqrt[0] 2^0
+asqrt[1] 2^1

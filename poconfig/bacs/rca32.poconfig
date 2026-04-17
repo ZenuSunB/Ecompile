@@ -1,0 +1,36 @@
+# Auto-generated config for rca32 (Matches 'rca32')
+TYPE UNSIGNED
+
+output_sum[0] 2^0
+output_sum[1] 2^1
+output_sum[2] 2^2
+output_sum[3] 2^3
+output_sum[4] 2^4
+output_sum[5] 2^5
+output_sum[6] 2^6
+output_sum[7] 2^7
+output_sum[8] 2^8
+output_sum[9] 2^9
+output_sum[10] 2^10
+output_sum[11] 2^11
+output_sum[12] 2^12
+output_sum[13] 2^13
+output_sum[14] 2^14
+output_sum[15] 2^15
+output_sum[16] 2^16
+output_sum[17] 2^17
+output_sum[18] 2^18
+output_sum[19] 2^19
+output_sum[20] 2^20
+output_sum[21] 2^21
+output_sum[22] 2^22
+output_sum[23] 2^23
+output_sum[24] 2^24
+output_sum[25] 2^25
+output_sum[26] 2^26
+output_sum[27] 2^27
+output_sum[28] 2^28
+output_sum[29] 2^29
+output_sum[30] 2^30
+output_sum[31] 2^31
+output_sum[32] 2^32

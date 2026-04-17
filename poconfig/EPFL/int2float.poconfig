@@ -1,0 +1,10 @@
+# Auto-generated config for int2float (Matches 'int2float')
+TYPE UNSIGNED
+
+M[0] 2^0
+M[1] 2^1
+M[2] 2^2
+M[3] 2^3
+E[0] 2^4
+E[1] 2^5
+E[2] 2^6

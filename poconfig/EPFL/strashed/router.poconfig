@@ -1,0 +1,33 @@
+# Auto-generated config for router (Matches 'router')
+TYPE UNSIGNED
+
+outport[0] 2^0
+outport[1] 2^1
+outport[2] 2^2
+outport[3] 2^3
+outport[4] 2^4
+outport[5] 2^5
+outport[6] 2^6
+outport[7] 2^7
+outport[8] 2^8
+outport[9] 2^9
+outport[10] 2^10
+outport[11] 2^11
+outport[12] 2^12
+outport[13] 2^13
+outport[14] 2^14
+outport[15] 2^15
+outport[16] 2^16
+outport[17] 2^17
+outport[18] 2^18
+outport[19] 2^19
+outport[20] 2^20
+outport[21] 2^21
+outport[22] 2^22
+outport[23] 2^23
+outport[24] 2^24
+outport[25] 2^25
+outport[26] 2^26
+outport[27] 2^27
+outport[28] 2^28
+outport[29] 2^29

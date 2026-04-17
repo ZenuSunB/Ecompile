@@ -1,0 +1,7 @@
+# Auto-generated config for rd84 (Matches 'rd84')
+TYPE UNSIGNED
+
+o_1_ 2^0
+o_2_ 2^1
+o_0_ 2^2
+o_3_ 2^3

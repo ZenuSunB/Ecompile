@@ -1,0 +1,7 @@
+# Auto-generated config for sqrt8 (Matches 'sqrt8')
+TYPE UNSIGNED
+
+asqrt[0] 2^0
+asqrt[1] 2^1
+asqrt[2] 2^2
+asqrt[3] 2^3

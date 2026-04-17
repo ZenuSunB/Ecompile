@@ -1,0 +1,4 @@
+# Auto-generated config for parity (Matches 'parity')
+TYPE UNSIGNED
+
+pq 2^0

@@ -1,0 +1,5 @@
+# Auto-generated config for con1 (Matches 'con1')
+TYPE UNSIGNED
+
+f0 2^0
+f1 2^1

@@ -1,0 +1,29 @@
+# Auto-generated config for s344 (Matches 's344')
+TYPE UNSIGNED
+
+pcntvcon2 2^0
+pready 2^1
+pp0 2^2
+pp1 2^3
+pp2 2^4
+pcntvco2 2^5
+pp3 2^6
+pp4 2^7
+pp5 2^8
+pp6 2^9
+pp7 2^10
+n44 2^11
+n49 2^12
+n54 2^13
+n59 2^14
+n64 2^15
+n69 2^16
+n74 2^17
+n79 2^18
+n84 2^19
+n89 2^20
+n94 2^21
+n99 2^22
+n104 2^23
+n109 2^24
+n114 2^25

@@ -1,0 +1,19 @@
+# Auto-generated config for dalu (Matches 'dalu')
+TYPE UNSIGNED
+
+po12 2^0
+po11 2^1
+po14 2^2
+po13 2^3
+po15 2^4
+po9 2^5
+po8 2^6
+po7 2^7
+po6 2^8
+po5 2^9
+po4 2^10
+po3 2^11
+po2 2^12
+po1 2^13
+po0 2^14
+po10 2^15

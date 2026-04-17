@@ -1,0 +1,10 @@
+# Auto-generated config for 06-adder_col (Matches '06-adder_col')
+TYPE UNSIGNED
+
+cout 2^0
+s5 2^1
+s4 2^2
+s3 2^3
+s2 2^4
+s1 2^5
+s0 2^6

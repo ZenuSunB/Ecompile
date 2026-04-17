@@ -1,0 +1,13 @@
+# Auto-generated config for cm42a (Matches 'cm42a')
+TYPE UNSIGNED
+
+pe 2^0
+pf 2^1
+pg 2^2
+ph 2^3
+pi 2^4
+pj 2^5
+pk 2^6
+pl 2^7
+pm 2^8
+pn 2^9

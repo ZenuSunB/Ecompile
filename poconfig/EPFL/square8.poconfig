@@ -1,0 +1,19 @@
+# Auto-generated config for square8 (Matches 'square8')
+TYPE UNSIGNED
+
+asquared[0] 2^0
+asquared[1] 2^1
+asquared[2] 2^2
+asquared[3] 2^3
+asquared[4] 2^4
+asquared[5] 2^5
+asquared[6] 2^6
+asquared[7] 2^7
+asquared[8] 2^8
+asquared[9] 2^9
+asquared[10] 2^10
+asquared[11] 2^11
+asquared[12] 2^12
+asquared[13] 2^13
+asquared[14] 2^14
+asquared[15] 2^15

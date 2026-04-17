@@ -1,0 +1,35 @@
+# Auto-generated config for pci_conf_cyc_addr_dec (Matches 'pci_conf_cyc_addr_dec')
+TYPE UNSIGNED
+
+ccyc_addr_out[0] 2^0
+ccyc_addr_out[1] 2^1
+ccyc_addr_out[2] 2^2
+ccyc_addr_out[3] 2^3
+ccyc_addr_out[4] 2^4
+ccyc_addr_out[5] 2^5
+ccyc_addr_out[6] 2^6
+ccyc_addr_out[7] 2^7
+ccyc_addr_out[8] 2^8
+ccyc_addr_out[9] 2^9
+ccyc_addr_out[10] 2^10
+ccyc_addr_out[11] 2^11
+ccyc_addr_out[12] 2^12
+ccyc_addr_out[13] 2^13
+ccyc_addr_out[14] 2^14
+ccyc_addr_out[15] 2^15
+ccyc_addr_out[16] 2^16
+ccyc_addr_out[17] 2^17
+ccyc_addr_out[18] 2^18
+ccyc_addr_out[19] 2^19
+ccyc_addr_out[20] 2^20
+ccyc_addr_out[21] 2^21
+ccyc_addr_out[22] 2^22
+ccyc_addr_out[23] 2^23
+ccyc_addr_out[24] 2^24
+ccyc_addr_out[25] 2^25
+ccyc_addr_out[26] 2^26
+ccyc_addr_out[27] 2^27
+ccyc_addr_out[28] 2^28
+ccyc_addr_out[29] 2^29
+ccyc_addr_out[30] 2^30
+ccyc_addr_out[31] 2^31

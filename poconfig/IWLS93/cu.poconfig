@@ -1,0 +1,14 @@
+# Auto-generated config for cu (Matches 'cu')
+TYPE UNSIGNED
+
+pp 2^0
+pq 2^1
+pr 2^2
+ps 2^3
+pt 2^4
+pu 2^5
+pv 2^6
+pw 2^7
+px 2^8
+py 2^9
+pz 2^10

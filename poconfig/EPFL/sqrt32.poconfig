@@ -1,0 +1,19 @@
+# Auto-generated config for sqrt32 (Matches 'sqrt32')
+TYPE UNSIGNED
+
+asqrt[0] 2^0
+asqrt[1] 2^1
+asqrt[2] 2^2
+asqrt[3] 2^3
+asqrt[4] 2^4
+asqrt[5] 2^5
+asqrt[6] 2^6
+asqrt[7] 2^7
+asqrt[8] 2^8
+asqrt[9] 2^9
+asqrt[10] 2^10
+asqrt[11] 2^11
+asqrt[12] 2^12
+asqrt[13] 2^13
+asqrt[14] 2^14
+asqrt[15] 2^15

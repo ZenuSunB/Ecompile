@@ -1,0 +1,6 @@
+# Auto-generated config for cm82a (Matches 'cm82a')
+TYPE UNSIGNED
+
+pf 2^0
+pg 2^1
+ph 2^2

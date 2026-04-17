@@ -1,0 +1,19 @@
+# Auto-generated config for decod (Matches 'decod')
+TYPE UNSIGNED
+
+pp 2^0
+pq 2^1
+pr 2^2
+ps 2^3
+pt 2^4
+pu 2^5
+pf 2^6
+pg 2^7
+ph 2^8
+pi 2^9
+pj 2^10
+pk 2^11
+pl 2^12
+pm 2^13
+pn 2^14
+po 2^15

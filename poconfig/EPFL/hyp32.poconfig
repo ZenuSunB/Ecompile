@@ -1,0 +1,35 @@
+# Auto-generated config for hyp32 (Matches 'hyp32')
+TYPE UNSIGNED
+
+hypotenuse[0] 2^0
+hypotenuse[1] 2^1
+hypotenuse[2] 2^2
+hypotenuse[3] 2^3
+hypotenuse[4] 2^4
+hypotenuse[5] 2^5
+hypotenuse[6] 2^6
+hypotenuse[7] 2^7
+hypotenuse[8] 2^8
+hypotenuse[9] 2^9
+hypotenuse[10] 2^10
+hypotenuse[11] 2^11
+hypotenuse[12] 2^12
+hypotenuse[13] 2^13
+hypotenuse[14] 2^14
+hypotenuse[15] 2^15
+hypotenuse[16] 2^16
+hypotenuse[17] 2^17
+hypotenuse[18] 2^18
+hypotenuse[19] 2^19
+hypotenuse[20] 2^20
+hypotenuse[21] 2^21
+hypotenuse[22] 2^22
+hypotenuse[23] 2^23
+hypotenuse[24] 2^24
+hypotenuse[25] 2^25
+hypotenuse[26] 2^26
+hypotenuse[27] 2^27
+hypotenuse[28] 2^28
+hypotenuse[29] 2^29
+hypotenuse[30] 2^30
+hypotenuse[31] 2^31

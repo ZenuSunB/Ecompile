@@ -1,0 +1,7 @@
+# Auto-generated config for b1 (Matches 'b1')
+TYPE UNSIGNED
+
+pd 2^0
+pe 2^1
+pf 2^2
+pg 2^3

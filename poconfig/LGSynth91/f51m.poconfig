@@ -1,0 +1,11 @@
+# Auto-generated config for f51m (Matches 'f51m')
+TYPE UNSIGNED
+
+po0 2^0
+po1 2^1
+po2 2^2
+po3 2^3
+po4 2^4
+po5 2^5
+po6 2^6
+po7 2^7

@@ -1,0 +1,6 @@
+# Auto-generated config for frg1 (Matches 'frg1')
+TYPE UNSIGNED
+
+pd0 2^0
+pe0 2^1
+pf0 2^2

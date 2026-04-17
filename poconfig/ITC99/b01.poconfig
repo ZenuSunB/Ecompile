@@ -1,0 +1,10 @@
+# Auto-generated config for b01 (Matches 'b01')
+TYPE UNSIGNED
+
+po0 2^0
+po1 2^1
+li0 2^2
+li1 2^3
+li2 2^4
+li3 2^5
+li4 2^6

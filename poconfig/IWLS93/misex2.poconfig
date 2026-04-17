@@ -1,0 +1,21 @@
+# Auto-generated config for misex2 (Matches 'misex2')
+TYPE UNSIGNED
+
+q1 2^0
+p1 2^1
+a1 2^2
+c1 2^3
+b1 2^4
+e1 2^5
+d1 2^6
+g1 2^7
+f1 2^8
+i1 2^9
+h1 2^10
+k1 2^11
+z 2^12
+j1 2^13
+m1 2^14
+l1 2^15
+o1 2^16
+n1 2^17

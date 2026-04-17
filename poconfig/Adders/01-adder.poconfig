@@ -1,0 +1,5 @@
+# Auto-generated config for 01-adder (Matches '01-adder')
+TYPE UNSIGNED
+
+cout 2^0
+s0 2^1

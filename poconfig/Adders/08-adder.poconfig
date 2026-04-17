@@ -1,0 +1,12 @@
+# Auto-generated config for 08-adder (Matches '08-adder')
+TYPE UNSIGNED
+
+s0 2^0
+s1 2^1
+s2 2^2
+s3 2^3
+s4 2^4
+s5 2^5
+s6 2^6
+s7 2^7
+cout 2^8

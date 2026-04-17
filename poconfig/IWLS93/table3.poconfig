@@ -1,0 +1,17 @@
+# Auto-generated config for table3 (Matches 'table3')
+TYPE UNSIGNED
+
+o_1_ 2^0
+o_2_ 2^1
+o_0_ 2^2
+o_12_ 2^3
+o_11_ 2^4
+o_13_ 2^5
+o_10_ 2^6
+o_9_ 2^7
+o_7_ 2^8
+o_8_ 2^9
+o_5_ 2^10
+o_6_ 2^11
+o_3_ 2^12
+o_4_ 2^13

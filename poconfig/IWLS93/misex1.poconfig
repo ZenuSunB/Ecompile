@@ -1,0 +1,10 @@
+# Auto-generated config for misex1 (Matches 'misex1')
+TYPE UNSIGNED
+
+adctlp0b 2^0
+adctlp1b 2^1
+adctlp2b 2^2
+dmnst0b 2^3
+dmnst1b 2^4
+dmnst2b 2^5
+dmnst3b 2^6

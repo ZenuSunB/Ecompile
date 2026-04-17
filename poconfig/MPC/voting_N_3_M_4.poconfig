@@ -1,0 +1,6 @@
+# Auto-generated config for voting_N_3_M_4 (Matches 'voting_N_3_M_4')
+TYPE UNSIGNED
+
+o[0] 2^0
+o[1] 2^1
+o[2] 2^2

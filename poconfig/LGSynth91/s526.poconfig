@@ -1,0 +1,30 @@
+# Auto-generated config for s526 (Matches 's526')
+TYPE UNSIGNED
+
+po0 2^0
+po1 2^1
+po2 2^2
+po3 2^3
+po4 2^4
+po5 2^5
+li00 2^6
+li01 2^7
+li02 2^8
+li03 2^9
+li04 2^10
+li05 2^11
+li06 2^12
+li07 2^13
+li08 2^14
+li09 2^15
+li10 2^16
+li11 2^17
+li12 2^18
+li13 2^19
+li14 2^20
+li15 2^21
+li16 2^22
+li17 2^23
+li18 2^24
+li19 2^25
+li20 2^26

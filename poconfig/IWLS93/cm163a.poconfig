@@ -1,0 +1,8 @@
+# Auto-generated config for cm163a (Matches 'cm163a')
+TYPE UNSIGNED
+
+pq 2^0
+pr 2^1
+ps 2^2
+pt 2^3
+pu 2^4

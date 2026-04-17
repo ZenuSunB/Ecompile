@@ -1,0 +1,13 @@
+# Auto-generated config for s208 (Matches 's208')
+TYPE UNSIGNED
+
+po0 2^0
+po1 2^1
+li0 2^2
+li1 2^3
+li2 2^4
+li3 2^5
+li4 2^6
+li5 2^7
+li6 2^8
+li7 2^9

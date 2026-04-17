@@ -1,0 +1,7 @@
+# Auto-generated config for s27a (Matches 's27a')
+TYPE UNSIGNED
+
+po0 2^0
+li0 2^1
+li1 2^2
+li2 2^3

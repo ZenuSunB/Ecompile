@@ -1,0 +1,7 @@
+# Auto-generated config for log2_4 (Matches 'log2_4')
+TYPE UNSIGNED
+
+result[0] 2^0
+result[1] 2^1
+result[2] 2^2
+result[3] 2^3

@@ -1,0 +1,12 @@
+# Auto-generated config for s208.1 (Matches 's208.1')
+TYPE UNSIGNED
+
+pz 2^0
+n26 2^1
+n31 2^2
+n36 2^3
+n41 2^4
+n46 2^5
+n51 2^6
+n56 2^7
+n61 2^8

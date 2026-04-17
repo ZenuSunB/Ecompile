@@ -1,0 +1,19 @@
+# Auto-generated config for log2_16 (Matches 'log2_16')
+TYPE UNSIGNED
+
+result[0] 2^0
+result[1] 2^1
+result[2] 2^2
+result[3] 2^3
+result[4] 2^4
+result[5] 2^5
+result[6] 2^6
+result[7] 2^7
+result[8] 2^8
+result[9] 2^9
+result[10] 2^10
+result[11] 2^11
+result[12] 2^12
+result[13] 2^13
+result[14] 2^14
+result[15] 2^15

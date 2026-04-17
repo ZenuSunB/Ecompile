@@ -1,0 +1,9 @@
+# Auto-generated config for daio (Matches 'daio')
+TYPE UNSIGNED
+
+viol 2^0
+sample 2^1
+n10 2^2
+n15 2^3
+n20 2^4
+n24 2^5

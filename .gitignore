@@ -20,10 +20,9 @@ tmp/
 *.lib
 pdk/asap7sc7p5t_full/*
 *.a
-*.poconfig
 sc_works/
 paper/
-scripts/
+eda_scripts/
 baseline/SimALS-MaxError/input
 baseline/SimALS-MaxError/abc
 baseline/VECBEE/ANS-VECBEE/abc
@@ -44,8 +43,6 @@ baseline/VECBEE/SASIMI-VECBEE/log-lp
 baseline/VECBEE/SASIMI-VECBEE/result
 baseline/VECBEE/SASIMI-VECBEE/.vscode
 E-Syn-2-SA/dump
-E-Syn-2-SA/abc_old
-E-Syn-2-SA/abc
 E-Syn-2-SA/dump
 E-Syn-2-SA/motivation
 run/batch_test

@@ -1,0 +1,32 @@
+# Auto-generated config for steppermotordrive (Matches 'steppermotordrive')
+TYPE UNSIGNED
+
+StepDrive[0] 2^0
+StepDrive[1] 2^1
+StepDrive[2] 2^2
+StepDrive[3] 2^3
+n18 2^4
+n23 2^5
+n28 2^6
+n33 2^7
+n38 2^8
+n43 2^9
+n48 2^10
+n53 2^11
+n58 2^12
+n63 2^13
+n68 2^14
+n73 2^15
+n78 2^16
+n83 2^17
+n88 2^18
+n93 2^19
+n98 2^20
+n103 2^21
+n108 2^22
+n113 2^23
+n118 2^24
+n123 2^25
+n128 2^26
+n133 2^27
+n138 2^28

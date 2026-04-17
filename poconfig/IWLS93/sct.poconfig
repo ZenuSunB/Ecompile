@@ -1,0 +1,18 @@
+# Auto-generated config for sct (Matches 'sct')
+TYPE UNSIGNED
+
+pa0 2^0
+pb0 2^1
+pc0 2^2
+pd0 2^3
+pt 2^4
+pe0 2^5
+pu 2^6
+pf0 2^7
+pv 2^8
+pg0 2^9
+pw 2^10
+ph0 2^11
+px 2^12
+py 2^13
+pz 2^14

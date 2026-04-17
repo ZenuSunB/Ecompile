@@ -1,0 +1,6 @@
+# Auto-generated config for cm85a (Matches 'cm85a')
+TYPE UNSIGNED
+
+pl 2^0
+pm 2^1
+pn 2^2

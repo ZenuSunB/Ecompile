@@ -1,0 +1,11 @@
+# Auto-generated config for cm138a (Matches 'cm138a')
+TYPE UNSIGNED
+
+pg 2^0
+ph 2^1
+pi 2^2
+pj 2^3
+pk 2^4
+pl 2^5
+pm 2^6
+pn 2^7

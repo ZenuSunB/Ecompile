@@ -1,0 +1,11 @@
+# Auto-generated config for square4 (Matches 'square4')
+TYPE UNSIGNED
+
+asquared[0] 2^0
+asquared[1] 2^1
+asquared[2] 2^2
+asquared[3] 2^3
+asquared[4] 2^4
+asquared[5] 2^5
+asquared[6] 2^6
+asquared[7] 2^7

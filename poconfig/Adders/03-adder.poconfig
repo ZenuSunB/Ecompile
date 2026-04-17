@@ -1,0 +1,7 @@
+# Auto-generated config for 03-adder (Matches '03-adder')
+TYPE UNSIGNED
+
+cout 2^0
+s2 2^1
+s1 2^2
+s0 2^3

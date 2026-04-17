@@ -1,0 +1,10 @@
+# Auto-generated config for x2 (Matches 'x2')
+TYPE UNSIGNED
+
+pp 2^0
+pq 2^1
+pk 2^2
+pl 2^3
+pm 2^4
+pn 2^5
+po 2^6

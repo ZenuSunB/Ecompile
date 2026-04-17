@@ -1,0 +1,9 @@
+# Auto-generated config for alu2 (Matches 'alu2')
+TYPE UNSIGNED
+
+pp 2^0
+pk 2^1
+pl 2^2
+pm 2^3
+pn 2^4
+po 2^5

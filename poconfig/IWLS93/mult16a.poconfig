@@ -1,0 +1,20 @@
+# Auto-generated config for mult16a (Matches 'mult16a')
+TYPE UNSIGNED
+
+p_36 2^0
+n40 2^1
+n45 2^2
+n50 2^3
+n55 2^4
+n60 2^5
+n65 2^6
+n70 2^7
+n75 2^8
+n80 2^9
+n85 2^10
+n90 2^11
+n95 2^12
+n100 2^13
+n105 2^14
+n110 2^15
+n115 2^16

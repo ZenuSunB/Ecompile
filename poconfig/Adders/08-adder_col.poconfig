@@ -1,0 +1,12 @@
+# Auto-generated config for 08-adder_col (Matches '08-adder_col')
+TYPE UNSIGNED
+
+cout 2^0
+s7 2^1
+s6 2^2
+s5 2^3
+s4 2^4
+s3 2^5
+s2 2^6
+s1 2^7
+s0 2^8

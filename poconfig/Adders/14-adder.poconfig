@@ -1,0 +1,18 @@
+# Auto-generated config for 14-adder (Matches '14-adder')
+TYPE UNSIGNED
+
+cout 2^0
+s13 2^1
+s12 2^2
+s11 2^3
+s10 2^4
+s9 2^5
+s8 2^6
+s7 2^7
+s6 2^8
+s5 2^9
+s4 2^10
+s3 2^11
+s2 2^12
+s1 2^13
+s0 2^14

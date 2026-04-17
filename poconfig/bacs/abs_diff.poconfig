@@ -1,0 +1,12 @@
+# Auto-generated config for abs_diff (Matches 'abs_diff')
+TYPE UNSIGNED
+
+res[0] 2^0
+res[1] 2^1
+res[2] 2^2
+res[3] 2^3
+res[4] 2^4
+res[5] 2^5
+res[6] 2^6
+res[7] 2^7
+res[8] 2^8

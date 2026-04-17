@@ -1,0 +1,19 @@
+# Auto-generated config for mm4a (Matches 'mm4a')
+TYPE UNSIGNED
+
+po0 2^0
+po1 2^1
+po2 2^2
+po3 2^3
+li00 2^4
+li01 2^5
+li02 2^6
+li03 2^7
+li04 2^8
+li05 2^9
+li06 2^10
+li07 2^11
+li08 2^12
+li09 2^13
+li10 2^14
+li11 2^15

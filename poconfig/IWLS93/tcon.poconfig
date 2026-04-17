@@ -1,0 +1,19 @@
+# Auto-generated config for tcon (Matches 'tcon')
+TYPE UNSIGNED
+
+pa0 2^0
+pb0 2^1
+pc0 2^2
+ps 2^3
+pd0 2^4
+pt 2^5
+pe0 2^6
+pu 2^7
+pf0 2^8
+pv 2^9
+pg0 2^10
+pw 2^11
+ph0 2^12
+px 2^13
+py 2^14
+pz 2^15

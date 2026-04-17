@@ -1,0 +1,16 @@
+# Auto-generated config for 12-adder (Matches '12-adder')
+TYPE UNSIGNED
+
+cout 2^0
+s11 2^1
+s10 2^2
+s9 2^3
+s8 2^4
+s7 2^5
+s6 2^6
+s5 2^7
+s4 2^8
+s3 2^9
+s2 2^10
+s1 2^11
+s0 2^12

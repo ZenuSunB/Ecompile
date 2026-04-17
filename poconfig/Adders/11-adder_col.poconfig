@@ -1,0 +1,15 @@
+# Auto-generated config for 11-adder_col (Matches '11-adder_col')
+TYPE UNSIGNED
+
+cout 2^0
+s10 2^1
+s9 2^2
+s8 2^3
+s7 2^4
+s6 2^5
+s5 2^6
+s4 2^7
+s3 2^8
+s2 2^9
+s1 2^10
+s0 2^11

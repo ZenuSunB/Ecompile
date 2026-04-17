@@ -1,0 +1,9 @@
+# Auto-generated config for 05-adder (Matches '05-adder')
+TYPE UNSIGNED
+
+cout 2^0
+s4 2^1
+s3 2^2
+s2 2^3
+s1 2^4
+s0 2^5

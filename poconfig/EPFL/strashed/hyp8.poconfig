@@ -1,0 +1,11 @@
+# Auto-generated config for hyp8 (Matches 'hyp8')
+TYPE UNSIGNED
+
+hypotenuse[0] 2^0
+hypotenuse[1] 2^1
+hypotenuse[2] 2^2
+hypotenuse[3] 2^3
+hypotenuse[4] 2^4
+hypotenuse[5] 2^5
+hypotenuse[6] 2^6
+hypotenuse[7] 2^7

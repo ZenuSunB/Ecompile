@@ -1,0 +1,7 @@
+# Auto-generated config for cmb (Matches 'cmb')
+TYPE UNSIGNED
+
+pq 2^0
+pr 2^1
+ps 2^2
+pt 2^3

@@ -1,0 +1,16 @@
+# Auto-generated config for s386a (Matches 's386a')
+TYPE UNSIGNED
+
+po0 2^0
+po1 2^1
+po2 2^2
+po3 2^3
+po4 2^4
+po5 2^5
+po6 2^6
+li0 2^7
+li1 2^8
+li2 2^9
+li3 2^10
+li4 2^11
+li5 2^12

@@ -1,0 +1,5 @@
+# Auto-generated config for cordic (Matches 'cordic')
+TYPE UNSIGNED
+
+d 2^0
+dn 2^1

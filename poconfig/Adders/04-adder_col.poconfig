@@ -1,0 +1,8 @@
+# Auto-generated config for 04-adder_col (Matches '04-adder_col')
+TYPE UNSIGNED
+
+cout 2^0
+s3 2^1
+s2 2^2
+s1 2^3
+s0 2^4

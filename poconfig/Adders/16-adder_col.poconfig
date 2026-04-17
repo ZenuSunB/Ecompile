@@ -1,0 +1,20 @@
+# Auto-generated config for 16-adder_col (Matches '16-adder_col')
+TYPE UNSIGNED
+
+cout 2^0
+s15 2^1
+s14 2^2
+s13 2^3
+s12 2^4
+s11 2^5
+s10 2^6
+s9 2^7
+s8 2^8
+s7 2^9
+s6 2^10
+s5 2^11
+s4 2^12
+s3 2^13
+s2 2^14
+s1 2^15
+s0 2^16

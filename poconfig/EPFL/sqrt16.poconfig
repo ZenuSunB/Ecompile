@@ -1,0 +1,11 @@
+# Auto-generated config for sqrt16 (Matches 'sqrt16')
+TYPE UNSIGNED
+
+asqrt[0] 2^0
+asqrt[1] 2^1
+asqrt[2] 2^2
+asqrt[3] 2^3
+asqrt[4] 2^4
+asqrt[5] 2^5
+asqrt[6] 2^6
+asqrt[7] 2^7

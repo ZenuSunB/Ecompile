@@ -1,0 +1,17 @@
+# Auto-generated config for 13-adder_col (Matches '13-adder_col')
+TYPE UNSIGNED
+
+cout 2^0
+s12 2^1
+s11 2^2
+s10 2^3
+s9 2^4
+s8 2^5
+s7 2^6
+s6 2^7
+s5 2^8
+s4 2^9
+s3 2^10
+s2 2^11
+s1 2^12
+s0 2^13

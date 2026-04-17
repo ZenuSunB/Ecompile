@@ -1,0 +1,35 @@
+# Auto-generated config for s1196b (Matches 's1196b')
+TYPE UNSIGNED
+
+po00 2^0
+po01 2^1
+po02 2^2
+po03 2^3
+po04 2^4
+po05 2^5
+po06 2^6
+po07 2^7
+po08 2^8
+po09 2^9
+po10 2^10
+po11 2^11
+po12 2^12
+po13 2^13
+li00 2^14
+li01 2^15
+li02 2^16
+li03 2^17
+li04 2^18
+li05 2^19
+li06 2^20
+li07 2^21
+li08 2^22
+li09 2^23
+li10 2^24
+li11 2^25
+li12 2^26
+li13 2^27
+li14 2^28
+li15 2^29
+li16 2^30
+li17 2^31

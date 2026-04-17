@@ -1,0 +1,6 @@
+# Auto-generated config for comp (Matches 'comp')
+TYPE UNSIGNED
+
+pg0 2^0
+ph0 2^1
+pi0 2^2

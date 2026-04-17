@@ -1,0 +1,36 @@
+# Auto-generated config for adder32 (Matches 'adder32')
+TYPE UNSIGNED
+
+res[0] 2^0
+res[1] 2^1
+res[2] 2^2
+res[3] 2^3
+res[4] 2^4
+res[5] 2^5
+res[6] 2^6
+res[7] 2^7
+res[8] 2^8
+res[9] 2^9
+res[10] 2^10
+res[11] 2^11
+res[12] 2^12
+res[13] 2^13
+res[14] 2^14
+res[15] 2^15
+res[16] 2^16
+res[17] 2^17
+res[18] 2^18
+res[19] 2^19
+res[20] 2^20
+res[21] 2^21
+res[22] 2^22
+res[23] 2^23
+res[24] 2^24
+res[25] 2^25
+res[26] 2^26
+res[27] 2^27
+res[28] 2^28
+res[29] 2^29
+res[30] 2^30
+res[31] 2^31
+res[32] 2^32

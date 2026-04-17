@@ -1,0 +1,14 @@
+# Auto-generated config for cavlc (Matches 'cavlc')
+TYPE UNSIGNED
+
+coeff_token[0] 2^0
+coeff_token[1] 2^1
+coeff_token[2] 2^2
+coeff_token[3] 2^3
+coeff_token[4] 2^4
+coeff_token[5] 2^5
+ctoken_len[0] 2^6
+ctoken_len[1] 2^7
+ctoken_len[2] 2^8
+ctoken_len[3] 2^9
+ctoken_len[4] 2^10

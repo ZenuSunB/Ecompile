@@ -1,0 +1,6 @@
+# Auto-generated config for too_large (Matches 'too_large')
+TYPE UNSIGNED
+
+po0 2^0
+po1 2^1
+po2 2^2

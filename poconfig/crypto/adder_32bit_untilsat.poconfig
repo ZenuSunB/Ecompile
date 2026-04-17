@@ -1,0 +1,36 @@
+# Auto-generated config for adder_32bit_untilsat (Matches 'adder_32bit_untilsat')
+TYPE UNSIGNED
+
+y0 2^0
+y1 2^1
+y2 2^2
+y3 2^3
+y4 2^4
+y5 2^5
+y6 2^6
+y7 2^7
+y8 2^8
+y9 2^9
+y10 2^10
+y11 2^11
+y12 2^12
+y13 2^13
+y14 2^14
+y15 2^15
+y16 2^16
+y17 2^17
+y18 2^18
+y19 2^19
+y20 2^20
+y21 2^21
+y22 2^22
+y23 2^23
+y24 2^24
+y25 2^25
+y26 2^26
+y27 2^27
+y28 2^28
+y29 2^29
+y30 2^30
+y31 2^31
+y32 2^32

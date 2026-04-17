@@ -1,0 +1,8 @@
+# Auto-generated config for clip (Matches 'clip')
+TYPE UNSIGNED
+
+o_1_ 2^0
+o_2_ 2^1
+o_0_ 2^2
+o_3_ 2^3
+o_4_ 2^4
