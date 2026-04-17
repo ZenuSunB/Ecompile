@@ -1,0 +1,14 @@
+# Equations for "./strashed/sqrt4" written by ABC on Thu Mar 26 14:33:42 2026
+INORDER = a[0] a[1] a[2] a[3];
+OUTORDER = asqrt[0] asqrt[1];
+asqrt[1] = a[2] + a[3];
+new_n8_ = !a[2] * asqrt[1];
+new_n9_ = a[3] * !new_n8_;
+new_n10_ = !a[0] * !a[1];
+new_n11_ = !a[2] * !new_n10_;
+new_n12_ = a[2] * !asqrt[1];
+new_n13_ = !new_n11_ * !new_n12_;
+new_n14_ = !new_n9_ * new_n13_;
+new_n15_ = new_n9_ * !new_n13_;
+asqrt[0] = !new_n14_ + new_n15_;
+
