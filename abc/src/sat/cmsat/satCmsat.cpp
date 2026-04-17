@@ -127,7 +127,7 @@ extern "C" int sat_solver_cmsat_solve(
     else if (nConflictBudget > 0)
         p->pSat->set_max_confl((uint64_t)nConflictBudget);
     /* else: do not force a zero budget */
-    p->pSat->set_max_time(20); 
+    p->pSat->set_max_time(10); 
 
     vAssumps.reserve((size_t)nAssumps);
     for (i = 0; i < nAssumps; i++) {

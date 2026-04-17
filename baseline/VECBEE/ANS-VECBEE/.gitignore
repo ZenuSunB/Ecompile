@@ -1,0 +1,12 @@
+*.swp
+*.o
+*.a
+*.so
+*.ods
+*.dot
+*.ps
+*.png
+*.rc
+*.out
+tags
+build/

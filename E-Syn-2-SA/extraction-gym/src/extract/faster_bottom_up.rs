@@ -1,3 +1,4 @@
+
 use super::*;
 use fxhash;
 use rand::distributions::WeightedIndex;
@@ -7,17 +8,93 @@ use rand::SeedableRng;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::cell::Cell;
 use std::cmp::Ordering;
-use std::cmp::Reverse;
-use std::collections::BinaryHeap;
 use std::fs;
 use std::path::PathBuf;
-use std::sync::atomic::AtomicUsize;
+use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering as AtomicOrdering};
 use std::sync::mpsc::{channel, Sender};
 use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant};
+
+#[derive(Default, Debug, Clone)]
+struct AcyclicBuildProfile {
+    // Top-level stats
+    retry_budget: usize,
+    retries_started: usize,
+    retries_succeeded_at: Option<usize>,
+
+    // DFS / Backtrack stats
+    recursive_calls: usize,
+    memo_hits: usize,
+    cycle_hits: usize,
+    candidate_order_calls: usize,
+    candidate_count_sum: usize,
+    candidate_count_max: usize,
+    child_failures: usize,
+    branch_failures: usize,
+    successful_commits: usize,
+
+    // Clone stats
+    result_clone_count: usize,
+    visiting_clone_count: usize,
+    result_clone_time: Duration,
+    visiting_clone_time: Duration,
+
+    // Candidate order stats
+    candidate_order_time: Duration,
+
+    // Validity check
+    verify_time: Duration,
+    verify_calls: usize,
+}
+
+impl AcyclicBuildProfile {
+    fn print_summary(&self, roots_len: usize, result_choice_len: Option<usize>) {
+        if !gen_profile_enabled() {
+            return;
+        }
+
+        let avg_cands = if self.candidate_order_calls > 0 {
+            self.candidate_count_sum as f64 / self.candidate_order_calls as f64
+        } else {
+            0.0
+        };
+
+        let success_retry = match self.retries_succeeded_at {
+            Some(x) => format!("{}", x),
+            None => "-".to_string(),
+        };
+
+        println!(
+            "[acyclic] retries={}/{} success_at={} | rec_calls={} memo_hits={} cycle_hits={} | order_calls={} avg_cands={:.2} max_cands={} order_time={} | result_clone={} ({}) visiting_clone={} ({}) | child_failures={} branch_failures={} commits={} | verify_calls={} verify_time={} | roots={} final_choices={}",
+            self.retries_started,
+            self.retry_budget,
+            success_retry,
+            self.recursive_calls,
+            self.memo_hits,
+            self.cycle_hits,
+            self.candidate_order_calls,
+            avg_cands,
+            self.candidate_count_max,
+            fmt_dur_ms(self.candidate_order_time),
+            self.result_clone_count,
+            fmt_dur_ms(self.result_clone_time),
+            self.visiting_clone_count,
+            fmt_dur_ms(self.visiting_clone_time),
+            self.child_failures,
+            self.branch_failures,
+            self.successful_commits,
+            self.verify_calls,
+            fmt_dur_ms(self.verify_time),
+            roots_len,
+            result_choice_len.unwrap_or(0),
+        );
+    }
+}
+
 pub mod vectorservice {
     tonic::include_proto!("vectorservice");
 }
+
 use crate::extract::cost_conversion::{
     evaluate_LAC_candidates_parallel, evaluate_candidates_parallel,
     noEvaluate_LAC_candidates_parallel,
@@ -25,25 +102,17 @@ use crate::extract::cost_conversion::{
 use rayon::{ThreadPool, ThreadPoolBuilder};
 use serde_json::to_string_pretty;
 
-// ==========================================
-// 1. 全局状态与配置 (Globals & Configurations)
-// ==========================================
+// ============================================================
+// 1. Global state and user-facing extractor types
+// ============================================================
+
 pub static VERILOG_COUNTER: AtomicUsize = AtomicUsize::new(0);
 
-/// 全局共享的自定义 Rayon 线程池（避免在退火循环中反复创建/销毁线程）
+/// Globally shared Rayon thread pool.
+/// Purpose: Avoid repeated creation/destruction of thread pools in the SA main loop.
 static CUSTOM_RAYON_POOL: OnceLock<ThreadPool> = OnceLock::new();
 
-fn get_or_init_pool() -> &'static ThreadPool {
-    CUSTOM_RAYON_POOL.get_or_init(|| {
-        ThreadPoolBuilder::new()
-            .num_threads(64)
-            .stack_size(10 * 1024 * 1024) // 增加到 10MB 栈以防爆栈
-            .build()
-            .expect("Failed to build global custom thread pool")
-    })
-}
-
-/// SASIMI 近似综合核心参数配置
+/// SASIMI approximate synthesis parameters.
 #[derive(Clone, Debug)]
 pub struct SasimiConfig {
     pub poconfig: String,
@@ -53,26 +122,22 @@ pub struct SasimiConfig {
     pub lac_mode: usize,
     pub n_patterns: usize,
     pub n_works: usize,
-    pub golden_eqn_path: String, // 用于 -g 参数
+    pub golden_eqn_path: String,
     pub counter_example_path: String,
     pub n_topk: usize,
     pub min_acc: usize,
 }
 
-// ==========================================
-// 2. 提取器定义 (Extractor Definitions)
-// ==========================================
-
-/// 基于纯随机游走的自底向上提取器 (用于生成初始基准解)
+/// Pure random extractor: used to generate initial or unbiased candidates.
 pub struct FasterBottomUpExtractorRandom;
 
-/// 基于黄金种子的安全提取器 (具有防死环的软约束能力, 用于生成初始基准解)
+/// Golden extractor: uses golden choices as preference, not a hard constraint.
 pub struct FasterBottomUpGoldenExtractor;
 
-/// 基于增量随机游走的提取器 (用于在现有解的基础上寻找邻居解)
+/// Incremental random extractor: defines a local neighborhood around prev to generate neighbor solutions.
 pub struct FasterBottomUpExtractorRandomIncremental;
 
-/// 基于快速模拟退火(Fast-SA)与多线程并行评估的高级提取器
+/// SA master extractor: responsible for candidate generation, evaluation, sampling, acceptance criteria, and logging.
 pub struct FasterBottomUpFastSimulatedAnnealingExtractorParallel {
     base: Arc<dyn Extractor + Send + Sync>,
     work_dir: PathBuf,
@@ -99,173 +164,344 @@ impl FasterBottomUpFastSimulatedAnnealingExtractorParallel {
     }
 }
 
-// ==========================================
-// 3. 模拟退火主流程 (SA Main Entrance)
-// ==========================================
+// ============================================================
+// 2. Small shared type aliases
+// ============================================================
+
+/// Evaluated candidate:
+/// (Extraction result, json/trace, cost, temp verilog path, eqn string)
+type EvaluatedCandidate = (ExtractionResult, String, f64, String, String);
+
+// ============================================================
+// 3. SA orchestration helpers
+// ============================================================
+
+fn sort_evaluated_candidates(cands: &mut Vec<EvaluatedCandidate>) {
+    // Fixed sorting rule to avoid parallel collection order affecting tie-break.
+    cands.sort_by(|a, b| {
+        a.2.partial_cmp(&b.2)
+            .unwrap_or(Ordering::Equal)
+            .then_with(|| a.4.cmp(&b.4))
+            .then_with(|| a.3.cmp(&b.3))
+    });
+}
+
+fn evaluate_candidate_batch(
+    init_vec: Vec<ExtractionResult>,
+    egraph: &EGraph,
+    cost_function: &str,
+    eqn_path: &str,
+    work_dir: PathBuf,
+    sasimi_config: Option<&SasimiConfig>,
+    seed: u64,
+) -> Vec<EvaluatedCandidate> {
+    if let Some(cfg) = sasimi_config {
+        evaluate_LAC_candidates_parallel(
+            init_vec,
+            egraph,
+            cost_function,
+            eqn_path,
+            work_dir,
+            cfg,
+            seed,
+        )
+        .unwrap_or_else(|_| vec![])
+    } else {
+        evaluate_candidates_parallel(init_vec, egraph, cost_function, eqn_path, work_dir)
+            .unwrap_or_else(|_| vec![])
+    }
+}
+
+fn persist_result_eqn(work_dir: &PathBuf, eqn: &str) {
+    let eqn_save_path = work_dir.join("rewrite_result.eqn");
+    if let Err(e) = std::fs::write(&eqn_save_path, eqn) {
+        eprintln!("❌ Error saving final EQN: {}", e);
+    } else {
+        println!("  >> Result EQN saved to: {}", eqn_save_path.display());
+    }
+}
+
+/// Annealing iteration log.
+/// Only does statistics and printing here, does not change any algorithm behavior.
+fn log_sa_iteration(
+    iter: usize,
+    total_iters: usize,
+    iter_start: Instant,
+    gen_time: Duration,
+    eval_time: Duration,
+    temperature: f64,
+    cur_cost: f64,
+    best_cost: f64,
+    sel_cost: f64,
+    cand_list: &[EvaluatedCandidate],
+    cur_res: &ExtractionResult,
+    sel_res: &ExtractionResult,
+    egraph: &EGraph,
+    accept_prob: f64,
+    accept: bool,
+) {
+    let mut unique_structures = FxHashSet::default();
+
+    for (res, _, _, _, _) in cand_list {
+        let reachable = collect_reachable_choice_map(egraph, &egraph.root_eclasses, res);
+
+        let mut pairs: Vec<(String, String)> = reachable
+            .iter()
+            .map(|(cid, nid)| (format!("{:?}", cid), format!("{:?}", nid)))
+            .collect();
+
+        pairs.sort();
+
+        let sig = serde_json::to_string(&pairs).unwrap_or_default();
+        unique_structures.insert(fxhash::hash64(sig.as_bytes()));
+    }
+
+    let diversity_count = unique_structures.len();
+
+    let cur_reachable = collect_reachable_choice_map(egraph, &egraph.root_eclasses, cur_res);
+    let sel_reachable = collect_reachable_choice_map(egraph, &egraph.root_eclasses, sel_res);
+
+    let mut union_cids = FxHashSet::<ClassId>::default();
+    union_cids.extend(cur_reachable.keys().cloned());
+    union_cids.extend(sel_reachable.keys().cloned());
+
+    let changed_nodes = union_cids
+        .iter()
+        .filter(|cid| cur_reachable.get(*cid) != sel_reachable.get(*cid))
+        .count();
+
+    let total_nodes = union_cids.len();
+    let change_ratio = if total_nodes > 0 {
+        (changed_nodes as f64 / total_nodes as f64) * 100.0
+    } else {
+        0.0
+    };
+
+    let mut batch_scores: Vec<f64> = cand_list.iter().map(|(_, _, c, _, _)| *c).collect();
+    batch_scores.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
+
+    let batch_n = batch_scores.len();
+    let batch_min = batch_scores.first().copied().unwrap_or(f64::NAN);
+    let batch_max = batch_scores.last().copied().unwrap_or(f64::NAN);
+    let batch_avg = if batch_n > 0 {
+        batch_scores.iter().sum::<f64>() / batch_n as f64
+    } else {
+        f64::NAN
+    };
+    let batch_med = if batch_n == 0 {
+        f64::NAN
+    } else if batch_n % 2 == 1 {
+        batch_scores[batch_n / 2]
+    } else {
+        (batch_scores[batch_n / 2 - 1] + batch_scores[batch_n / 2]) / 2.0
+    };
+
+    let total_time = iter_start.elapsed();
+    let gen_s = fmt_dur_ms(gen_time);
+    let eval_s = fmt_dur_ms(eval_time);
+    let total_s = fmt_dur_ms(total_time);
+
+    println!(
+        "iter {:>2}/{} | gen={} | eval={} | total={} | T={:>8.4} | cur={:>8.2} | best={:>8.2} | sel={:>8.2} | batch[min/med/avg/max]={:>7.2}/{:>7.2}/{:>7.2}/{:>7.2} | \x1b[32mdiv={:>2}/{}\x1b[0m | \x1b[34mchg={:>4}/{}\x1b[0m ({:>5.2}%) | prob={:>6.2}% | {}",
+        iter + 1,
+        total_iters,
+        gen_s,
+        eval_s,
+        total_s,
+        temperature,
+        cur_cost,
+        best_cost,
+        sel_cost,
+        batch_min,
+        batch_med,
+        batch_avg,
+        batch_max,
+        diversity_count,
+        cand_list.len(),
+        changed_nodes,
+        total_nodes,
+        change_ratio,
+        accept_prob * 100.0,
+        if accept {
+            "\x1b[42m ACCEPT \x1b[0m"
+        } else {
+            "\x1b[41m REJECT \x1b[0m"
+        },
+    );
+}
+
+/// Fallback path when total_iters == 0:
+/// Attempting to use golden extractor for a 'safe restoration'.
+fn restore_golden_when_no_sa(
+    sa: &FasterBottomUpFastSimulatedAnnealingExtractorParallel,
+    egraph: &EGraph,
+    roots: &[ClassId],
+    cost_function: &str,
+    eqn_path: &str,
+) -> ExtractionResult {
+    println!(
+        "  >> [\x1b[33mGolden Seed\x1b[0m] Iteration count is 0, skipping simulated annealing. Probing original topology genes ({} total), performing safe restoration...",
+        egraph.golden_choices.len()
+    );
+
+    let golden_extractor = FasterBottomUpGoldenExtractor {};
+    let golden_res = golden_extractor.extract(egraph, roots, cost_function, 0.0);
+
+    if golden_res.choices.is_empty() {
+        println!("  >> [\x1b[31mGolden Seed\x1b[0m] Extraction failed, cannot perform fallback restoration.");
+        return golden_res;
+    }
+
+    let (_, mut pruned_golden_res) =
+        golden_res.calculate_dag_cost_with_extraction_result(egraph, roots);
+
+    if let Ok(json) = serde_json::to_string_pretty(&pruned_golden_res) {
+        pruned_golden_res.dag_cost_json = Some(json);
+    }
+
+    println!(
+        "  >> [\x1b[32mGolden Seed\x1b[0m] Restoration successful! Reconstructed DAG actual reachable nodes: \x1b[1;36m{}\x1b[0m",
+        pruned_golden_res.choices.len(),
+    );
+
+    let pipeline_results = noEvaluate_LAC_candidates_parallel(
+        vec![pruned_golden_res.clone()],
+        egraph,
+        cost_function,
+        eqn_path,
+        sa.work_dir.clone(),
+        sa.sasimi_config.as_ref().unwrap(),
+        derive_seed(sa.random_seed, 2),
+    );
+
+    let mut final_eqn = String::new();
+    if let Ok(mut vec_res) = pipeline_results {
+        if let Some((_, _, _, _, eqn)) = vec_res.pop() {
+            final_eqn = eqn;
+        }
+    }
+
+    persist_result_eqn(&sa.work_dir, &final_eqn);
+
+    pruned_golden_res.abc_cost = Some(0.0);
+    pruned_golden_res.best_eqn = Some(final_eqn);
+    pruned_golden_res
+}
+
+/// Generate initial candidate set for SA.
+/// If golden seed is enabled and golden structure exists, prioritize it as an initial candidate;
+/// Otherwise fall back to pure random extractor.
+fn build_initial_population(
+    sa: &FasterBottomUpFastSimulatedAnnealingExtractorParallel,
+    egraph: &EGraph,
+    roots: &[ClassId],
+    cost_function: Arc<str>,
+    mutation_prob: f64,
+    num_samples: u32,
+) -> Vec<ExtractionResult> {
+    let use_golden_seed = true;
+    let mut init_vec = Vec::new();
+
+    if use_golden_seed && !egraph.golden_choices.is_empty() {
+        println!(
+            "  >> [\x1b[33mGolden Seed\x1b[0m] Original topology genes detected ({} total), performing safe restoration...",
+            egraph.golden_choices.len()
+        );
+
+        let golden_extractor = FasterBottomUpGoldenExtractor {};
+        let golden_res = golden_extractor.extract(egraph, roots, cost_function.as_ref(), 0.0);
+
+        if !golden_res.choices.is_empty() {
+            let (_, mut pruned_golden_res) =
+                golden_res.calculate_dag_cost_with_extraction_result(egraph, roots);
+
+            if let Ok(json) = serde_json::to_string_pretty(&pruned_golden_res) {
+                pruned_golden_res.dag_cost_json = Some(json);
+            }
+
+            println!(
+                "  >> [\x1b[32mGolden Seed\x1b[0m] Restoration successful! Reconstructed DAG actual reachable nodes: \x1b[1;36m{}\x1b[0m",
+                pruned_golden_res.choices.len(),
+            );
+
+            init_vec.push(pruned_golden_res);
+        } else {
+            println!("  >> [\x1b[31mGolden Seed\x1b[0m] Extraction failed, falling back to random solution.");
+        }
+    }
+
+    if init_vec.is_empty() {
+        let init_extractor: Arc<dyn Extractor + Send + Sync> =
+            Arc::new(FasterBottomUpExtractorRandom {});
+
+        init_vec = generate_base_solution_parallel(
+            init_extractor,
+            Arc::new(egraph.clone()),
+            Arc::from(egraph.root_eclasses.clone()),
+            cost_function,
+            mutation_prob,
+            num_samples,
+            None,
+            derive_seed(sa.random_seed, 1),
+        );
+    }
+
+    init_vec
+}
+
+// ============================================================
+// 4. Simulated Annealing main entrance
+// ============================================================
+
 impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
     fn extract_par(
         &self,
         egraph: &EGraph,
-        _roots: &[ClassId],
+        roots: &[ClassId],
         cost_function: &str,
         mutation_prob: f64,
         num_samples: u32,
         total_iters: usize,
         eqn_path: &str,
     ) -> ExtractionResult {
-        // =========================================================================
-        // 【新增分支】如果迭代次数为 0，直接使用 Golden Seed 进行还原，跳过评估和退火
-        // =========================================================================
         if total_iters == 0 {
-            println!(
-                "  >> [\x1b[33mGolden Seed\x1b[0m] 迭代次数为 0，跳过模拟退火。探测原始拓扑基因 (共 {} 个)，正在进行安全还原...",
-                egraph.golden_choices.len()
-            );
-
-            let golden_extractor = FasterBottomUpGoldenExtractor {};
-            let golden_res = golden_extractor.extract(egraph, _roots, cost_function, 0.0);
-
-            if !golden_res.choices.is_empty() {
-                let (_, mut pruned_golden_res) =
-                    golden_res.calculate_dag_cost_with_extraction_result(egraph, _roots);
-
-                if let Ok(json) = serde_json::to_string_pretty(&pruned_golden_res) {
-                    pruned_golden_res.dag_cost_json = Some(json);
-                }
-
-                println!(
-                    "  >> [\x1b[32mGolden Seed\x1b[0m] 还原成功！重构 DAG 真实可达节点数: \x1b[1;36m{}\x1b[0m",
-                    pruned_golden_res.choices.len(),
-                );
-
-                // 尝试通过轻量级管道生成方程字符串 (只是为了持久化)
-                let pipeline_results = noEvaluate_LAC_candidates_parallel(
-                    vec![pruned_golden_res.clone()],
-                    egraph,
-                    cost_function,
-                    eqn_path,
-                    self.work_dir.clone(),
-                    self.sasimi_config.as_ref().unwrap(), // 【修复1】：将 Option 转换为引用 &SasimiConfig
-                    derive_seed(self.random_seed, 2),
-                );
-
-                let mut final_eqn = String::new();
-
-                // 【修复2】：先解开 Result，再从 Vec 中取出元组 (ExtractionResult, String, f64, String, String)
-                if let Ok(mut vec_res) = pipeline_results {
-                    if let Some((_, _, _, _, mut eqn)) = vec_res.pop() {
-                        final_eqn = eqn;
-                    }
-                }
-
-                // 保存文件
-                let eqn_save_path = self.work_dir.join("rewrite_result.eqn");
-                if let Err(e) = std::fs::write(&eqn_save_path, &final_eqn) {
-                    eprintln!("❌ Error saving final EQN: {}", e);
-                } else {
-                    println!("  >> Result EQN saved to: {}", eqn_save_path.display());
-                }
-
-                // 由于跳过了 ABC 评估，构造虚假的代价值以保持接口一致性
-                pruned_golden_res.abc_cost = Some(0.0);
-                pruned_golden_res.best_eqn = Some(final_eqn);
-
-                return pruned_golden_res;
-            } else {
-                println!("  >> [\x1b[31mGolden Seed\x1b[0m] 提取失败，无法进行降级还原。");
-                return golden_res;
-            }
+            return restore_golden_when_no_sa(self, egraph, roots, cost_function, eqn_path);
         }
-        // =========================================================================
 
         assert!(num_samples > 0, "num_samples must be > 0");
+
         let cost_fn_arc: Arc<str> = Arc::from(cost_function);
         let mut rng = StdRng::seed_from_u64(derive_seed(self.random_seed, 0));
         let verbose_iter_log = true;
-        let mut init_vec = Vec::new(); // Vec<ExtractionResult>
 
-        // 【新增开关】：是否启用黄金种子注入
-        let use_golden_seed = true;
+        // ------------------------------------------------------------
+        // Step 1. Build and evaluate initial population
+        // ------------------------------------------------------------
+        let init_vec = build_initial_population(
+            self,
+            egraph,
+            roots,
+            cost_fn_arc.clone(),
+            mutation_prob,
+            num_samples,
+        );
 
-        // ==========================================
-        // 如果开关打开且存在黄金选择，覆盖初始候选
-        // ==========================================
-        if use_golden_seed && !egraph.golden_choices.is_empty() {
-            println!(
-                "  >> [\x1b[33mGolden Seed\x1b[0m] 探测到原始拓扑基因 (共 {} 个)，正在进行安全还原...",
-                egraph.golden_choices.len()
-            );
-            let golden_extractor = FasterBottomUpGoldenExtractor {};
-            let golden_res = golden_extractor.extract(egraph, _roots, cost_function, 0.0);
-
-            if !golden_res.choices.is_empty() {
-                let (_, mut pruned_golden_res) =
-                    golden_res.calculate_dag_cost_with_extraction_result(egraph, _roots);
-
-                if let Ok(json) = serde_json::to_string_pretty(&pruned_golden_res) {
-                    pruned_golden_res.dag_cost_json = Some(json);
-                }
-
-                println!(
-                    "  >> [\x1b[32mGolden Seed\x1b[0m] 还原成功！重构 DAG 真实可达节点数: \x1b[1;36m{}\x1b[0m",
-                    pruned_golden_res.choices.len(),
-                );
-                init_vec.push(pruned_golden_res);
-            } else {
-                println!("  >> [\x1b[31mGolden Seed\x1b[0m] 提取失败，回退到普通随机解。");
-            }
-        } else {
-            // ==========================================
-            // 使用纯随机提取器生成初始解 (不注入黄金种子)
-            // ==========================================
-            let init_extractor: Arc<dyn Extractor + Send + Sync> =
-                Arc::new(FasterBottomUpExtractorRandom {});
-            init_vec = generate_base_solution_parallel(
-                init_extractor,
-                Arc::new(egraph.clone()),
-                Arc::from(egraph.root_eclasses.clone()),
-                cost_fn_arc.clone(),
-                mutation_prob,
-                num_samples,
-                None,
-                derive_seed(self.random_seed, 1),
-            );
-        }
-
-        let mut cand = if let Some(ref cfg) = self.sasimi_config {
-            evaluate_LAC_candidates_parallel(
-                init_vec,
-                egraph,
-                cost_function,
-                eqn_path,
-                self.work_dir.clone(),
-                cfg,
-                derive_seed(self.random_seed, 2),
-            )
-            .expect("❌ ABC SASIMI failed on init")
-        } else {
-            evaluate_candidates_parallel(
-                init_vec,
-                egraph,
-                cost_function,
-                eqn_path,
-                self.work_dir.clone(),
-            )
-            .expect("❌ ABC failed on init")
-        };
+        let mut cand = evaluate_candidate_batch(
+            init_vec,
+            egraph,
+            cost_function,
+            eqn_path,
+            self.work_dir.clone(),
+            self.sasimi_config.as_ref(),
+            derive_seed(self.random_seed, 2),
+        );
 
         assert!(
             !cand.is_empty(),
             "initial candidate list is empty; please check candidate generation/evaluation"
         );
 
-        // 稳定排序：先 cost，再 eqn，再 v，避免并行收集顺序影响 tie-break
-        cand.sort_by(|a, b| {
-            a.2.partial_cmp(&b.2)
-                .unwrap_or(Ordering::Equal)
-                .then_with(|| a.4.cmp(&b.4))
-                .then_with(|| a.3.cmp(&b.3))
-        });
+        sort_evaluated_candidates(&mut cand);
 
         let (mut cur_res, _cur_json, mut cur_cost, mut cur_v, mut cur_eqn) = cand.remove(0);
         let mut best_res = cur_res.clone();
@@ -274,13 +510,15 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
         let mut best_eqn = cur_eqn.clone();
         let base_cost = cur_cost;
 
+        // ------------------------------------------------------------
+        // Step 2. Initialize SA temperature schedule
+        // ------------------------------------------------------------
         let p0: f64 = 0.80;
         let expected_delta: f64 = (base_cost * 0.01).clamp(5.0, 50.0);
 
         let initial_temp: f64 = expected_delta / (-p0.ln());
         let final_temp: f64 = 0.1;
         let cooling_rate = (final_temp / initial_temp).powf(1.0 / (total_iters as f64).max(1.0));
-
         let mut temperature = initial_temp.max(1e-9);
 
         println!(
@@ -288,11 +526,13 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
             base_cost, temperature, num_samples, mutation_prob, cooling_rate
         );
 
+        // ------------------------------------------------------------
+        // Step 3. SA main loop
+        // ------------------------------------------------------------
         for iter in 0..total_iters {
             let iter_start = Instant::now();
-            // -------------------------------------------------
-            // 1) 生成邻居
-            // -------------------------------------------------
+
+            // 3.1 Generate neighbours around current solution.
             let gen_start = Instant::now();
             let neighbour_extractor = self.base.clone();
             let neigh_vec = generate_base_solution_parallel(
@@ -307,59 +547,35 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
             );
             let gen_time = gen_start.elapsed();
 
-            // -------------------------------------------------
-            // 2) 评估邻居
-            // -------------------------------------------------
+            // 3.2 Evaluate neighbours.
             let eval_start = Instant::now();
-            let mut cand_list = if let Some(ref cfg) = self.sasimi_config {
-                evaluate_LAC_candidates_parallel(
-                    neigh_vec,
-                    egraph,
-                    cost_function,
-                    eqn_path,
-                    self.work_dir.clone(),
-                    cfg,
-                    derive_seed(self.random_seed, 20_000 + iter as u64),
-                )
-                .unwrap_or_else(|_| vec![])
-            } else {
-                evaluate_candidates_parallel(
-                    neigh_vec,
-                    egraph,
-                    cost_function,
-                    eqn_path,
-                    self.work_dir.clone(),
-                )
-                .unwrap_or_else(|_| vec![])
-            };
+            let mut cand_list = evaluate_candidate_batch(
+                neigh_vec,
+                egraph,
+                cost_function,
+                eqn_path,
+                self.work_dir.clone(),
+                self.sasimi_config.as_ref(),
+                derive_seed(self.random_seed, 20_000 + iter as u64),
+            );
             let eval_time = eval_start.elapsed();
 
             if cand_list.is_empty() {
                 let total_time = iter_start.elapsed();
-                let gen_s = fmt_dur_ms(gen_time);
-                let eval_s = fmt_dur_ms(eval_time);
-                let total_s = fmt_dur_ms(total_time);
-
                 println!(
                     "iter {:>2}/{} | gen={} | eval={} | total={} | \x1b[31mError: All candidates failed\x1b[0m",
                     iter + 1,
                     total_iters,
-                    gen_s,
-                    eval_s,
-                    total_s,
+                    fmt_dur_ms(gen_time),
+                    fmt_dur_ms(eval_time),
+                    fmt_dur_ms(total_time),
                 );
 
                 temperature = (temperature * cooling_rate).max(final_temp);
                 continue;
             }
 
-            // 稳定排序，固定 batch 内顺序
-            cand_list.sort_by(|a, b| {
-                a.2.partial_cmp(&b.2)
-                    .unwrap_or(Ordering::Equal)
-                    .then_with(|| a.4.cmp(&b.4))
-                    .then_with(|| a.3.cmp(&b.3))
-            });
+            sort_evaluated_candidates(&mut cand_list);
 
             for (res, _, cost, v, eqn) in &cand_list {
                 if *cost < best_cost {
@@ -370,21 +586,14 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
                 }
             }
 
-            // -------------------------------------------------
-            // 3) 采样 + 接受判定
-            // -------------------------------------------------
-            let decide_start = Instant::now();
+            // 3.3 Select one neighbour according to temperature-weighted sampling.
             let (sel_res, _sel_json, sel_cost, sel_v, sel_eqn) = {
                 let min_cost_batch = cand_list.first().unwrap().2;
                 let weights: Vec<f64> = cand_list
                     .iter()
                     .map(|(_, _, c, _, _)| {
                         let x = (-(c - min_cost_batch) / temperature).exp();
-                        if x.is_finite() && x > 0.0 {
-                            x
-                        } else {
-                            0.0
-                        }
+                        if x.is_finite() && x > 0.0 { x } else { 0.0 }
                     })
                     .collect();
 
@@ -395,100 +604,32 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
                 cand_list[idx].clone()
             };
 
+            // 3.4 Accept / reject.
             let cost_diff = sel_cost - cur_cost;
             let accept_prob = if cost_diff <= 0.0 {
                 1.0
             } else {
                 (-cost_diff / temperature).exp()
             };
-
             let accept = cost_diff <= 0.0 || rng.gen::<f64>() < accept_prob;
-            let decide_time = decide_start.elapsed();
-            // -------------------------------------------------
-            // 4) 统计日志
-            // -------------------------------------------------
+
             if verbose_iter_log {
-                let stat_start = Instant::now();
-                let mut diversity_count = 0usize;
-                let mut changed_nodes = 0usize;
-                let mut total_nodes = 0usize;
-                let mut change_ratio = 0.0f64;
-
-                let mut unique_structures = FxHashSet::default();
-                for (_, _, _, _, n_eqn) in &cand_list {
-                    unique_structures.insert(fxhash::hash64(n_eqn.as_bytes()));
-                }
-                diversity_count = unique_structures.len();
-
-                let cur_reachable =
-                    collect_reachable_choice_map(egraph, &egraph.root_eclasses, &cur_res);
-                let sel_reachable =
-                    collect_reachable_choice_map(egraph, &egraph.root_eclasses, &sel_res);
-
-                let mut union_cids = FxHashSet::<ClassId>::default();
-                union_cids.extend(cur_reachable.keys().cloned());
-                union_cids.extend(sel_reachable.keys().cloned());
-
-                changed_nodes = union_cids
-                    .iter()
-                    .filter(|cid| cur_reachable.get(*cid) != sel_reachable.get(*cid))
-                    .count();
-
-                total_nodes = union_cids.len();
-
-                change_ratio = if total_nodes > 0 {
-                    (changed_nodes as f64 / total_nodes as f64) * 100.0
-                } else {
-                    0.0
-                };
-
-                let mut batch_scores: Vec<f64> =
-                    cand_list.iter().map(|(_, _, c, _, _)| *c).collect();
-                batch_scores.sort_by(|a, b| a.partial_cmp(b).unwrap_or(Ordering::Equal));
-
-                let batch_n = batch_scores.len();
-                let batch_min = batch_scores.first().copied().unwrap_or(f64::NAN);
-                let batch_max = batch_scores.last().copied().unwrap_or(f64::NAN);
-                let batch_avg = if batch_n > 0 {
-                    batch_scores.iter().sum::<f64>() / batch_n as f64
-                } else {
-                    f64::NAN
-                };
-                let batch_med = if batch_n == 0 {
-                    f64::NAN
-                } else if batch_n % 2 == 1 {
-                    batch_scores[batch_n / 2]
-                } else {
-                    (batch_scores[batch_n / 2 - 1] + batch_scores[batch_n / 2]) / 2.0
-                };
-
-                let total_time = iter_start.elapsed();
-
-                let gen_s = fmt_dur_ms(gen_time);
-                let eval_s = fmt_dur_ms(eval_time);
-                let total_s = fmt_dur_ms(total_time);
-                println!(
-                    "iter {:>2}/{} | gen={} | eval={} | total={} | T={:>8.4} | cur={:>8.2} | best={:>8.2} | sel={:>8.2} | batch[min/med/avg/max]={:>7.2}/{:>7.2}/{:>7.2}/{:>7.2} | \x1b[32mdiv={:>2}/{}\x1b[0m | \x1b[34mchg={:>4}/{}\x1b[0m ({:>5.2}%) | prob={:>6.2}% | {}",
-                    iter + 1,
+                log_sa_iteration(
+                    iter,
                     total_iters,
-                    gen_s,
-                    eval_s,
-                    total_s,
+                    iter_start,
+                    gen_time,
+                    eval_time,
                     temperature,
                     cur_cost,
                     best_cost,
                     sel_cost,
-                    batch_min,
-                    batch_med,
-                    batch_avg,
-                    batch_max,
-                    diversity_count,
-                    cand_list.len(),
-                    changed_nodes,
-                    total_nodes,
-                    change_ratio,
-                    accept_prob * 100.0,
-                    if accept { "\x1b[42m ACCEPT \x1b[0m" } else { "\x1b[41m REJECT \x1b[0m" },
+                    &cand_list,
+                    &cur_res,
+                    &sel_res,
+                    egraph,
+                    accept_prob,
+                    accept,
                 );
             }
 
@@ -498,10 +639,13 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
                 cur_v = sel_v;
                 cur_eqn = sel_eqn;
             }
-            let total_time = iter_start.elapsed();
+
             temperature = (temperature * cooling_rate).max(final_temp);
         }
 
+        // ------------------------------------------------------------
+        // Step 4. Finalize best result
+        // ------------------------------------------------------------
         println!(
             "\x1b[1;32m[Extraction Finished]\x1b[0m >> Base: {:.3} | Best: {:.3} | Improvement: \x1b[1;31m{:.2}%\x1b[0m",
             base_cost,
@@ -509,24 +653,21 @@ impl Extractor for FasterBottomUpFastSimulatedAnnealingExtractorParallel {
             100.0 * (base_cost - best_cost) / base_cost.max(1.0)
         );
 
-        let eqn_save_path = self.work_dir.join("rewrite_result.eqn");
-        if let Err(e) = std::fs::write(&eqn_save_path, &best_eqn) {
-            eprintln!("❌ Error saving final EQN: {}", e);
-        } else {
-            println!("  >> Result EQN saved to: {}", eqn_save_path.display());
-        }
+        persist_result_eqn(&self.work_dir, &best_eqn);
+
         if self.sasimi_config.is_none() && !best_v.is_empty() {
             let _ = clean_tmp_verilog(&best_v);
         }
+
         best_res.abc_cost = Some(best_cost);
         best_res.best_eqn = Some(best_eqn);
         best_res
     }
 }
 
-// ==========================================
-// 4. 并行生成底层方案 (Parallel Generation Core)
-// ==========================================
+// ============================================================
+// 5. Parallel candidate generation
+// ============================================================
 pub fn generate_base_solution_parallel(
     extractor: Arc<dyn Extractor + Send + Sync>,
     egraph: Arc<EGraph>,
@@ -537,7 +678,20 @@ pub fn generate_base_solution_parallel(
     initial_result: Option<Arc<ExtractionResult>>,
     base_seed: u64,
 ) -> Vec<ExtractionResult> {
+    let total_workers = num_samples as usize;
     let (result_sender, result_receiver) = channel::<(usize, ExtractionResult)>();
+
+    // 0 = not started
+    // 1 = running
+    // 2 = finished_empty_raw
+    // 3 = finished_empty_pruned
+    // 4 = finished_sent
+    // 9 = panicked
+    let worker_states: Arc<Vec<AtomicU8>> = Arc::new(
+        (0..total_workers)
+            .map(|_| AtomicU8::new(0))
+            .collect::<Vec<_>>(),
+    );
 
     run_extract_result_parallel(
         extractor,
@@ -549,9 +703,75 @@ pub fn generate_base_solution_parallel(
         result_sender,
         initial_result,
         base_seed,
+        Arc::clone(&worker_states),
     );
 
-    let mut results: Vec<(usize, ExtractionResult)> = result_receiver.into_iter().collect();
+    let mut results: Vec<(usize, ExtractionResult)> = Vec::new();
+    let watchdog_interval = Duration::from_secs(30);
+
+    loop {
+        match result_receiver.recv_timeout(watchdog_interval) {
+            Ok((sample_idx, result)) => {
+                results.push((sample_idx, result));
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+                if extract_watchdog_enabled() {
+                    let mut not_started = Vec::new();
+                    let mut running = Vec::new();
+                    let mut empty_raw = Vec::new();
+                    let mut empty_pruned = Vec::new();
+                    let mut sent = Vec::new();
+                    let mut panicked = Vec::new();
+
+                    for (idx, st) in worker_states.iter().enumerate() {
+                        match st.load(AtomicOrdering::Relaxed) {
+                            0 => not_started.push(idx),
+                            1 => running.push(idx),
+                            2 => empty_raw.push(idx),
+                            3 => empty_pruned.push(idx),
+                            4 => sent.push(idx),
+                            9 => panicked.push(idx),
+                            _ => {}
+                        }
+                    }
+
+                    eprintln!(
+                        "[extract-watchdog] waited {:?} | sent={}/{} | running={:?} | not_started={:?} | empty_raw={:?} | empty_pruned={:?} | panicked={:?}",
+                        watchdog_interval,
+                        sent.len(),
+                        total_workers,
+                        running,
+                        not_started,
+                        empty_raw,
+                        empty_pruned,
+                        panicked,
+                    );
+                }
+
+                // If all workers finished (including empty return and panic), drain remaining messages and exit
+                let finished_cnt = worker_states
+                    .iter()
+                    .filter(|s| {
+                        matches!(
+                            s.load(AtomicOrdering::Relaxed),
+                            2 | 3 | 4 | 9
+                        )
+                    })
+                    .count();
+
+                if finished_cnt == total_workers {
+                    for msg in result_receiver.try_iter() {
+                        results.push(msg);
+                    }
+                    break;
+                }
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                break;
+            }
+        }
+    }
+
     results.sort_by_key(|(sample_idx, _)| *sample_idx);
     results.into_iter().map(|(_, result)| result).collect()
 }
@@ -566,6 +786,7 @@ pub fn run_extract_result_parallel(
     result_channel: Sender<(usize, ExtractionResult)>,
     initial_result: Option<Arc<ExtractionResult>>,
     base_seed: u64,
+    worker_states: Arc<Vec<AtomicU8>>,
 ) {
     let pool = get_or_init_pool();
 
@@ -577,679 +798,794 @@ pub fn run_extract_result_parallel(
         let result_channel = result_channel.clone();
         let init_clone = initial_result.clone();
         let sample_seed = derive_seed(base_seed, sample_idx as u64);
+        let worker_states = Arc::clone(&worker_states);
 
         pool.spawn(move || {
-            let mut result = with_sample_seed(sample_seed, || {
-                if let Some(init_arc) = init_clone {
-                    extractor.extract_incremental(
-                        &egraph,
-                        &roots,
-                        &cost_function,
-                        mutation_prob,
-                        init_arc.as_ref(),
-                    )
-                } else {
-                    extractor.extract(&egraph, &roots, &cost_function, mutation_prob)
+            worker_states[sample_idx].store(1, AtomicOrdering::Relaxed);
+
+            let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                if extract_watchdog_enabled() {
+                    eprintln!("[sample {:02}] start", sample_idx);
                 }
-            });
 
-            let (_dag_cost, dag_cost_extraction_result) =
-                result.calculate_dag_cost_with_extraction_result(&egraph, &egraph.root_eclasses);
+                let raw_result = with_sample_seed(sample_seed, || {
+                    if let Some(init_arc) = init_clone {
+                        extractor.extract_incremental(
+                            &egraph,
+                            roots.as_ref(),
+                            &cost_function,
+                            mutation_prob,
+                            init_arc.as_ref(),
+                        )
+                    } else {
+                        extractor.extract(
+                            &egraph,
+                            roots.as_ref(),
+                            &cost_function,
+                            mutation_prob,
+                        )
+                    }
+                });
 
-            match to_string_pretty(&dag_cost_extraction_result) {
-                Ok(json) => result.dag_cost_json = Some(json),
-                Err(e) => {
-                    eprintln!("failed to serialize DAG cost extraction result: {e}");
-                    result.dag_cost_json = None;
+                // Discard empty results directly
+                if raw_result.choices.is_empty() {
+                    return None::<(u8, ExtractionResult)>;
+                }
+
+                let (_dag_cost, mut pruned_result) =
+                    raw_result.calculate_dag_cost_with_extraction_result(
+                        &egraph,
+                        roots.as_ref(),
+                    );
+
+                if pruned_result.choices.is_empty() {
+                    return Some((3u8, ExtractionResult::default()));
+                }
+
+                match to_string_pretty(&pruned_result) {
+                    Ok(json) => pruned_result.dag_cost_json = Some(json),
+                    Err(e) => {
+                        eprintln!(
+                            "failed to serialize DAG cost extraction result: {}",
+                            e
+                        );
+                        pruned_result.dag_cost_json = None;
+                    }
+                }
+
+                Some((4u8, pruned_result))
+            }));
+
+            match outcome {
+                Ok(None) => {
+                    worker_states[sample_idx].store(2, AtomicOrdering::Relaxed);
+                    if extract_watchdog_enabled() {
+                        eprintln!("[sample {:02}] finish(empty_raw)", sample_idx);
+                    }
+                }
+                Ok(Some((3, _))) => {
+                    worker_states[sample_idx].store(3, AtomicOrdering::Relaxed);
+                    if extract_watchdog_enabled() {
+                        eprintln!("[sample {:02}] finish(empty_pruned)", sample_idx);
+                    }
+                }
+                Ok(Some((4, pruned_result))) => {
+                    worker_states[sample_idx].store(4, AtomicOrdering::Relaxed);
+                    let _ = result_channel.send((sample_idx, pruned_result));
+                    if extract_watchdog_enabled() {
+                        eprintln!("[sample {:02}] finish(sent)", sample_idx);
+                    }
+                }
+                Ok(Some((_other, _))) => {
+                    worker_states[sample_idx].store(9, AtomicOrdering::Relaxed);
+                    eprintln!("[sample {:02}] finish(unexpected_state)", sample_idx);
+                }
+                Err(_) => {
+                    worker_states[sample_idx].store(9, AtomicOrdering::Relaxed);
+                    eprintln!("[sample {:02}] PANIC during extraction", sample_idx);
                 }
             }
-
-            let _ = result_channel.send((sample_idx, result));
         });
     }
 }
 
-// ==========================================
-// 5. 底层提取器实现 (Low-level Extractor Impls)
-// ==========================================
-// impl Extractor for FasterBottomUpGoldenExtractor {
-//     fn extract(
-//         &self,
-//         egraph: &EGraph,
-//         _roots: &[ClassId],
-//         cost_function: &str,
-//         _mutation_prob: f64,
-//     ) -> ExtractionResult {
-//         let mut parents = IndexMap::<ClassId, Vec<NodeId>>::with_capacity(egraph.classes().len());
-//         let n2c = |nid: &NodeId| egraph.nid_to_cid(nid);
+// ============================================================
+// 6. Extraction core
+// ============================================================
 
-//         // 1. 替换为最小堆 (BinaryHeap)
-//         let mut analysis_pending = BinaryHeap::new();
+/// Relaxed cost type used during Bellman-Ford-like propagation.
+#[derive(Clone, Copy)]
+enum RelaxCostType {
+    Sum,
+    Depth,
+}
 
-//         for class in egraph.classes().values() {
-//             parents.insert(class.id.clone(), Vec::new());
-//         }
+fn parse_cost_type(cost_function: &str) -> RelaxCostType {
+    match cost_function {
+        "node_sum_cost" | "aigArea" => RelaxCostType::Sum,
+        "node_depth_cost" | "aigDepth" => RelaxCostType::Depth,
+        _ => panic!("Unknown cost function: {}", cost_function),
+    }
+}
 
-//         for class in egraph.classes().values() {
-//             for node in &class.nodes {
-//                 for c in &egraph[node].children {
-//                     parents[n2c(c)].push(node.clone());
-//                 }
-//                 if egraph[node].is_leaf() {
-//                     // 叶子节点赋予初始优先级 0.0 进入队列
-//                     analysis_pending.push(Reverse((Cost::new(0.0).unwrap(), node.clone())));
-//                 }
-//             }
-//         }
+type ParentIndex = IndexMap<ClassId, Vec<NodeId>>;
 
-//         let mut result = ExtractionResult::default();
-//         let mut costs = FxHashMap::<ClassId, Cost>::with_capacity_and_hasher(
-//             egraph.classes().len(),
-//             Default::default(),
-//         );
+fn build_parent_index_uncached(egraph: &EGraph) -> ParentIndex {
+    let mut parents = IndexMap::<ClassId, Vec<NodeId>>::with_capacity(egraph.classes().len());
+    let n2c = |nid: &NodeId| egraph.nid_to_cid(nid).clone();
 
-//         // 2. 将代价函数的判断移出循环
-//         #[derive(Clone, Copy)]
-//         enum CostType {
-//             Sum,
-//             Depth,
-//         }
-//         let cost_type = match cost_function {
-//             "node_sum_cost" | "aigArea" => CostType::Sum,
-//             "node_depth_cost" | "aigDepth" => CostType::Depth,
-//             _ => panic!("Unknown cost function: {}", cost_function),
-//         };
+    for class in egraph.classes().values() {
+        parents.insert(class.id.clone(), Vec::new());
+    }
 
-//         // 3. Dijkstra 松弛过程
-//         while let Some(Reverse((_priority_cost, node_id))) = analysis_pending.pop() {
-//             let class_id = n2c(&node_id);
-//             let node = &egraph[&node_id];
-//             let prev_cost = costs.get(class_id).copied().unwrap_or(INFINITY);
+    for class in egraph.classes().values() {
+        for node in &class.nodes {
+            for child in &egraph[node].children {
+                parents.entry(n2c(child)).or_default().push(node.clone());
+            }
+        }
+    }
 
-//             let base_cost = match cost_type {
-//                 CostType::Sum => result.node_sum_cost(egraph, node, &costs),
-//                 CostType::Depth => result.node_depth_cost(egraph, node, &costs),
-//             };
+    parents
+}
 
-//             let is_golden = egraph.golden_choices.get(class_id) == Some(&node_id);
-//             let penalty = if is_golden { 0.0 } else { 1_000_000.0 };
+thread_local! {
+    static TLS_PARENT_INDEX: Cell<*const ParentIndex> = const { Cell::new(std::ptr::null()) };
+}
 
-//             let final_cost = if base_cost == INFINITY {
-//                 INFINITY
-//             } else {
-//                 let mut cost_val = base_cost.into_inner() + penalty;
-//                 if cost_val > 1e15 {
-//                     cost_val = 1e15;
-//                 }
-//                 Cost::new(cost_val).unwrap()
-//             };
+#[inline]
+fn with_parent_index<T>(parent_index: &Arc<ParentIndex>, f: impl FnOnce() -> T) -> T {
+    TLS_PARENT_INDEX.with(|cell| {
+        let old = cell.replace(Arc::as_ptr(parent_index));
+        let out = f();
+        cell.set(old);
+        out
+    })
+}
 
-//             // 如果当前节点计算出的代价更优，则更新并传播给父节点
-//             let should_update = prev_cost == INFINITY || final_cost < prev_cost;
+#[inline]
+fn current_parent_index() -> Option<&'static ParentIndex> {
+    TLS_PARENT_INDEX.with(|cell| {
+        let ptr = cell.get();
+        if ptr.is_null() {
+            None
+        } else {
+            // Safety note:
+            // This pointer comes from Arc<ParentIndex> held by the current batch,
+            // run_extract_result_parallel ensures during the entire execution of the worker closure,
+            // the Arc stays alive, so reading here is safe.
+            Some(unsafe { &*ptr })
+        }
+    })
+}
 
-//             if should_update {
-//                 result.choose(class_id.clone(), node_id.clone());
-//                 costs.insert(class_id.clone(), final_cost);
 
-//                 // 将受影响的父节点推入优先队列，以当前子节点的 final_cost 作为启发优先级
-//                 for parent_node in &parents[class_id] {
-//                     analysis_pending.push(Reverse((final_cost, parent_node.clone())));
-//                 }
-//             }
-//         }
+/// Estimate the local cost of a node based on relaxed children costs.
+/// If the class is marked as preferred choice, add soft penalty to other choices.
+fn eval_node_cost_biased(
+    egraph: &EGraph,
+    node_id: &NodeId,
+    cost_type: RelaxCostType,
+    costs: &FxHashMap<ClassId, Cost>,
+    preferred_choices: &FxHashMap<ClassId, NodeId>,
+    non_preferred_penalty: f64,
+) -> Cost {
+    let dummy = ExtractionResult::default();
+    let node = &egraph[node_id];
 
-//         result
-//     }
-// }
+    let base_cost = match cost_type {
+        RelaxCostType::Sum => dummy.node_sum_cost(egraph, node, costs),
+        RelaxCostType::Depth => dummy.node_depth_cost(egraph, node, costs),
+    };
 
-// impl Extractor for FasterBottomUpExtractorRandom {
-//     fn extract(
-//         &self,
-//         egraph: &EGraph,
-//         _roots: &[ClassId],
-//         cost_function: &str,
-//         mutation_prob: f64,
-//     ) -> ExtractionResult {
-//         let mut parents = IndexMap::<ClassId, Vec<NodeId>>::with_capacity(egraph.classes().len());
-//         let n2c = |nid: &NodeId| egraph.nid_to_cid(nid);
-//         let mut analysis_pending = UniqueQueue::default();
+    if base_cost == INFINITY {
+        return INFINITY;
+    }
 
-//         for class in egraph.classes().values() {
-//             parents.insert(class.id.clone(), Vec::new());
-//         }
+    let class_id = egraph.nid_to_cid(node_id);
+    let penalty = match preferred_choices.get(class_id) {
+        Some(preferred_nid) if preferred_nid == node_id => 0.0,
+        Some(_) => non_preferred_penalty,
+        None => 0.0,
+    };
 
-//         for class in egraph.classes().values() {
-//             for node in &class.nodes {
-//                 for c in &egraph[node].children {
-//                     parents[n2c(c)].push(node.clone());
-//                 }
-//                 if egraph[node].is_leaf() {
-//                     analysis_pending.insert(node.clone());
-//                 }
-//             }
-//         }
+    let mut cost_val = base_cost.into_inner() + penalty;
+    if cost_val > 1e15 {
+        cost_val = 1e15;
+    }
 
-//         let mut result = ExtractionResult::default();
-//         let mut costs = FxHashMap::<ClassId, Cost>::with_capacity_and_hasher(
-//             egraph.classes().len(),
-//             Default::default(),
-//         );
+    Cost::new(cost_val).unwrap()
+}
 
-//         // 用 sample seed 派生出来的确定性 RNG，替代 thread_rng()
-//         let mut rng = make_rng(0xA11CE_0001);
+/// Phase 1:
+/// Perform Bellman-Ford / chaotic-relaxation style cost relaxation on e-graph.
+/// This phase only propagates cost, without committing choices.
+fn relax_costs_only_biased(
+    egraph: &EGraph,
+    cost_type: RelaxCostType,
+    preferred_choices: &FxHashMap<ClassId, NodeId>,
+    non_preferred_penalty: f64,
+    max_relax_updates: usize,
+) -> FxHashMap<ClassId, Cost> {
+    let total_start = Instant::now();
 
-//         while let Some(node_id) = analysis_pending.pop() {
-//             let class_id = n2c(&node_id);
-//             let node = &egraph[&node_id];
-//             let prev_cost = costs.get(class_id).unwrap_or(&INFINITY);
+    let n2c = |nid: &NodeId| egraph.nid_to_cid(nid).clone();
 
-//             let cost = match cost_function {
-//                 "node_sum_cost" | "aigArea" => result.node_sum_cost(egraph, node, &costs),
-//                 "node_depth_cost" | "aigDepth" => result.node_depth_cost(egraph, node, &costs),
-//                 _ => panic!("Unknown cost function: {}", cost_function),
-//             };
+    let t_parent = Instant::now();
+    let parents_local;
+    let parents: &ParentIndex = match current_parent_index() {
+        Some(p) => p,
+        None => {
+            // Fallback: if not called inside generate_base_solution_parallel worker,
+            // fallback to local build to ensure semantic correctness.
+            parents_local = build_parent_index_uncached(egraph);
+            &parents_local
+        }
+    };
+    let parent_time = t_parent.elapsed();
 
-//             let should_update = *prev_cost == INFINITY
-//                 || cost < *prev_cost
-//                 || (cost == *prev_cost && rng.gen::<f64>() < mutation_prob);
+    let t_leaf_init = Instant::now();
+    let mut analysis_pending = UniqueQueue::default();
+    let mut costs = FxHashMap::<ClassId, Cost>::with_capacity_and_hasher(
+        egraph.classes().len(),
+        Default::default(),
+    );
 
-//             if should_update {
-//                 result.choose(class_id.clone(), node_id.clone());
-//                 costs.insert(class_id.clone(), cost);
-//                 analysis_pending.extend(parents[class_id].iter().cloned());
-//             }
-//         }
+    let mut initial_leaf_count = 0usize;
+    for class in egraph.classes().values() {
+        for node in &class.nodes {
+            if egraph[node].is_leaf() {
+                analysis_pending.insert(node.clone());
+                initial_leaf_count += 1;
+            }
+        }
+    }
+    let leaf_init_time = t_leaf_init.elapsed();
 
-//         result
-//     }
-// }
+    let t_relax = Instant::now();
+    let mut relax_updates = 0usize;
+    let mut pop_count = 0usize;
+    let mut parent_requeues = 0usize;
 
-// impl Extractor for FasterBottomUpExtractorRandomIncremental {
-//     fn extract_incremental(
-//         &self,
-//         egraph: &EGraph,
-//         roots: &[ClassId],
-//         cost_function: &str,
-//         mutation_prob: f64,
-//         prev: &ExtractionResult,
-//     ) -> ExtractionResult {
-//         fn collect_reachable_classes_and_selected_parents(
-//             egraph: &EGraph,
-//             roots: &[ClassId],
-//             prev: &ExtractionResult,
-//         ) -> (Vec<ClassId>, FxHashMap<ClassId, FxHashSet<ClassId>>) {
-//             let mut reachable = Vec::<ClassId>::new();
-//             let mut visited = FxHashSet::<ClassId>::default();
-//             let mut parent_classes = FxHashMap::<ClassId, FxHashSet<ClassId>>::default();
-//             let mut stack: Vec<ClassId> = roots.to_vec();
+    while let Some(node_id) = analysis_pending.pop() {
+        pop_count += 1;
 
-//             while let Some(cid) = stack.pop() {
-//                 if !visited.insert(cid.clone()) {
-//                     continue;
-//                 }
-//                 reachable.push(cid.clone());
+        let class_id = n2c(&node_id);
+        let prev_cost = costs.get(&class_id).copied().unwrap_or(INFINITY);
 
-//                 if let Some(nid) = prev.choices.get(&cid) {
-//                     let node = &egraph[nid];
-//                     for child_nid in &node.children {
-//                         let child_cid = egraph.nid_to_cid(child_nid).clone();
-//                         parent_classes
-//                             .entry(child_cid.clone())
-//                             .or_default()
-//                             .insert(cid.clone());
-//                         stack.push(child_cid);
-//                     }
-//                 }
-//             }
+        let cost = eval_node_cost_biased(
+            egraph,
+            &node_id,
+            cost_type,
+            &costs,
+            preferred_choices,
+            non_preferred_penalty,
+        );
 
-//             (reachable, parent_classes)
-//         }
+        if cost < prev_cost {
+            costs.insert(class_id.clone(), cost);
+            relax_updates += 1;
 
-//         let debug_timing = false;
-//         let total_start = Instant::now();
+            if relax_updates >= max_relax_updates {
+                break;
+            }
 
-//         // 用 sample seed 派生出来的确定性 RNG，替代 thread_rng()
-//         let mut rng = make_rng(0xA11CE_0002);
+            if let Some(ps) = parents.get(&class_id) {
+                parent_requeues += ps.len();
+                analysis_pending.extend(ps.iter().cloned());
+            }
+        }
+    }
+    let relax_time = t_relax.elapsed();
 
-//         let destruction_ratio = 0.01_f64;
-//         // let preferred_penalty = 10_000_000.0_f64;
-//         // let preferred_penalty = 1_00_000.0_f64;
-//         let preferred_penalty = 50.0_f64;
-//         let max_cost_val = 1e15_f64;
+    if gen_profile_enabled() {
+        let cost_name = match cost_type {
+            RelaxCostType::Sum => "sum",
+            RelaxCostType::Depth => "depth",
+        };
 
-//         let n2c = |nid: &NodeId| egraph.nid_to_cid(nid);
+        println!(
+            "[relax][{}] parent={} leaf_init={} relax={} total={} | classes={} parents={} pref={} penalty={:.3} | leaves={} pops={} updates={} requeues={} costs={} max_updates={}",
+            cost_name,
+            fmt_dur_ms(parent_time),
+            fmt_dur_ms(leaf_init_time),
+            fmt_dur_ms(relax_time),
+            fmt_dur_ms(total_start.elapsed()),
+            egraph.classes().len(),
+            parents.len(),
+            preferred_choices.len(),
+            non_preferred_penalty,
+            initial_leaf_count,
+            pop_count,
+            relax_updates,
+            parent_requeues,
+            costs.len(),
+            max_relax_updates,
+        );
+    }
 
-//         // ---------------------------------------------------------------------
-//         // 1) 只在 prev 当前“roots 可达 DAG”上定义邻域
-//         // ---------------------------------------------------------------------
-//         let stage1_start = Instant::now();
-//         let (reachable_classes, selected_parent_classes) =
-//             collect_reachable_classes_and_selected_parents(egraph, roots, prev);
-//         let stage1_time = stage1_start.elapsed();
+    costs
+}
 
-//         if reachable_classes.is_empty() {
-//             if debug_timing {
-//                 println!(
-//                     "  >> [extract_incremental timing] total={:?} | reachable=0 => early return",
-//                     total_start.elapsed()
-//                 );
-//             }
-//             return prev.clone();
-//         }
+/// Sort candidate nodes in an e-class:
+/// First by relaxed cost, ascending;
+/// Then with minimal jitter for random tie-break on similar costs;
+/// preferred choice takes priority on same cost.
+fn build_candidate_order_biased<R: Rng + ?Sized>(
+    egraph: &EGraph,
+    cid: &ClassId,
+    cost_type: RelaxCostType,
+    costs: &FxHashMap<ClassId, Cost>,
+    preferred_choices: &FxHashMap<ClassId, NodeId>,
+    non_preferred_penalty: f64,
+    mutation_prob: f64,
+    rng: &mut R,
+) -> Vec<NodeId> {
+    let class = match egraph.classes().get(cid) {
+        Some(c) => c,
+        None => return Vec::new(),
+    };
 
-//         let root_set: FxHashSet<ClassId> = roots.iter().cloned().collect();
+    // ------------------------------------------------------------
+    // Small e-class: keep original 'full sort' behavior to avoid excessive truncation
+    // ------------------------------------------------------------
+    if class.nodes.len() <= 16 {
+        let mut scored: Vec<(NodeId, f64, bool)> = Vec::new();
 
-//         let mutable_classes: Vec<ClassId> = reachable_classes
-//             .iter()
-//             .filter(|cid| !root_set.contains(*cid))
-//             .cloned()
-//             .collect();
+        for nid in &class.nodes {
+            let c = eval_node_cost_biased(
+                egraph,
+                nid,
+                cost_type,
+                costs,
+                preferred_choices,
+                non_preferred_penalty,
+            );
+            if c == INFINITY {
+                continue;
+            }
 
-//         if mutable_classes.is_empty() {
-//             if debug_timing {
-//                 println!(
-//                     "  >> [extract_incremental timing] total={:?} | mutable=0 => early return",
-//                     total_start.elapsed()
-//                 );
-//             }
-//             return prev.clone();
-//         }
+            let is_preferred = preferred_choices.get(cid) == Some(nid);
+            let jitter = if mutation_prob > 0.0 {
+                rng.gen::<f64>() * 1e-6 * mutation_prob
+            } else {
+                0.0
+            };
 
-//         let destroy_count = ((mutable_classes.len() as f64) * destruction_ratio)
-//             .ceil()
-//             .max(1.0) as usize;
+            scored.push((nid.clone(), c.into_inner() + jitter, is_preferred));
+        }
 
-//         let destroy_seeds: FxHashSet<ClassId> = mutable_classes
-//             .choose_multiple(&mut rng, destroy_count.min(mutable_classes.len()))
-//             .into_iter()
-//             .cloned()
-//             .collect();
+        scored.sort_by(|a, b| {
+            a.1.partial_cmp(&b.1)
+                .unwrap_or(Ordering::Equal)
+                .then_with(|| b.2.cmp(&a.2))
+        });
 
-//         // ---------------------------------------------------------------------
-//         // 2) 受影响区域 = destroy seeds 在当前已选 DAG 上的祖先闭包
-//         // ---------------------------------------------------------------------
-//         let stage2_start = Instant::now();
-//         let mut affected_classes = destroy_seeds.clone();
-//         let mut worklist: Vec<ClassId> = destroy_seeds.iter().cloned().collect();
+        return scored.into_iter().map(|(nid, _, _)| nid).collect();
+    }
 
-//         while let Some(cid) = worklist.pop() {
-//             if let Some(parents) = selected_parent_classes.get(&cid) {
-//                 for p in parents {
-//                     if affected_classes.insert(p.clone()) {
-//                         worklist.push(p.clone());
-//                     }
-//                 }
-//             }
-//         }
-//         let stage2_time = stage2_start.elapsed();
+    // ------------------------------------------------------------
+    // Large e-class: only keep a very small top-K
+    // ------------------------------------------------------------
+    let top_k = if class.nodes.len() > 2048 {
+        8
+    } else if class.nodes.len() > 512 {
+        12
+    } else {
+        16
+    };
 
-//         // ---------------------------------------------------------------------
-//         // 3) 构造动态 preferred_choices
-//         // ---------------------------------------------------------------------
-//         let stage3_start = Instant::now();
-//         let mut preferred_choices = FxHashMap::<ClassId, NodeId>::default();
-//         for cid in &reachable_classes {
-//             if affected_classes.contains(cid) {
-//                 continue;
-//             }
-//             if let Some(nid) = prev.choices.get(cid) {
-//                 preferred_choices.insert(cid.clone(), nid.clone());
-//             }
-//         }
-//         let stage3_time = stage3_start.elapsed();
+    // best: always keep 'current optimal top_k candidates', ascending by score
+    let mut best: Vec<(NodeId, f64, bool)> = Vec::with_capacity(top_k + 1);
 
-//         // ---------------------------------------------------------------------
-//         // 4) 建全图 parent 索引 + 初始优先队列 (Dijkstra 初始化)
-//         // ---------------------------------------------------------------------
-//         let stage4_start = Instant::now();
-//         let mut parents: IndexMap<ClassId, Vec<NodeId>> =
-//             IndexMap::<ClassId, Vec<NodeId>>::with_capacity(egraph.classes().len());
+    // keep an extra preferred fallback to prevent preferred node from dropping out of shortlist
+    let mut preferred_fallback: Option<(NodeId, f64, bool)> = None;
 
-//         let mut analysis_pending = BinaryHeap::new();
+    for nid in &class.nodes {
+        let c = eval_node_cost_biased(
+            egraph,
+            nid,
+            cost_type,
+            costs,
+            preferred_choices,
+            non_preferred_penalty,
+        );
+        if c == INFINITY {
+            continue;
+        }
 
-//         for class in egraph.classes().values() {
-//             parents.insert(class.id.clone(), Vec::new());
-//         }
+        let is_preferred = preferred_choices.get(cid) == Some(nid);
+        let jitter = if mutation_prob > 0.0 {
+            rng.gen::<f64>() * 1e-6 * mutation_prob
+        } else {
+            0.0
+        };
+        let score = c.into_inner() + jitter;
 
-//         for class in egraph.classes().values() {
-//             for node in &class.nodes {
-//                 for c in &egraph[node].children {
-//                     parents[n2c(c)].push(node.clone());
-//                 }
-//                 if egraph[node].is_leaf() {
-//                     analysis_pending.push(Reverse((Cost::new(0.0).unwrap(), node.clone())));
-//                 }
-//             }
-//         }
-//         let stage4_time = stage4_start.elapsed();
+        let item = (nid.clone(), score, is_preferred);
 
-//         // ---------------------------------------------------------------------
-//         // 5) preferred penalty 优先队列单调提取 (Dijkstra Relaxation)
-//         // ---------------------------------------------------------------------
-//         let stage5_start = Instant::now();
+        // Update preferred fallback
+        if is_preferred {
+            match &preferred_fallback {
+                Some((_, old_score, _)) if score >= *old_score => {}
+                _ => preferred_fallback = Some(item.clone()),
+            }
+        }
 
-//         let mut result = ExtractionResult::default();
-//         let mut costs = FxHashMap::<ClassId, Cost>::with_capacity_and_hasher(
-//             egraph.classes().len(),
-//             Default::default(),
-//         );
+        // Insert into best (keep ascending); since top_k is small, O(K) insert is acceptable
+        let pos = best.partition_point(|x| {
+            x.1 < score || (x.1 == score && (x.2 && !is_preferred))
+        });
 
-//         let mut cost_eval_time = Duration::default();
-//         let mut extend_time = Duration::default();
-//         let mut pop_count: usize = 0;
-//         let mut update_count: usize = 0;
-//         let mut requeue_count: usize = 0;
+        if pos < top_k {
+            best.insert(pos, item);
+            if best.len() > top_k {
+                best.pop();
+            }
+        } else if best.len() < top_k {
+            best.push(item);
+        }
+    }
 
-//         #[derive(Clone, Copy)]
-//         enum CostType {
-//             Sum,
-//             Depth,
-//         }
-//         let cost_type = match cost_function {
-//             "node_sum_cost" | "aigArea" => CostType::Sum,
-//             "node_depth_cost" | "aigDepth" => CostType::Depth,
-//             _ => panic!("Unknown cost function: {}", cost_function),
-//         };
+    if best.is_empty() {
+        return Vec::new();
+    }
 
-//         while let Some(Reverse((_priority_cost, node_id))) = analysis_pending.pop() {
-//             pop_count += 1;
+    let mut ordered: Vec<NodeId> = best.iter().map(|(nid, _, _)| nid.clone()).collect();
 
-//             let class_id = n2c(&node_id);
-//             let node = &egraph[&node_id];
-//             let prev_cost = costs.get(class_id).copied().unwrap_or(INFINITY);
+    // If preferred fallback is not in top-k, append it
+    if let Some((pref_nid, _, _)) = preferred_fallback {
+        if !ordered.iter().any(|nid| nid == &pref_nid) {
+            ordered.push(pref_nid);
+        }
+    }
 
-//             let cost_eval_start = Instant::now();
+    ordered
+}
 
-//             let base_cost = match cost_type {
-//                 CostType::Sum => result.node_sum_cost(egraph, node, &costs),
-//                 CostType::Depth => result.node_depth_cost(egraph, node, &costs),
-//             };
+/// Phase 2:
+/// recursively build a specific, minimal-cycle choice graph from roots based on known relaxed costs.
+/// Use visiting set to reject back-edges on current DFS path.
+fn try_build_acyclic_choice_biased<R: Rng + ?Sized>(
+    egraph: &EGraph,
+    cid: &ClassId,
+    cost_type: RelaxCostType,
+    costs: &FxHashMap<ClassId, Cost>,
+    preferred_choices: &FxHashMap<ClassId, NodeId>,
+    non_preferred_penalty: f64,
+    result: &mut ExtractionResult,
+    visiting: &mut FxHashSet<ClassId>,
+    mutation_prob: f64,
+    rng: &mut R,
+    prof: &mut AcyclicBuildProfile,
+    trail: &mut Vec<ClassId>,
+) -> bool {
+    prof.recursive_calls += 1;
 
-//             let final_cost = if base_cost == INFINITY {
-//                 INFINITY
-//             } else {
-//                 let penalty = match preferred_choices.get(class_id) {
-//                     Some(pref_nid) if pref_nid != &node_id => preferred_penalty,
-//                     _ => 0.0,
-//                 };
+    // Revisit on current DFS path => cycle
+    if visiting.contains(cid) {
+        prof.cycle_hits += 1;
+        return false;
+    }
 
-//                 let mut cost_val = base_cost.into_inner() + penalty;
-//                 if cost_val > max_cost_val {
-//                     cost_val = max_cost_val;
-//                 }
-//                 Cost::new(cost_val).unwrap()
-//             };
-//             cost_eval_time += cost_eval_start.elapsed();
+    // Already selected choice for this class, reuse directly
+    if result.choices.contains_key(cid) {
+        prof.memo_hits += 1;
+        return true;
+    }
 
-//             // let should_update = prev_cost == INFINITY || final_cost < prev_cost;
-//             let is_same_choice = result
-//                 .choices
-//                 .get(class_id)
-//                 .map_or(false, |old_nid| old_nid == &node_id);
-//             let should_update = prev_cost == INFINITY
-//                 || final_cost < prev_cost
-//                 || (final_cost == prev_cost && !is_same_choice && rng.gen::<f64>() < mutation_prob);
+    visiting.insert(cid.clone());
 
-//             if should_update {
-//                 update_count += 1;
-//                 result.choose(class_id.clone(), node_id.clone());
-//                 costs.insert(class_id.clone(), final_cost);
+    let t_order = Instant::now();
+    let candidate_order = build_candidate_order_biased(
+        egraph,
+        cid,
+        cost_type,
+        costs,
+        preferred_choices,
+        non_preferred_penalty,
+        mutation_prob,
+        rng,
+    );
+    prof.candidate_order_time += t_order.elapsed();
+    prof.candidate_order_calls += 1;
+    prof.candidate_count_sum += candidate_order.len();
+    prof.candidate_count_max = prof.candidate_count_max.max(candidate_order.len());
 
-//                 let extend_start = Instant::now();
-//                 for parent_node in &parents[class_id] {
-//                     requeue_count += 1;
-//                     analysis_pending.push(Reverse((final_cost, parent_node.clone())));
-//                 }
-//                 extend_time += extend_start.elapsed();
-//             }
-//         }
+    if candidate_order.is_empty() {
+        visiting.remove(cid);
+        prof.branch_failures += 1;
+        return false;
+    }
 
-//         let stage5_time = stage5_start.elapsed();
-//         result
-//     }
-// }
+    for node_id in candidate_order {
+        let node = &egraph[&node_id];
 
+        // Use current trail position as rollback point
+        let checkpoint = trail.len();
+        let mut ok = true;
+
+        for child_nid in &node.children {
+            let child_cid = egraph.nid_to_cid(child_nid).clone();
+
+            if !try_build_acyclic_choice_biased(
+                egraph,
+                &child_cid,
+                cost_type,
+                costs,
+                preferred_choices,
+                non_preferred_penalty,
+                result,
+                visiting,
+                mutation_prob,
+                rng,
+                prof,
+                trail,
+            ) {
+                prof.child_failures += 1;
+                ok = false;
+
+                // Rollback all choices newly added during this node trial
+                rollback_choices_from_trail(result, trail, checkpoint);
+                break;
+            }
+        }
+
+        if ok {
+            result.choose(cid.clone(), node_id.clone());
+            trail.push(cid.clone());
+            prof.successful_commits += 1;
+
+            visiting.remove(cid);
+            return true;
+        }
+    }
+
+    visiting.remove(cid);
+    prof.branch_failures += 1;
+    false
+}
+
+fn get_root_list(egraph: &EGraph, roots: &[ClassId]) -> Vec<ClassId> {
+    if roots.is_empty() {
+        egraph.classes().values().map(|c| c.id.clone()).collect()
+    } else {
+        roots.to_vec()
+    }
+}
+
+/// Final fallback check: verify if reachable choice graph from roots has cycles.
+fn verify_legal_result(
+    egraph: &EGraph,
+    roots: &[ClassId],
+    result: &ExtractionResult,
+) -> bool {
+    #[derive(Clone, Copy, PartialEq, Eq)]
+    enum Mark {
+        Gray,
+        Black,
+    }
+
+    fn dfs(
+        egraph: &EGraph,
+        cid: &ClassId,
+        result: &ExtractionResult,
+        marks: &mut FxHashMap<ClassId, Mark>,
+    ) -> bool {
+        match marks.get(cid).copied() {
+            Some(Mark::Gray) => return false, // cycle
+            Some(Mark::Black) => return true, // already checked
+            None => {}
+        }
+
+        let nid = match result.choices.get(cid) {
+            Some(n) => n,
+            None => return false, // incomplete
+        };
+
+        marks.insert(cid.clone(), Mark::Gray);
+
+        for child_nid in &egraph[nid].children {
+            let child_cid = egraph.nid_to_cid(child_nid).clone();
+            if !dfs(egraph, &child_cid, result, marks) {
+                return false;
+            }
+        }
+
+        marks.insert(cid.clone(), Mark::Black);
+        true
+    }
+
+    let root_list = get_root_list(egraph, roots);
+
+    if root_list.is_empty() {
+        return true;
+    }
+
+    let mut marks = FxHashMap::<ClassId, Mark>::default();
+    for root in &root_list {
+        if !dfs(egraph, root, result, &mut marks) {
+            return false;
+        }
+    }
+
+    true
+}
+
+/// Repeatedly try to extract an acyclic result from roots;
+/// If completely failed, return the result 'covering most classes' as degraded output.
+fn extract_acyclic_from_roots_with_retries<R: Rng + ?Sized>(
+    egraph: &EGraph,
+    roots: &[ClassId],
+    cost_type: RelaxCostType,
+    costs: &FxHashMap<ClassId, Cost>,
+    preferred_choices: &FxHashMap<ClassId, NodeId>,
+    non_preferred_penalty: f64,
+    mutation_prob: f64,
+    rng: &mut R,
+) -> Option<ExtractionResult> {
+    let total_start = Instant::now();
+    let root_list = get_root_list(egraph, roots);
+    let retry_budget = if mutation_prob > 0.0 { 8 } else { 2 };
+
+    let mut prof = AcyclicBuildProfile {
+        retry_budget,
+        ..Default::default()
+    };
+
+    for retry_idx in 0..retry_budget {
+        prof.retries_started += 1;
+
+        let retry_start = Instant::now();
+        let mut result = ExtractionResult::default();
+        let mut visiting = FxHashSet::<ClassId>::default();
+        let mut trail = Vec::<ClassId>::new();
+        let mut ok = true;
+
+        for root in &root_list {
+            let checkpoint = trail.len();
+
+            if !try_build_acyclic_choice_biased(
+                egraph,
+                root,
+                cost_type,
+                costs,
+                preferred_choices,
+                non_preferred_penalty,
+                &mut result,
+                &mut visiting,
+                mutation_prob,
+                rng,
+                &mut prof,
+                &mut trail,
+            ) {
+                rollback_choices_from_trail(&mut result, &mut trail, checkpoint);
+                ok = false;
+                break;
+            }
+        }
+
+        let t_verify = Instant::now();
+        let legal = ok && verify_legal_result(egraph, roots, &result);
+        prof.verify_calls += 1;
+        prof.verify_time += t_verify.elapsed();
+
+        if gen_profile_enabled() {
+            println!(
+                "[acyclic/retry {:>2}/{}] build={} ok={} legal={} partial_choices={}",
+                retry_idx + 1,
+                retry_budget,
+                fmt_dur_ms(retry_start.elapsed()),
+                ok,
+                legal,
+                result.choices.len(),
+            );
+        }
+
+        if legal {
+            prof.retries_succeeded_at = Some(retry_idx + 1);
+
+            if gen_profile_enabled() {
+                println!(
+                    "[acyclic] total={} mutation_prob={:.3} non_pref_penalty={:.3}",
+                    fmt_dur_ms(total_start.elapsed()),
+                    mutation_prob,
+                    non_preferred_penalty,
+                );
+            }
+
+            prof.print_summary(root_list.len(), Some(result.choices.len()));
+            return Some(result);
+        }
+    }
+
+    if gen_profile_enabled() {
+        println!(
+            "[acyclic] total={} mutation_prob={:.3} non_pref_penalty={:.3} -> FAILED",
+            fmt_dur_ms(total_start.elapsed()),
+            mutation_prob,
+            non_preferred_penalty,
+        );
+    }
+
+    prof.print_summary(root_list.len(), None);
+    None
+}
+
+fn collect_reachable_choice_map(
+    egraph: &EGraph,
+    roots: &[ClassId],
+    result: &ExtractionResult,
+) -> FxHashMap<ClassId, NodeId> {
+    let mut reachable_choices = FxHashMap::<ClassId, NodeId>::default();
+    let mut visited = FxHashSet::<ClassId>::default();
+    let mut stack: Vec<ClassId> = if roots.is_empty() {
+        egraph.root_eclasses.to_vec()
+    } else {
+        roots.to_vec()
+    };
+
+    while let Some(cid) = stack.pop() {
+        if !visited.insert(cid.clone()) {
+            continue;
+        }
+
+        if let Some(nid) = result.choices.get(&cid) {
+            reachable_choices.insert(cid.clone(), nid.clone());
+
+            let node = &egraph[nid];
+            for child_nid in &node.children {
+                stack.push(egraph.nid_to_cid(child_nid).clone());
+            }
+        }
+    }
+
+    reachable_choices
+}
+
+// ============================================================
+// 7. Concrete extractor implementations
+// ============================================================
 impl Extractor for FasterBottomUpGoldenExtractor {
     fn extract(
         &self,
         egraph: &EGraph,
         roots: &[ClassId],
         cost_function: &str,
-        _mutation_prob: f64,
+        mutation_prob: f64,
     ) -> ExtractionResult {
-        #[derive(Clone, Copy)]
-        enum CostType {
-            Sum,
-            Depth,
+        let cost_type = parse_cost_type(cost_function);
+
+        // Golden is just a preference, not a hard constraint.
+        let mut preferred_choices = FxHashMap::<ClassId, NodeId>::default();
+        for (cid, nid) in egraph.golden_choices.iter() {
+            preferred_choices.insert(cid.clone(), nid.clone());
         }
 
-        fn build_parent_index(egraph: &EGraph) -> IndexMap<ClassId, Vec<NodeId>> {
-            let mut parents =
-                IndexMap::<ClassId, Vec<NodeId>>::with_capacity(egraph.classes().len());
-            let n2c = |nid: &NodeId| egraph.nid_to_cid(nid);
+        let non_preferred_penalty = 50.0;
+        let max_relax_updates = egraph.classes().len().max(1) * 10;
 
-            for class in egraph.classes().values() {
-                parents.insert(class.id.clone(), Vec::new());
-            }
+        let costs = relax_costs_only_biased(
+            egraph,
+            cost_type,
+            &preferred_choices,
+            non_preferred_penalty,
+            max_relax_updates,
+        );
 
-            for class in egraph.classes().values() {
-                for node in &class.nodes {
-                    for child in &egraph[node].children {
-                        parents[n2c(child)].push(node.clone());
-                    }
-                }
-            }
+        let mut rng = make_rng(0xA11CE_1001);
 
-            parents
-        }
-
-        fn eval_node_cost_with_golden_penalty(
-            egraph: &EGraph,
-            node_id: &NodeId,
-            cost_type: CostType,
-            costs: &FxHashMap<ClassId, Cost>,
-        ) -> Cost {
-            let dummy = ExtractionResult::default();
-            let node = &egraph[node_id];
-
-            let base_cost = match cost_type {
-                CostType::Sum => dummy.node_sum_cost(egraph, node, costs),
-                CostType::Depth => dummy.node_depth_cost(egraph, node, costs),
-            };
-
-            if base_cost == INFINITY {
-                return INFINITY;
-            }
-
-            let class_id = egraph.nid_to_cid(node_id);
-            let is_golden = egraph.golden_choices.get(class_id) == Some(node_id);
-            let penalty = if is_golden { 0.0 } else { 1_000_000.0 };
-
-            let mut cost_val = base_cost.into_inner() + penalty;
-            if cost_val > 1e15 {
-                cost_val = 1e15;
-            }
-            Cost::new(cost_val).unwrap()
-        }
-
-        fn relax_costs_only_with_golden_penalty(
-            egraph: &EGraph,
-            cost_type: CostType,
-            max_relax_updates: usize,
-        ) -> FxHashMap<ClassId, Cost> {
-            let n2c = |nid: &NodeId| egraph.nid_to_cid(nid);
-            let parents = build_parent_index(egraph);
-
-            let mut analysis_pending = UniqueQueue::default();
-            let mut costs = FxHashMap::<ClassId, Cost>::with_capacity_and_hasher(
-                egraph.classes().len(),
-                Default::default(),
-            );
-
-            for class in egraph.classes().values() {
-                for node in &class.nodes {
-                    if egraph[node].is_leaf() {
-                        analysis_pending.insert(node.clone());
-                    }
-                }
-            }
-
-            let mut relax_updates = 0usize;
-
-            while let Some(node_id) = analysis_pending.pop() {
-                let class_id = n2c(&node_id);
-                let prev_cost = costs.get(class_id).copied().unwrap_or(INFINITY);
-
-                let cost = eval_node_cost_with_golden_penalty(egraph, &node_id, cost_type, &costs);
-
-                if cost < prev_cost {
-                    costs.insert(class_id.clone(), cost);
-                    relax_updates += 1;
-
-                    if relax_updates >= max_relax_updates {
-                        break;
-                    }
-
-                    analysis_pending.extend(parents[class_id].iter().cloned());
-                }
-            }
-
-            costs
-        }
-
-        fn build_candidate_order_with_golden_penalty(
-            egraph: &EGraph,
-            cid: &ClassId,
-            cost_type: CostType,
-            costs: &FxHashMap<ClassId, Cost>,
-        ) -> Vec<NodeId> {
-            let class = match egraph.classes().get(cid) {
-                Some(c) => c,
-                None => return Vec::new(),
-            };
-
-            let mut scored: Vec<(NodeId, f64, bool)> = Vec::new();
-
-            for nid in &class.nodes {
-                let c = eval_node_cost_with_golden_penalty(egraph, nid, cost_type, costs);
-                if c == INFINITY {
-                    continue;
-                }
-
-                let is_golden = egraph.golden_choices.get(cid) == Some(nid);
-                scored.push((nid.clone(), c.into_inner(), is_golden));
-            }
-
-            scored.sort_by(|a, b| {
-                a.1.partial_cmp(&b.1)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-                    .then_with(|| b.2.cmp(&a.2)) // 同 cost 时优先 golden
-            });
-
-            scored.into_iter().map(|(nid, _, _)| nid).collect()
-        }
-
-        fn try_build_acyclic_choice(
-            egraph: &EGraph,
-            cid: &ClassId,
-            cost_type: CostType,
-            costs: &FxHashMap<ClassId, Cost>,
-            result: &ExtractionResult,
-            visiting: &FxHashSet<ClassId>,
-        ) -> Option<ExtractionResult> {
-            if result.choices.contains_key(cid) {
-                return Some(result.clone());
-            }
-
-            if visiting.contains(cid) {
-                return None;
-            }
-
-            let mut visiting2 = visiting.clone();
-            visiting2.insert(cid.clone());
-
-            let candidate_order =
-                build_candidate_order_with_golden_penalty(egraph, cid, cost_type, costs);
-
-            if candidate_order.is_empty() {
-                return None;
-            }
-
-            for node_id in candidate_order {
-                let node = &egraph[&node_id];
-                let mut cur_result = result.clone();
-                let mut ok = true;
-
-                for child_nid in &node.children {
-                    let child_cid = egraph.nid_to_cid(child_nid).clone();
-
-                    match try_build_acyclic_choice(
-                        egraph,
-                        &child_cid,
-                        cost_type,
-                        costs,
-                        &cur_result,
-                        &visiting2,
-                    ) {
-                        Some(next_result) => cur_result = next_result,
-                        None => {
-                            ok = false;
-                            break;
-                        }
-                    }
-                }
-
-                if ok {
-                    cur_result.choose(cid.clone(), node_id.clone());
-                    return Some(cur_result);
-                }
-            }
-
-            None
-        }
-
-        fn extract_acyclic_from_roots(
-            egraph: &EGraph,
-            roots: &[ClassId],
-            cost_type: CostType,
-            costs: &FxHashMap<ClassId, Cost>,
-        ) -> ExtractionResult {
-            let mut result = ExtractionResult::default();
-
-            let root_list: Vec<ClassId> = if roots.is_empty() {
-                egraph.classes().values().map(|c| c.id.clone()).collect()
-            } else {
-                roots.to_vec()
-            };
-
-            for root in root_list {
-                if let Some(next_result) = try_build_acyclic_choice(
-                    egraph,
-                    &root,
-                    cost_type,
-                    costs,
-                    &result,
-                    &FxHashSet::default(),
-                ) {
-                    result = next_result;
-                }
-            }
-
-            result
-        }
-
-        let cost_type = match cost_function {
-            "node_sum_cost" | "aigArea" => CostType::Sum,
-            "node_depth_cost" | "aigDepth" => CostType::Depth,
-            _ => panic!("Unknown cost function: {}", cost_function),
-        };
-
-        // 第一阶段：只做 cost 松弛，不更新 choice
-        let max_relax_updates = egraph.classes().len().max(1) * 128;
-        let costs = relax_costs_only_with_golden_penalty(egraph, cost_type, max_relax_updates);
-
-        // 第二阶段：一次性构造无环 choice
-        extract_acyclic_from_roots(egraph, roots, cost_type, &costs)
+        extract_acyclic_from_roots_with_retries(
+            egraph,
+            roots,
+            cost_type,
+            &costs,
+            &preferred_choices,
+            non_preferred_penalty,
+            mutation_prob,
+            &mut rng,
+        )
+        .unwrap_or_default()
     }
 }
 
@@ -1261,25 +1597,33 @@ impl Extractor for FasterBottomUpExtractorRandom {
         cost_function: &str,
         mutation_prob: f64,
     ) -> ExtractionResult {
-        let cost_type = parse_relax_cost_type(cost_function);
+        let cost_type = parse_cost_type(cost_function);
 
-        // Bellman-Ford / chaotic relaxation：只求 cost，不更新 choice
+        let preferred_choices = FxHashMap::<ClassId, NodeId>::default();
+        let non_preferred_penalty = 0.0;
         let max_relax_updates = egraph.classes().len().max(1) * 128;
-        let costs = relax_costs_only(egraph, cost_type, max_relax_updates);
 
-        // 第二阶段：从 roots 做一次无环 choice 提取
-        let mut rng = make_rng(0xA11CE_0001);
-        let frozen_choices = FxHashMap::<ClassId, NodeId>::default();
+        let costs = relax_costs_only_biased(
+            egraph,
+            cost_type,
+            &preferred_choices,
+            non_preferred_penalty,
+            max_relax_updates,
+        );
 
-        extract_acyclic_from_roots(
+        let mut rng = rand::thread_rng();
+
+        extract_acyclic_from_roots_with_retries(
             egraph,
             roots,
             cost_type,
             &costs,
-            &frozen_choices,
+            &preferred_choices,
+            non_preferred_penalty,
             mutation_prob,
             &mut rng,
         )
+        .unwrap_or_default()
     }
 }
 
@@ -1300,7 +1644,12 @@ impl Extractor for FasterBottomUpExtractorRandomIncremental {
             let mut reachable = Vec::<ClassId>::new();
             let mut visited = FxHashSet::<ClassId>::default();
             let mut parent_classes = FxHashMap::<ClassId, FxHashSet<ClassId>>::default();
-            let mut stack: Vec<ClassId> = roots.to_vec();
+
+            let mut stack: Vec<ClassId> = if roots.is_empty() {
+                prev.choices.keys().cloned().collect()
+            } else {
+                roots.to_vec()
+            };
 
             while let Some(cid) = stack.pop() {
                 if !visited.insert(cid.clone()) {
@@ -1324,22 +1673,32 @@ impl Extractor for FasterBottomUpExtractorRandomIncremental {
             (reachable, parent_classes)
         }
 
-        let cost_type = parse_relax_cost_type(cost_function);
+        let total_start = Instant::now();
+        let cost_type = parse_cost_type(cost_function);
+        let mut rng = rand::thread_rng();
 
-        // 用 sample seed 派生出来的确定性 RNG，替代 thread_rng()
-        let mut rng = make_rng(0xA11CE_0002);
+        // Define local neighborhood on prev's currently reachable DAG.
+        let destruction_ratio = 0.05_f64;
 
-        let destruction_ratio = 0.01_f64;
-
-        // ---------------------------------------------------------------------
-        // 1) 只在 prev 当前“roots 可达 DAG”上定义邻域
-        // ---------------------------------------------------------------------
+        // 1) collect reachable / parent relation
+        let t_collect = Instant::now();
         let (reachable_classes, selected_parent_classes) =
             collect_reachable_classes_and_selected_parents(egraph, roots, prev);
+        let collect_time = t_collect.elapsed();
 
         if reachable_classes.is_empty() {
+            if gen_profile_enabled() {
+                println!(
+                    "[inc] collect={} total={} reachable=0 -> return prev",
+                    fmt_dur_ms(collect_time),
+                    fmt_dur_ms(total_start.elapsed()),
+                );
+            }
             return prev.clone();
         }
+
+        // 2) construct destroy / affected / preferred
+        let t_prepare = Instant::now();
 
         let root_set: FxHashSet<ClassId> = roots.iter().cloned().collect();
 
@@ -1350,6 +1709,15 @@ impl Extractor for FasterBottomUpExtractorRandomIncremental {
             .collect();
 
         if mutable_classes.is_empty() {
+            if gen_profile_enabled() {
+                println!(
+                    "[inc] collect={} prepare={} total={} reachable={} mutable=0 -> return prev",
+                    fmt_dur_ms(collect_time),
+                    fmt_dur_ms(t_prepare.elapsed()),
+                    fmt_dur_ms(total_start.elapsed()),
+                    reachable_classes.len(),
+                );
+            }
             return prev.clone();
         }
 
@@ -1363,9 +1731,7 @@ impl Extractor for FasterBottomUpExtractorRandomIncremental {
             .cloned()
             .collect();
 
-        // ---------------------------------------------------------------------
-        // 2) 受影响区域 = destroy seeds 在当前已选 DAG 上的祖先闭包
-        // ---------------------------------------------------------------------
+        // (Translated) comment omitted
         let mut affected_classes = destroy_seeds.clone();
         let mut worklist: Vec<ClassId> = destroy_seeds.iter().cloned().collect();
 
@@ -1379,331 +1745,83 @@ impl Extractor for FasterBottomUpExtractorRandomIncremental {
             }
         }
 
-        // ---------------------------------------------------------------------
-        // 3) unaffected 区域直接冻结为 prev.choices；affected 区域重新提取
-        // ---------------------------------------------------------------------
-        let mut frozen_choices = FxHashMap::<ClassId, NodeId>::default();
+        // (Translated) comment omitted
+        let mut preferred_choices = FxHashMap::<ClassId, NodeId>::default();
         for cid in &reachable_classes {
             if affected_classes.contains(cid) {
                 continue;
             }
             if let Some(nid) = prev.choices.get(cid) {
-                frozen_choices.insert(cid.clone(), nid.clone());
+                preferred_choices.insert(cid.clone(), nid.clone());
             }
         }
 
-        // ---------------------------------------------------------------------
-        // 4) 第一阶段：只求 cost
-        // ---------------------------------------------------------------------
+        let non_preferred_penalty = 0.25_f64;
         let max_relax_updates = egraph.classes().len().max(1) * 128;
-        let costs = relax_costs_only(egraph, cost_type, max_relax_updates);
+        let prepare_time = t_prepare.elapsed();
 
-        // ---------------------------------------------------------------------
-        // 5) 第二阶段：从 roots 做一次无环提取
-        //    - unaffected 用 frozen_choices 固定
-        //    - affected 按最小 cost + mutation_prob 做 tie-break
-        // ---------------------------------------------------------------------
-        extract_acyclic_from_roots(
+        // (Translated) comment omitted
+        let t_relax = Instant::now();
+        let costs = relax_costs_only_biased(
+            egraph,
+            cost_type,
+            &preferred_choices,
+            non_preferred_penalty,
+            max_relax_updates,
+        );
+        let relax_time = t_relax.elapsed();
+
+        // (Translated) comment omitted
+        let t_rebuild = Instant::now();
+        let rebuilt = extract_acyclic_from_roots_with_retries(
             egraph,
             roots,
             cost_type,
             &costs,
-            &frozen_choices,
+            &preferred_choices,
+            non_preferred_penalty,
             mutation_prob,
             &mut rng,
-        )
-    }
-}
+        );
+        let rebuild_time = t_rebuild.elapsed();
 
-// ==========================================
-// 6. 辅助工具与数据结构 (Helpers & Utilities)
-// ==========================================
-#[derive(Clone, Copy)]
-enum RelaxCostType {
-    Sum,
-    Depth,
-}
+        let total_time = total_start.elapsed();
 
-fn parse_relax_cost_type(cost_function: &str) -> RelaxCostType {
-    match cost_function {
-        "node_sum_cost" | "aigArea" => RelaxCostType::Sum,
-        "node_depth_cost" | "aigDepth" => RelaxCostType::Depth,
-        _ => panic!("Unknown cost function: {}", cost_function),
-    }
-}
+        if gen_profile_enabled() {
+            let cost_name = match cost_type {
+                RelaxCostType::Sum => "sum",
+                RelaxCostType::Depth => "depth",
+            };
 
-fn build_parent_index(egraph: &EGraph) -> IndexMap<ClassId, Vec<NodeId>> {
-    let mut parents = IndexMap::<ClassId, Vec<NodeId>>::with_capacity(egraph.classes().len());
-    let n2c = |nid: &NodeId| egraph.nid_to_cid(nid);
-
-    for class in egraph.classes().values() {
-        parents.insert(class.id.clone(), Vec::new());
-    }
-
-    for class in egraph.classes().values() {
-        for node in &class.nodes {
-            for child in &egraph[node].children {
-                parents[n2c(child)].push(node.clone());
-            }
-        }
-    }
-
-    parents
-}
-
-fn eval_node_cost_from_costs(
-    egraph: &EGraph,
-    node_id: &NodeId,
-    cost_type: RelaxCostType,
-    costs: &FxHashMap<ClassId, Cost>,
-) -> Cost {
-    let dummy = ExtractionResult::default();
-    let node = &egraph[node_id];
-    match cost_type {
-        RelaxCostType::Sum => dummy.node_sum_cost(egraph, node, costs),
-        RelaxCostType::Depth => dummy.node_depth_cost(egraph, node, costs),
-    }
-}
-
-fn relax_costs_only(
-    egraph: &EGraph,
-    cost_type: RelaxCostType,
-    max_relax_updates: usize,
-) -> FxHashMap<ClassId, Cost> {
-    let n2c = |nid: &NodeId| egraph.nid_to_cid(nid);
-    let parents = build_parent_index(egraph);
-
-    let mut analysis_pending = UniqueQueue::default();
-    let mut costs = FxHashMap::<ClassId, Cost>::with_capacity_and_hasher(
-        egraph.classes().len(),
-        Default::default(),
-    );
-
-    for class in egraph.classes().values() {
-        for node in &class.nodes {
-            if egraph[node].is_leaf() {
-                analysis_pending.insert(node.clone());
-            }
-        }
-    }
-
-    let mut relax_updates = 0usize;
-
-    while let Some(node_id) = analysis_pending.pop() {
-        let class_id = n2c(&node_id);
-        let prev_cost = costs.get(class_id).copied().unwrap_or(INFINITY);
-
-        let cost = eval_node_cost_from_costs(egraph, &node_id, cost_type, &costs);
-
-        if cost < prev_cost {
-            costs.insert(class_id.clone(), cost);
-            relax_updates += 1;
-
-            if relax_updates >= max_relax_updates {
-                break;
-            }
-
-            analysis_pending.extend(parents[class_id].iter().cloned());
-        }
-    }
-
-    costs
-}
-
-fn build_candidate_order<R: Rng + ?Sized>(
-    egraph: &EGraph,
-    cid: &ClassId,
-    cost_type: RelaxCostType,
-    costs: &FxHashMap<ClassId, Cost>,
-    mutation_prob: f64,
-    rng: &mut R,
-    forced_choice: Option<&NodeId>,
-) -> Vec<NodeId> {
-    const EPS: f64 = 1e-12;
-
-    let class = match egraph.classes().get(cid) {
-        Some(c) => c,
-        None => return Vec::new(),
-    };
-
-    let mut scored: Vec<(NodeId, f64)> = Vec::new();
-
-    if let Some(nid) = forced_choice {
-        let c = eval_node_cost_from_costs(egraph, nid, cost_type, costs);
-        if c != INFINITY {
-            scored.push((nid.clone(), c.into_inner()));
-        }
-    } else {
-        for nid in &class.nodes {
-            let c = eval_node_cost_from_costs(egraph, nid, cost_type, costs);
-            if c != INFINITY {
-                scored.push((nid.clone(), c.into_inner()));
-            }
-        }
-    }
-
-    if scored.is_empty() {
-        return Vec::new();
-    }
-
-    scored.sort_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
-
-    let mut ordered = Vec::<NodeId>::new();
-    let mut i = 0usize;
-
-    while i < scored.len() {
-        let mut j = i + 1;
-        while j < scored.len() && (scored[j].1 - scored[i].1).abs() <= EPS {
-            j += 1;
-        }
-
-        let mut group: Vec<NodeId> = scored[i..j].iter().map(|(nid, _)| nid.clone()).collect();
-
-        if group.len() > 1 && rng.gen::<f64>() < mutation_prob {
-            group.shuffle(rng);
-        }
-
-        ordered.extend(group);
-        i = j;
-    }
-
-    ordered
-}
-
-fn try_build_acyclic_choice<R: Rng + ?Sized>(
-    egraph: &EGraph,
-    cid: &ClassId,
-    cost_type: RelaxCostType,
-    costs: &FxHashMap<ClassId, Cost>,
-    frozen_choices: &FxHashMap<ClassId, NodeId>,
-    mutation_prob: f64,
-    rng: &mut R,
-    result: &ExtractionResult,
-    visiting: &FxHashSet<ClassId>,
-) -> Option<ExtractionResult> {
-    if result.choices.contains_key(cid) {
-        return Some(result.clone());
-    }
-
-    if visiting.contains(cid) {
-        return None;
-    }
-
-    let mut visiting2 = visiting.clone();
-    visiting2.insert(cid.clone());
-
-    let forced_choice = frozen_choices.get(cid);
-    let candidate_order = build_candidate_order(
-        egraph,
-        cid,
-        cost_type,
-        costs,
-        mutation_prob,
-        rng,
-        forced_choice,
-    );
-
-    if candidate_order.is_empty() {
-        return None;
-    }
-
-    for node_id in candidate_order {
-        let node = &egraph[&node_id];
-        let mut cur_result = result.clone();
-        let mut ok = true;
-
-        for child_nid in &node.children {
-            let child_cid = egraph.nid_to_cid(child_nid).clone();
-            match try_build_acyclic_choice(
-                egraph,
-                &child_cid,
-                cost_type,
-                costs,
-                frozen_choices,
+            println!(
+                "[inc][{}] collect={} prepare={} relax={} rebuild={} total={} | reachable={} mutable={} destroy={} affected={} preferred={} parent_sets={} costs={} mut_prob={:.3}",
+                cost_name,
+                fmt_dur_ms(collect_time),
+                fmt_dur_ms(prepare_time),
+                fmt_dur_ms(relax_time),
+                fmt_dur_ms(rebuild_time),
+                fmt_dur_ms(total_time),
+                reachable_classes.len(),
+                mutable_classes.len(),
+                destroy_seeds.len(),
+                affected_classes.len(),
+                preferred_choices.len(),
+                selected_parent_classes.len(),
+                costs.len(),
                 mutation_prob,
-                rng,
-                &cur_result,
-                &visiting2,
-            ) {
-                Some(next_result) => cur_result = next_result,
-                None => {
-                    ok = false;
-                    break;
-                }
-            }
+            );
         }
 
-        if ok {
-            cur_result.choose(cid.clone(), node_id.clone());
-            return Some(cur_result);
+        match rebuilt {
+            Some(res) => res,
+            None => prev.clone(),
         }
     }
-
-    None
 }
 
-fn extract_acyclic_from_roots<R: Rng + ?Sized>(
-    egraph: &EGraph,
-    roots: &[ClassId],
-    cost_type: RelaxCostType,
-    costs: &FxHashMap<ClassId, Cost>,
-    frozen_choices: &FxHashMap<ClassId, NodeId>,
-    mutation_prob: f64,
-    rng: &mut R,
-) -> ExtractionResult {
-    let mut result = ExtractionResult::default();
-
-    let root_list: Vec<ClassId> = if roots.is_empty() {
-        egraph.classes().values().map(|c| c.id.clone()).collect()
-    } else {
-        roots.to_vec()
-    };
-
-    for root in root_list {
-        if let Some(next_result) = try_build_acyclic_choice(
-            egraph,
-            &root,
-            cost_type,
-            costs,
-            frozen_choices,
-            mutation_prob,
-            rng,
-            &result,
-            &FxHashSet::default(),
-        ) {
-            result = next_result;
-        }
-    }
-
-    result
-}
-
-fn collect_reachable_choice_map(
-    egraph: &EGraph,
-    roots: &[ClassId],
-    result: &ExtractionResult,
-) -> FxHashMap<ClassId, NodeId> {
-    let mut reachable_choices = FxHashMap::<ClassId, NodeId>::default();
-    let mut visited = FxHashSet::<ClassId>::default();
-    let mut stack: Vec<ClassId> = roots.to_vec();
-
-    while let Some(cid) = stack.pop() {
-        if !visited.insert(cid.clone()) {
-            continue;
-        }
-
-        if let Some(nid) = result.choices.get(&cid) {
-            reachable_choices.insert(cid.clone(), nid.clone());
-
-            let node = &egraph[nid];
-            for child_nid in &node.children {
-                stack.push(egraph.nid_to_cid(child_nid).clone());
-            }
-        }
-    }
-
-    reachable_choices
-}
+// ============================================================
+// 8. Misc helpers
+// ============================================================
 
 pub fn run_random_based_extraction(
     extractor: Arc<dyn Extractor + Send + Sync>,
@@ -1766,8 +1884,7 @@ fn update_json_buffers_in_result(result: &mut ExtractionResult, egraph: &EGraph)
     }
 }
 
-/// 清理当前目录下的无用 tmp_{...}.v 临时文件
-/// 注意：该操作会扫描当前进程工作目录。
+// (Translated) comment omitted
 fn clean_tmp_verilog(keep: &str) -> std::io::Result<()> {
     for entry in std::fs::read_dir(".")? {
         let entry = entry?;
@@ -1780,11 +1897,35 @@ fn clean_tmp_verilog(keep: &str) -> std::io::Result<()> {
     Ok(())
 }
 
-fn fmt_dur_ms(d: std::time::Duration) -> String {
+fn fmt_dur_ms(d: Duration) -> String {
     format!("{:>8.3}ms", d.as_secs_f64() * 1000.0)
 }
 
-/// 支持 O(1) 预期的去重队列结构 (Unique Queue)
+const GEN_PROFILE: bool = false;
+
+#[inline]
+fn gen_profile_enabled() -> bool {
+    GEN_PROFILE
+}
+
+#[inline]
+fn extract_watchdog_enabled() -> bool {
+    GEN_PROFILE
+}
+
+fn rollback_choices_from_trail(
+    result: &mut ExtractionResult,
+    trail: &mut Vec<ClassId>,
+    checkpoint: usize,
+) {
+    while trail.len() > checkpoint {
+        if let Some(cid) = trail.pop() {
+            result.choices.remove(&cid);
+        }
+    }
+}
+
+// (Translated) comment omitted
 #[derive(Clone)]
 #[cfg_attr(feature = "serde-1", derive(Serialize, Deserialize))]
 pub(crate) struct UniqueQueue<T>
@@ -1838,6 +1979,20 @@ where
     pub fn is_empty(&self) -> bool {
         self.queue.is_empty()
     }
+}
+
+// ============================================================
+// 9. Seed / RNG utilities
+// ============================================================
+
+fn get_or_init_pool() -> &'static ThreadPool {
+    CUSTOM_RAYON_POOL.get_or_init(|| {
+        ThreadPoolBuilder::new()
+            .num_threads(64)
+            .stack_size(10 * 1024 * 1024)
+            .build()
+            .expect("Failed to build global custom thread pool")
+    })
 }
 
 thread_local! {

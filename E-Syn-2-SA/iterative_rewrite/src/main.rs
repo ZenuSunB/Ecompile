@@ -33,196 +33,209 @@ use jemallocator::Jemalloc;
 
 static GLOBAL: Jemalloc = Jemalloc;
 #[derive(Parser, Debug)]
-#[command(author, version, about = "迭代式 E-Graph 重写-提取工具", long_about = None)]
+#[command(author, version, about = "Iterative E-Graph Rewrite-Extraction Tool", long_about = None)]
 struct Args {
-    /// 输入 EQN 文件路径  
+    /// Input EQN file path
     #[arg(short, long)]
     input: PathBuf,
 
-    /// 工作目录  
+    /// Working directory
     #[arg(short, long)]
     work_dir: PathBuf,
 
-    /// 外层迭代次数（重写-提取循环次数）  
+    /// Number of outer iterations (rewrite-extraction cycles)
     #[arg(long, default_value = "10")]
     outer_iterations: usize,
 
-    /// 每轮内部饱和迭代次数  
+    /// Number of internal saturation iterations per round
     #[arg(long, default_value = "10")]
     saturate_times: usize,
 
-    /// 节点数量限制  
+    /// Node count limit
     #[arg(long, default_value = "5000000")]
     node_limit: usize,
 
-    /// 节点数量限制  
+    /// Node count limit ratio
     #[arg(long, default_value = "10")]
     node_limit_ratio: usize,
 
-    /// 时间限制（秒）  
+    /// Time limit (seconds)
     #[arg(long, default_value = "600000")]
     time_limit: u64,
 
-    /// 优化模式：node_depth_cost 或 node_sum_cost  
+    /// Optimization mode: node_depth_cost or node_sum_cost
     #[arg(long, default_value = "node_depth_cost")]
     rewrite_mode: String,
 
-    /// 提取算法名称  
+    /// Extraction algorithm name
     #[arg(long, default_value = "random-sim-ann-based-faster-bottom-up-fast-par")]
     extract_mode: String,
 
-    /// 模拟退火并行数量  
+    /// Simulated annealing parallelism number
     #[arg(long, default_value = "24")]
     parallel_ann_num: usize,
 
-    /// 模拟退火迭代次数  
+    /// Simulated annealing iterations
     #[arg(long, default_value = "6")]
     ann_iterations: usize,
 
-    /// 模拟退火初始温度比例  
+    /// Simulated annealing initial temperature ratio
     #[arg(long, default_value = "0.9")]
     temperature_ratio: f64,
 
-    /// 变异系数
+    /// Mutation coefficient
     #[arg(long, default_value = "0.5")]
     mutation_prob: f64,
 
-    /// 模拟退火estimate delay全权重
+    /// Simulated annealing estimate delay full weight
     #[arg(long, default_value = "1")]
     delay_weight: f64,
 
-    /// 是否使用子图模式  
+    /// Whether to use subgraph mode
     #[arg(long, action = clap::ArgAction::Set)]
     use_subgraph: bool,
 
-    /// 子图数量（弃用）  
+    /// Number of subgraphs (deprecated)
     #[arg(long, default_value = "2")]
     num_subgraphs: usize,
 
-    /// 子图合并优化努力  0:  仅进行合并
-    ///                  1: 进行buffer/upsize/dnsize优化
+    /// Subgraph merge optimization efforts  0:  Only merge
+    ///                  1: Perform buffer/upsize/dnsize optimization
     #[arg(long, default_value = "1")]
     merge_opt_efforts: usize,
 
-    /// 子图切分参数W   
+    /// Subgraph partitioning parameter W   
     #[arg(long, default_value = "5")]
     subgraph_w: usize,
 
-    /// 子图切分参数D
+    /// Subgraph partitioning parameter D
     #[arg(long, default_value = "4")]
     subgraph_d: usize,
 
-    /// 子图切分参数M
+    /// Subgraph partitioning parameter M
     #[arg(long, default_value = "0")]
     subgraph_m: usize,
 
-    /// 子图切分参数F
+    /// Subgraph partitioning parameter F
     #[arg(long, default_value = "3")]
     subgraph_f: usize,
 
-    /// 子图切分参数is_use_departure
+    /// Subgraph partitioning parameter is_use_departure
     #[arg(long, action = clap::ArgAction::Set)]
     subgraph_is_use_departure: bool,
 
-    /// 子图模式，0：global_critical_path, 1：local_slow_window
-    /// 默认使用 global_critical_path
+    /// Subgraph mode, 0: global_critical_path, 1: local_slow_window
+    /// Default uses global_critical_path
     #[arg(long, default_value = "0")]
     subgraph_mode: usize,
 
     #[arg(long, default_value = "0.5")]
     subgraph_mode_shift_ratio: f64,
 
-    /// 最后一次是否启用全局优化
+    /// Whether to enable global optimization for the last time
     #[arg(long, action = clap::ArgAction::Set)]
     last_global_opt: bool,
 
-    /// 模式字符串
-    #[arg(long, default_value = "1f;10sc;9sw")]
+    /// Mode string
+    #[arg(long, default_value = "100f")]
     mode_str: String,
 
-    /// 是否开启语义等价检查
+    /// Whether to enable semantic equivalence check
     #[arg(long, action = clap::ArgAction::Set)]
     is_semantic_eq_check: bool,
 
-    /// 启用性能分析和指标收集  
+    /// Enable performance analysis and metrics collection  
     #[arg(long)]
     profile: bool,
 
     #[arg(long, default_value = "structural_hash")]
     topo_method: String,
 
-    // 输入的参考 EQN 文件路径
+    // Input reference EQN file path
     #[arg(long, default_value = "")]
     ref_eqn: PathBuf,
 
     #[arg(long)]
     temp_flag: bool,
 
-    // 是否使用baseline iterative rewrite
+    // Whether to use baseline iterative rewrite
     #[arg(long)]
     baseline: bool,
 
-    // 近似综合参数, poconfig文件路径
+    // Approximate synthesis parameter, poconfig file path
     #[arg(long, default_value = "")]
     poconfig: String,
 
-    // 近似综合参数, 错误模式：ham 或 error
+    // Random seed
+    #[arg(long, default_value = "3407")]
+    random_seed: u64,
+
+    // Approximate synthesis parameter, error mode: ham or error
     #[arg(long, default_value = "40")]
     error_mode: String,
 
-    // 近似综合参数, 最大汉明距离
+    // Approximate synthesis parameter, maximum Hamming distance
     #[arg(long, default_value = "40")]
     max_ham_dist: usize,
 
-    // 近似综合参数, 最大误差距离
+    // Approximate synthesis parameter, maximum error distance
     #[arg(long, default_value = "40")]
     max_error_dist: String,
 
-    // 近似综合参数, 每轮至少applyAndverifly的LAC数量
+    // Approximate synthesis parameter, minimum LAC count for applyAndVerify per round
     #[arg(long, default_value = "100")]
     n_topk: usize,
 
-    // 近似综合参数, 每轮至少accept的LAC数量
+    // Approximate synthesis parameter, minimum LAC count for accept per round
     #[arg(long, default_value = "1")]
     min_acc: usize,
 
-    // 计算Raw LAC时的仿真向量数量
+    // Simulation vector count for computing Raw LAC
     #[arg(long, default_value = "0")]
     n_patterns: usize,
 
-    // LAC模式：0: const-lac; 1: sasimi-lac; 2: const-lac first then sasimi-lac
+    // LAC mode: 0: const-lac; 1: sasimi-lac; 2: const-lac first then sasimi-lac
     #[arg(long, default_value = "0")]
     lac_mode: usize,
 
-    // 是否采用functionn reduce
+    // Whether to use function reduce
     #[arg(long, action = clap::ArgAction::Set)]
     is_function_reduce: bool,
 
-    // 计算Raw LAC时的工作线程数量，0表示不采用并行
+    // Number of worker threads for computing Raw LAC, 0 means no parallelism
     #[arg(long, default_value = "0")]
     n_works: usize,
 
-    // 计算SAT求解器线程数量 = 0 使用abc默认求解器 >=1 使用cryptominisat
+    // Number of SAT solver threads = 0 uses abc default solver >=1 uses cryptominisat
     #[arg(long, default_value = "0")]
     n_satsolver_works: usize,
+
+    // Number of ALS calculations after each rewrite round
+    #[arg(long, default_value = "1")]
+    n_alsround_perrewrite: usize,
+
+    // Error bound list 
+    #[arg(long, default_value = "1")]
+    error_bound_length: usize,
+
 }
 
-// 将原有逻辑提取到单独函数
+// Extract logic to separate function
 fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
     println!("========================================");
-    println!("启动迭代式重写-提取流程");
+    println!("Starting Iterative Rewrite-Extraction Process");
     println!("========================================");
-    println!("输入文件: {:?}", args.input);
-    println!("工作目录: {:?}", args.work_dir);
-    println!("外层迭代次数: {}", args.outer_iterations);
-    println!("优化模式: {}", args.rewrite_mode);
-    println!("提取算法: {}", args.extract_mode);
+    println!("Input file: {:?}", args.input);
+    println!("Working directory: {:?}", args.work_dir);
+    println!("Outer iterations: {}", args.outer_iterations);
+    println!("Optimization mode: {}", args.rewrite_mode);
+    println!("Extraction algorithm: {}", args.extract_mode);
     println!("========================================");
 
     // 创建工作目录
     std::fs::create_dir_all(&args.work_dir)?;
-    // 打印完整的配置信息
-    println!("完整配置: {:#?}", args);
+    // Print complete configuration
+    println!("Complete configuration: {:#?}", args);
     // 构建配置
     let mut config = IterativeRewriteConfig {
         input_eqn: args.input,
@@ -255,8 +268,7 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
             "depth_width" => TopologyDistanceMethod::DepthWidth,
             _ => {
                 warn!(
-                    "未知的拓扑距离方法: {}，使用默认的 simple_node_count",
-                    args.topo_method
+                    "Unknown topology distance method."
                 );
                 TopologyDistanceMethod::SimpleNodeCount
             }
@@ -271,6 +283,7 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         current_mode: 0,
         poconfig: args.poconfig,
         error_mode: args.error_mode,
+        random_seed: args.random_seed,
         max_ham_dist: args.max_ham_dist,
         max_error_dist: args.max_error_dist,
         prefix_apx_serial: Vec::new(),
@@ -284,36 +297,18 @@ fn run_iterative_rewrite_logic(args: Args) -> Result<()> {
         n_satsolver_works: args.n_satsolver_works,
         nTopk: args.n_topk,
         minAcc: args.min_acc,
+        n_alsround_perrewrite: args.n_alsround_perrewrite,
+        error_bound_length: args.error_bound_length,
     };
 
-    // 运行迭代重写
-    println!("开始执行迭代重写流程...");
+    // Run iterative rewrite
+    println!("Starting iterative rewrite process...");
 
-    if args.profile {
-        run_iterative_rewrite_profile(
-            config,
-            match args.topo_method.as_str() {
-                "simple_node_count" => TopologyDistanceMethod::SimpleNodeCount,
-                "structural_hash" => TopologyDistanceMethod::StructuralHash,
-                "depth_width" => TopologyDistanceMethod::DepthWidth,
-                _ => {
-                    warn!(
-                        "未知的拓扑距离方法: {}，使用默认的 simple_node_count",
-                        args.topo_method
-                    );
-                    TopologyDistanceMethod::SimpleNodeCount
-                }
-            },
-        );
-    } else if args.baseline {
-        run_iterative_rewrite_baseline(config);
-    } else {
-        // run_iterative_rewrite(config);
-        run_iterative_rewrite_modestrV3(config);
-    }
+
+    run_iterative_rewrite_modestrV3(config);
 
     println!("========================================");
-    println!("✅ 迭代式重写-提取流程完成");
+    println!("✅ Iterative Rewrite-Extraction Process Completed");
     println!("========================================");
     Ok(())
 }
@@ -326,23 +321,23 @@ fn main() -> Result<()> {
 
     let args = Args::parse();
 
-    // 2. 验证输入
+    // 2. Validate input
     if !args.input.exists() {
-        anyhow::bail!("输入文件不存在: {:?}", args.input);
+        anyhow::bail!("Input file does not exist: {:?}", args.input);
     }
 
-    // 3. 防止 Stack Overflow
+    // 3. Prevent Stack Overflow
     let builder = thread::Builder::new()
         .name("worker-thread".into())
         .stack_size(128 * 1024 * 1024); // 128MB
 
     let handle = builder.spawn(move || -> Result<()> { run_iterative_rewrite_logic(args) })?;
 
-    // 4. 处理线程 Panic
+    // 4. Handle thread panic
     match handle.join() {
         Ok(result) => result,
         Err(e) => {
-            // 捕获panic信息并打印
+            // Capture panic information and print
             if let Some(panic_msg) = e.downcast_ref::<&str>() {
                 println!("Thread panicked: {}", panic_msg);
             } else if let Some(panic_msg) = e.downcast_ref::<String>() {

@@ -1,21 +1,30 @@
 #!/bin/bash
-# -------------------------------------- 库设置 ----------------------------------------
-source /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/run/utils/utils.sh
+# -------------------------------------- Project Root Directory Settings ----------------------------------------
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
+export PROJECT_ROOT
+
+# -------------------------------------- External Tool Path Settings ----------------------------------------
+export ALS_ROOT="${ALS_ROOT:-${PROJECT_ROOT}/baseline}"
+CALC_ERROR_METRICS="${ALS_ROOT}/VECBEE/SASIMI-VECBEE/calc_error_metrics"
+
+# -------------------------------------- Library Settings ----------------------------------------
+source "$PROJECT_ROOT/run/utils/utils.sh"
 readonly LIB_VERSION="rvt" # "rvt" or "fvt"
 readonly TARGET_LIB="asap7_${LIB_VERSION}"
-readonly LIB_FILE="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl"
-readonly CACHE_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/cache/${TARGET_LIB}"
-readonly POCONFIG_DIR="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/poconfig/"
+readonly LIB_FILE="$PROJECT_ROOT/abc/asap7_clean.scl"
+readonly CACHE_DIR="$PROJECT_ROOT/tmp/iterative_rewrite/cache/${TARGET_LIB}"
+readonly POCONFIG_DIR="$PROJECT_ROOT/poconfig/"
 POST_OPT="compress2rs; compress2rs;"
 if [ "${LIB_VERSION}" == "rvt" ]; then
-  cp -r /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/pdk/asap7sc7p5t_RVT_TT_nldm.scl ${LIB_FILE}
+  cp -r "$PROJECT_ROOT/pdk/asap7sc7p5t_RVT_TT_nldm.scl" ${LIB_FILE}
 else
-  cp -r /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/pdk/asap7sc7p5t_ALL_TT_nldm.scl ${LIB_FILE}
+  cp -r "$PROJECT_ROOT/pdk/asap7sc7p5t_ALL_TT_nldm.scl" ${LIB_FILE}
 fi
 
-# -------------------------------------- 工作区、数据和测试算法设置 ----------------------------------------
-work_dir="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/iterative_rewrite/works_temp"
-DATAFOLD="converted_circuit_strash"
+# -------------------------------------- Workspace, Data and Test Algorithm Settings ----------------------------------------
+work_dir="$PROJECT_ROOT/tmp/iterative_rewrite/works_temp"
+DATAFOLD="test_benchmark"
 cache_mode="2" # 0: 不使用 1：使用 2：原始eqn
 target_dir="EPFL" # benchmark选择 
 target_eqn="adder.eqn"
@@ -36,48 +45,51 @@ fi
 mkdir -p ${work_dir}
 rm -rf ${work_dir}/*
 
-# -------------------------------------- 算法参数设置 ----------------------------------------
-# 提取模式和提取器
+# -------------------------------------- Algorithm Parameter Settings ----------------------------------------
+# Extraction mode and extractor
 mode_str="100f"
 echo "Mode String: ${mode_str}"
 mode="delay"
 EXTRACTIONS=("fastest-greedy-delay" "fastest-greedy-slewdelay" "faster-bottom-up" "random-sim-ann-based-faster-bottom-up-fast-par")
 extraction_mode=${EXTRACTIONS[0]}
-# 迭代次数
+# Number of iterations
 iterations=20
-# 子图划分参数
+# Subgraph partitioning parameters
 subgraph_w=2
 subgraph_d=5
 subgraph_m=100000
 subgraph_is_use_departure="false"
 subgraph_f=300
 subgraph_mode_shift_ratio=0.5
-# 改写参数
+# Rewrite parameters
 saturate_times=120
-node_limit_ratio=20
+node_limit_ratio=10
 is_use_subgraph="false"
 last_global_opt="false"
 merge_opt_efforts=2
-is_semantic_eq_check="true"
-# 模拟退火参数
-parallel_ann_num=16
-ann_iterations=4
+is_semantic_eq_check="false"
+# Simulated annealing parameters
+parallel_ann_num=8
+ann_iterations=6
 delay_weight=0.1
-# 近似综合参数
+# Approximate synthesis parameters
 n_topk=100
-min_acc=5
-max_ham_dist=1
+min_acc=0
+max_ham_dist=0
 max_error_dist="7600"
 error_mode="error" # "ham" or "error"
 lac_mode=0 # 0: const-lac; 1: sasimi-lac; 2: const-lac first then sasimi-lac
 is_function_reduce="false"
-n_works=2
-n_patterns=8196
+n_works=1
+n_patterns=1025
 n_satsolver_works=1
+random_seed=1413144141
+n_alsround_perrewrite=10000
+error_bound_length=1
 
 if [ "${mode}" == "delay" ]; then
     command="read_scl ${LIB_FILE}; \
-            read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/${DATAFOLD}/${target}; \
+            read_eqn $PROJECT_ROOT/${DATAFOLD}/${target}; \
             &get -n; \
             &st; \
             &if -K 6 -g -C 8; &st \
@@ -91,7 +103,7 @@ if [ "${mode}" == "delay" ]; then
     rewrite_mode="node_depth_cost"
 else
     command="read_scl ${LIB_FILE}; \
-            read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/${DATAFOLD}/${target}; \
+            read_eqn $PROJECT_ROOT/${DATAFOLD}/${target}; \
             st; \
             if -K 6 -g -C 8; st; \
             compress2rs; \
@@ -115,14 +127,14 @@ if [ -f ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.v ] && [ -f ${CACHE_DIR}/$
     cp ${CACHE_DIR}/${target_dir}_${target_eqn%.eqn}.eqn ${work_dir}/ori.eqn
 elif [ "$cache_mode" == "2" ]; then
     # abc -c "read_scl ${LIB_FILE}; \
-    #         read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/${DATAFOLD}/${target}; \
+    #         read_eqn $PROJECT_ROOT/${DATAFOLD}/${target}; \
     #         &get -n; \
     #         &st; &nf; &put; \
     #         cleanup_mapped -v; \
     #         short_names -p ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.poconfig -o ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.after_shortnames.poconfig; \
     #         write ${work_dir}/best.v; st; write_eqn ${work_dir}/ori.eqn; write_eqn ${work_dir}/best.eqn; print_stats;"
     abc -c "read_scl ${LIB_FILE}; \
-            read_eqn /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/${DATAFOLD}/${target}; \
+            read_eqn $PROJECT_ROOT/${DATAFOLD}/${target}; \
             cleanup -v; \
             short_names -p ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.poconfig -o ${POCONFIG_DIR}/${target_dir}/${target_eqn%.eqn}.after_shortnames.poconfig; \
             write_eqn ${work_dir}/ori.eqn; write_eqn ${work_dir}/best.eqn; print_stats; map -a; write ${work_dir}/best.v;"
@@ -162,11 +174,13 @@ common_args="--input ${work_dir}/ori.eqn  \
             --n-patterns $n_patterns \
             --is-function-reduce $is_function_reduce \
             --n-topk $n_topk \
-            --min-acc $min_acc"
-
+            --min-acc $min_acc \
+            --random-seed $random_seed \
+            --n-alsround-perrewrite ${n_alsround_perrewrite} \
+            --error-bound-length ${error_bound_length}"
 # E-morphic
 if [ ${is_baseline} -eq 2 ]; then
-/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
+$PROJECT_ROOT/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
         --input ${work_dir}/ori.eqn  \
         --work-dir ${work_dir} \
         --ref-eqn ${work_dir}/ref.eqn \
@@ -181,12 +195,12 @@ fi
 # Ecompile_baseline
 if [ ${is_baseline} -eq 1 ]; then
     if [ "${is_if_baseline}" == "true" ]; then
-            /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
+            $PROJECT_ROOT/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
             $common_args \
             --baseline \
             --temp-flag
         else
-            /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
+            $PROJECT_ROOT/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
             $common_args \
             --baseline
     fi
@@ -194,7 +208,7 @@ fi
 
 # Ecompile
 if [ ${is_baseline} -eq 0 ]; then
-    /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
+    $PROJECT_ROOT/E-Syn-2-SA/iterative_rewrite/target/release/iterative-rewrite \
         $common_args \
         --parallel-ann-num $parallel_ann_num \
         --ann-iterations $ann_iterations \
@@ -208,10 +222,10 @@ abc -c "read_eqn ${work_dir}/best.eqn; strash; ps; ${POST_OPT} strash; ps; write
 # ALL_RESULTS_CSV="/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/tmp/batch_synthesis_${LIB_VERSION}_dc_ultra/synthesis_results.csv"
 # print_synthesis_report "${target_dir}" "${target_eqn}" "${mode}" "${ALL_RESULTS_CSV}"
 
-run_post_optimization_and_eval_with_dc \
+run_post_optimization_and_eval_with_abc \
     "${work_dir}" \
     "${LIB_FILE}" \
-    "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/script/from_sog/dc_resyn_iccad.tcl" \
+    "$PROJECT_ROOT/script/from_sog/dc_resyn_iccad.tcl" \
     "dc_data1" \
     "best.eqn"
 
@@ -237,4 +251,4 @@ run_hd_ed_search_and_sim \
   "${max_error_dist}" \
   100000 \
   als_min_container \
-  /data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics
+  "$CALC_ERROR_METRICS"

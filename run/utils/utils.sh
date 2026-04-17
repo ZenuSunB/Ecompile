@@ -110,7 +110,7 @@ find_max_hd() {
 
         # 检查是否存在 HD > mid
         run_with_timeout "$timeout_sec" \
-            abc -c "hamming_distance_check -e ${mid} -o ${temp_pat} -d ${miter} ${ori} ${approx}" \
+            ${ABC_PATH} -c "hamming_distance_check -e ${mid} -o ${temp_pat} -d ${miter} ${ori} ${approx}" \
             > "$temp_log" 2>&1
         local rc=$?
 
@@ -183,7 +183,7 @@ find_max_ed() {
             cmd="error_distance_check -e ${mid} -o ${temp_pat} -d ${miter} ${ori} ${approx}"
         fi
 
-        run_with_timeout "$timeout_sec" abc -c "$cmd" > "$temp_log" 2>&1
+        run_with_timeout "$timeout_sec" ${ABC_PATH} -c "$cmd" > "$temp_log" 2>&1
         local rc=$?
 
         if [[ $rc -eq 124 ]]; then
@@ -228,7 +228,7 @@ run_hd_ed_search_and_sim() {
 
   local vecbee_samples="${6:-100000}"
   local docker_container="${7:-als_min_container}"
-  local calc_bin="${8:-/data1/home/sunbin/workspace/E-Graph-Syn/ALS/VECBEE/SASIMI-VECBEE/calc_error_metrics}"
+  local calc_bin="${8:-${ALS_ROOT:-/data1/home/sunbin/workspace/E-Graph-Syn/ALS}/VECBEE/SASIMI-VECBEE/calc_error_metrics}"
 
   local timeout_sec=60
 
@@ -260,7 +260,7 @@ run_hd_ed_search_and_sim() {
   elif [[ "$ori_ext" == "blif" ]]; then
     ori_blif="$ori_in"
     ori_eqn="${outdir}/ori_for_search.eqn"
-    run_with_timeout "$timeout_sec" abc -c "read_blif ${ori_blif}; write_eqn ${ori_eqn}" > /dev/null
+    run_with_timeout "$timeout_sec" ${ABC_PATH} -c "read_blif ${ori_blif}; write_eqn ${ori_eqn}" > /dev/null
     local rc=$?
     [[ $rc -eq 124 ]] && echo "[run_hd_ed_search_and_sim] Timeout converting ori blif->eqn" >&2 && return 124
     [[ $rc -ne 0 ]] && return 3
@@ -274,7 +274,7 @@ run_hd_ed_search_and_sim() {
   elif [[ "$als_ext" == "blif" ]]; then
     als_blif="$als_in"
     als_eqn="${outdir}/als_for_search.eqn"
-    run_with_timeout "$timeout_sec" abc -c "read_blif ${als_blif}; write_eqn ${als_eqn}" > /dev/null
+    run_with_timeout "$timeout_sec" ${ABC_PATH} -c "read_blif ${als_blif}; write_eqn ${als_eqn}" > /dev/null
     local rc=$?
     [[ $rc -eq 124 ]] && echo "[run_hd_ed_search_and_sim] Timeout converting als blif->eqn" >&2 && return 124
     [[ $rc -ne 0 ]] && return 3
@@ -286,14 +286,14 @@ run_hd_ed_search_and_sim() {
   # ---- ensure BLIF for simulation ----
   if [[ -z "$ori_blif" ]]; then
     ori_blif="${outdir}/ori.blif"
-    run_with_timeout "$timeout_sec" abc -c "read_eqn ${ori_eqn}; write_blif ${ori_blif}" > /dev/null
+    run_with_timeout "$timeout_sec" ${ABC_PATH} -c "read_eqn ${ori_eqn}; write_blif ${ori_blif}" > /dev/null
     local rc=$?
     [[ $rc -eq 124 ]] && echo "[run_hd_ed_search_and_sim] Timeout converting ori eqn->blif" >&2 && return 124
     [[ $rc -ne 0 ]] && return 3
   fi
   if [[ -z "$als_blif" ]]; then
     als_blif="${outdir}/als.blif"
-    run_with_timeout "$timeout_sec" abc -c "read_eqn ${als_eqn}; write_blif ${als_blif}" > /dev/null
+    run_with_timeout "$timeout_sec" ${ABC_PATH} -c "read_eqn ${als_eqn}; write_blif ${als_blif}" > /dev/null
     local rc=$?
     [[ $rc -eq 124 ]] && echo "[run_hd_ed_search_and_sim] Timeout converting als eqn->blif" >&2 && return 124
     [[ $rc -ne 0 ]] && return 3
@@ -309,7 +309,7 @@ run_hd_ed_search_and_sim() {
 
   # ---- 1) PO count upper bound for HD ----
   local po_count
-  po_count=$(run_with_timeout "$timeout_sec" abc -c "read_eqn ${ori_eqn}; print_stats" | grep "i/o =" | awk '{print $5}')
+  po_count=$(run_with_timeout "$timeout_sec" ${ABC_PATH} -c "read_eqn ${ori_eqn}; print_stats" | grep "i/o =" | awk '{print $5}')
   local rc=$?
   [[ $rc -eq 124 ]] && echo "[run_hd_ed_search_and_sim] Timeout when reading PO count" >&2 && return 124
   [[ -z "$po_count" ]] && po_count=256
@@ -359,22 +359,31 @@ run_hd_ed_search_and_sim() {
     echo "Running VECBEE simulation with merged HD+ED worst-case patterns..."
     echo "Merged pattern file: ${merged_pat}"
 
+    # if [[ $use_config -eq 1 ]]; then
+    #   run_with_timeout "$timeout_sec" docker exec "${docker_container}" bash -c "\"${calc_bin}\" \
+    #     \"${ori_blif}\" \
+    #     \"${als_blif}\" \
+    #     \"${vecbee_samples}\" \
+    #     -pat \"${merged_pat}\" \
+    #     \"${po_config}\""
+    #   local rc=$?
+    # else
+    #   run_with_timeout "$timeout_sec" docker exec "${docker_container}" bash -c "\"${calc_bin}\" \
+    #     \"${ori_blif}\" \
+    #     \"${als_blif}\" \
+    #     \"${vecbee_samples}\" \
+    #     -pat \"${merged_pat}\""
+    #   local rc=$?
+    # fi
+
     if [[ $use_config -eq 1 ]]; then
-      run_with_timeout "$timeout_sec" docker exec "${docker_container}" bash -c "\"${calc_bin}\" \
-        \"${ori_blif}\" \
-        \"${als_blif}\" \
-        \"${vecbee_samples}\" \
-        -pat \"${merged_pat}\" \
-        \"${po_config}\""
+      run_with_timeout "$timeout_sec" "${calc_bin}" "${ori_blif}" "${als_blif}" "${vecbee_samples}" -pat "${merged_pat}" "${po_config}"
       local rc=$?
     else
-      run_with_timeout "$timeout_sec" docker exec "${docker_container}" bash -c "\"${calc_bin}\" \
-        \"${ori_blif}\" \
-        \"${als_blif}\" \
-        \"${vecbee_samples}\" \
-        -pat \"${merged_pat}\""
+      run_with_timeout "$timeout_sec" "${calc_bin}" "${ori_blif}" "${als_blif}" "${vecbee_samples}" -pat "${merged_pat}"
       local rc=$?
     fi
+
 
     [[ $rc -eq 124 ]] && echo "[run_hd_ed_search_and_sim] Timeout during VECBEE simulation" >&2 && return 124
     [[ $rc -ne 0 ]] && return "$rc"
@@ -406,7 +415,7 @@ run_post_optimization_and_eval_with_dc() {
     mkdir -p "${dc_work_dir}"
 
     # eqn -> blif
-    abc -c "
+    ${ABC_PATH} -c "
         read_eqn ${work_dir}/${als_eqn_file_name};
         strash;
         write_blif ${dc_input_blif};
@@ -492,71 +501,124 @@ run_post_optimization_and_eval_with_dc() {
     echo "DC log      : ${dc_log}"
 }
 
+
+# 返回综合网表的路径（接口与 run_post_optimization_and_eval_with_dc 保持一致）
 run_post_optimization_and_eval_with_abc() {
     local work_dir="$1"
     local lib_file="$2"
-    local als_eqn_file_name="$3"
+    local dc_tcl="$3"        # 仅为兼容旧接口；ABC版本不使用
+    local dc_container="$4"  # 仅为兼容旧接口；ABC版本不使用
+    local als_eqn_file_name="$5"
 
+    local dc_work_dir="${work_dir}/dc_post_opt"
+    local dc_output_v="${dc_work_dir}/../best.v"
+    local dc_log="${dc_work_dir}/dc.log"
+    local dc_qor_log="${dc_work_dir}/dc_qor.log"
 
-    local abc_work_dir="${work_dir}/abc_post_opt"
     local als_eqn="${work_dir}/${als_eqn_file_name}"
-    local final_log="${abc_work_dir}/als_final.log"
-    local best4cec_eqn="${work_dir}/best4cec.eqn"
+    local abc_script="${dc_work_dir}/run_abc_post_opt.script"
 
-    mkdir -p "${abc_work_dir}"
+    mkdir -p "${dc_work_dir}"
 
     if [ ! -f "${als_eqn}" ]; then
-        echo "[run_post_optimization_and_eval_with_abc] ERROR: input eqn not found: ${als_eqn}"
+        echo "ERROR: input eqn not found: ${als_eqn}"
         return 1
     fi
 
     if [ ! -f "${lib_file}" ]; then
-        echo "[run_post_optimization_and_eval_with_abc] ERROR: lib_file not found: ${lib_file}"
+        echo "ERROR: lib_file not found: ${lib_file}"
         return 1
     fi
 
-    abc -c "
-        read_scl ${lib_file};
-        read_eqn ${als_eqn};
-        strash;
-        ps;
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime; strash;
-        if -K 6 -g -C 8; strash; dch; map; topo; buffer; upsize; dnsize; stime;
-        st;
-        write_eqn ${best4cec_eqn};
-    " > "${final_log}" 2>&1
+    # 生成 ABC 脚本
+    {
+        echo "read_scl ${lib_file};"
+        echo "read_eqn ${als_eqn};"
+        echo "strash;"
+        echo "ps;"
+        echo "strash; dch; amap; stime;"
+        echo "write ${dc_output_v};"
+    } > "${abc_script}"
 
-    local abc_status=$?
-    if [ ${abc_status} -ne 0 ]; then
-        echo "[run_post_optimization_and_eval_with_abc] ERROR: ABC failed with status ${abc_status}"
-        echo "[run_post_optimization_and_eval_with_abc] See log: ${final_log}"
+    ${ABC_PATH} -f "${abc_script}" > "${dc_log}" 2>&1 || {
+        echo "ERROR: ABC failed. See log: ${dc_log}"
+        return 1
+    }
+
+    [ -f "${dc_output_v}" ] || {
+        echo "ERROR: ABC output not found: ${dc_output_v}"
+        return 1
+    }
+
+    # 提取最后一次 stime 输出
+    # 典型格式：
+    # WireLoad = "none"  Gates =    159 ( 81.8 %)   Cap =  0.2 ff (  1.5 %)   Area =        9.05 ( 81.8 %)   Delay =   148.82 ps  (  4.4 %)   Effort =     0.49   Cells =      154
+    local stime_line
+    stime_line=$(grep -E 'WireLoad = .*Area = .*Delay = .*Cells =' "${dc_log}" | tail -n 1)
+
+    if [[ -z "${stime_line}" ]]; then
+        echo "ERROR: failed to extract ABC stime summary from ${dc_log}"
         return 1
     fi
 
-    if [ ! -f "${best4cec_eqn}" ]; then
-        echo "[run_post_optimization_and_eval_with_abc] ERROR: failed to generate ${best4cec_eqn}"
-        echo "[run_post_optimization_and_eval_with_abc] See log: ${final_log}"
+    # 提取数值
+    local delay_raw area_raw cells_raw
+    delay_raw=$(echo "${stime_line}" | sed -nE 's/.*Delay = *([-+]?[0-9]*\.?[0-9]+).*/\1/p')
+    area_raw=$(echo "${stime_line}"  | sed -nE 's/.*Area = *([-+]?[0-9]*\.?[0-9]+).*/\1/p')
+    cells_raw=$(echo "${stime_line}" | sed -nE 's/.*Cells = *([0-9]+).*/\1/p')
+
+    if [[ -z "${delay_raw}" || -z "${area_raw}" || -z "${cells_raw}" ]]; then
+        echo "ERROR: failed to parse Delay/Area/Cells from ABC stime line."
+        echo "Raw stime line: ${stime_line}"
         return 1
     fi
 
-    echo "[run_post_optimization_and_eval_with_abc] SUCCESS"
-    echo "[run_post_optimization_and_eval_with_abc] Final eval log : ${final_log}"
-    echo "[run_post_optimization_and_eval_with_abc] best4cec eqn   : ${best4cec_eqn}"
+    # 格式化成“伪 DC QoR”
+    local wns tns area_fmt cell_count_fmt combined_metric
+    wns=$(awk -v x="${delay_raw}" 'BEGIN { printf "%.2f", x }')
+    tns="${wns}"
+    area_fmt=$(awk -v x="${area_raw}" 'BEGIN { printf "%.6f", x }')
+    cell_count_fmt=$(awk -v x="${cells_raw}" 'BEGIN { printf "%d", x }')
+    combined_metric=$(awk -v a="${area_raw}" -v d="${delay_raw}" 'BEGIN { printf "%.8f", a * d }')
 
-    local timing_lines
-    timing_lines=$(grep -E 'Delay =|Area =|WireLoad =' "${final_log}" | tail -n 10)
-    if [ -n "${timing_lines}" ]; then
-        echo "[run_post_optimization_and_eval_with_abc] Extracted stime info:"
-        echo "${timing_lines}"
+    # 构造兼容旧 grep 逻辑的 dc_qor.log
+    {
+        printf "Design  WNS: %s  TNS: %s  Number of Violating Paths: 0\n" "${wns}" "${tns}"
+        printf "Design Area:               %s\n" "${area_fmt}"
+        printf "Combinational Cell Count:        %s\n" "${cell_count_fmt}"
+        printf "Raw ABC stime: %s\n" "${stime_line}"
+    } > "${dc_qor_log}"
+
+    # 按原 DC 风格打印
+    local qor_timing qor_area qor_cell_count
+    qor_timing=$(grep -E "Design\s+WNS:\s+[-+]?[0-9]*\.?[0-9]+.*TNS:\s+[-+]?[0-9]*\.?[0-9]+.*Number of Violating Paths:\s+[0-9]+" "${dc_qor_log}" | head -n 1)
+    qor_area=$(grep -E "Design Area:\s+[-+]?[0-9]*\.?[0-9]+" "${dc_qor_log}" | head -n 1)
+    qor_cell_count=$(grep -E "Combinational Cell Count:\s+[0-9]+" "${dc_qor_log}" | head -n 1)
+
+    if [[ -n "${qor_timing}" ]]; then
+        echo -e "\033[32mDC Timing QoR: ${qor_timing}\033[0m"
+    else
+        echo "DC Timing QoR: Not found in ${dc_qor_log}"
     fi
 
-    return 0
+    if [[ -n "${qor_area}" ]]; then
+        echo -e "\033[32mDC Area QoR: ${qor_area}\033[0m"
+    else
+        echo "DC Area QoR: Not found in ${dc_qor_log}"
+    fi
+
+    if [[ -n "${qor_cell_count}" ]]; then
+        echo -e "\033[32mDC Cell Count: ${qor_cell_count}\033[0m"
+    else
+        echo "DC Cell Count: Not found in ${dc_qor_log}"
+    fi
+
+    if [[ -n "${qor_timing}" && -n "${qor_area}" ]]; then
+        echo -e "\033[32mCombined QoR (Area * WNS): ${combined_metric}\033[0m"
+    else
+        echo "Failed to extract numeric values for WNS or Area to compute combined metric."
+    fi
+
+    echo "DC post optimization finished."
+    echo "DC log      : ${dc_log}"
 }

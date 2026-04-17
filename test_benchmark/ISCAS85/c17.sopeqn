@@ -1,0 +1,9 @@
+INORDER = pi0 pi1 pi2 pi3 pi4;
+OUTORDER = po0 po1;
+new_8 = (!pi1);
+new_9 = !((pi0*pi2));
+new_10 = !((new_8*new_9) + (pi2*pi3*new_9));
+new_11 = (!pi4);
+new_12 = !((new_8*new_11) + (pi2*pi3));
+po0 = new_10;
+po1 = new_12;

@@ -25,6 +25,27 @@ use std::thread;
 ///          cost
 // 1. 保留原来的函数名，作为对外接口 (Wrapper)
 // 这样旧的代码调用不需要任何修改
+fn get_abc_path() -> String {
+    std::env::var("ABC_PATH").unwrap_or_else(|_| "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/abc".to_string())
+}
+
+fn get_scl_path() -> String {
+    std::env::var("ABC_SCL_PATH").unwrap_or_else(|_| "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl".to_string())
+}
+
+fn get_lib_path() -> String {
+    std::env::var("ABC_LIB_PATH").unwrap_or_else(|_| "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.lib".to_string())
+}
+
+fn get_genlib_path() -> String {
+    std::env::var("ABC_GENLIB_PATH").unwrap_or_else(|_| "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean_S100G20.genlib".to_string())
+}
+
+fn get_super_path() -> String {
+    std::env::var("ABC_SUPER_PATH").unwrap_or_else(|_| "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean_S100G20.super".to_string())
+}
+
+
 pub fn call_abc_external(
     eqn: &str,
     work_dir: PathBuf,
@@ -73,7 +94,7 @@ pub fn call_abc_sasimi_score(
         file_in = path.display()
     );
 
-    let out = Command::new("abc")
+    let out = Command::new(get_abc_path())
         .args(["-c", &script])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -139,6 +160,10 @@ pub fn call_abc_external_with_mode(
     mode: &str,         
     is_post_opt: bool,  
 ) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
+    let scl_path = get_scl_path();
+    let lib_path = get_lib_path();
+    let genlib_path = get_genlib_path();
+    let super_path = get_super_path();
     // 1. EQN 文件写入 /dev/shm
     let mut file = NamedTempFile::new_in("/dev/shm")?;
     file.write_all(eqn.as_bytes())?;
@@ -153,14 +178,14 @@ pub fn call_abc_external_with_mode(
     let script;
     if mode == "delay" {
         if is_post_opt {
-            // format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; \
+            // format!("read_scl {scl_path}; \
             //         read_eqn {p}; \
             //         strash; read_constr -n {work_dir}/subgraphs/subgraph_0.cons; \
             //         &get -n; &st; &dch; &nf; &put; \
             //         topo; buffer; upsize; dnsize; \
             //         stime -r -s {work_dir}/subgraphs/subgraph_0.csv; \
             //         write {v}", p = path.display(), work_dir= _work_dir.display(), v = vout.display())
-            script = format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; \
+            script = format!("read_scl {scl_path}; \
                      read_eqn {p}; strash; \
                      read_constr -n {work_dir}/subgraphs/subgraph_0.cons; \
                      dch; map -f; \
@@ -170,12 +195,12 @@ pub fn call_abc_external_with_mode(
                      stime -r -s {work_dir}/subgraphs/subgraph_0.csv; \
                      write {v}", p = path.display(), work_dir= _work_dir.display(), v = vout.display())
             // let super_out = PathBuf::from("/dev/shm").join(format!("tmp_super_{idx}.v"));
-            // format!("read_library /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean_S100G20.genlib; \
-            //          read_super /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean_S100G20.super; \
+            // format!("read_library {genlib_path}; \
+            //          read_super {super_path}; \
             //          read_eqn {p}; strash; \
             //          read_constr -n {work_dir}/subgraphs/subgraph_0.cons; dch; map -f; \
             //          write {super_out}; \
-            //          read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; \
+            //          read_scl {scl_path}; \
             //          read -m {super_out}; \
             //          topo; buffer; \
             //          upsize -p {work_dir}/subgraphs/subgraph_0.csv; \
@@ -183,22 +208,22 @@ pub fn call_abc_external_with_mode(
             //          stime -s {work_dir}/subgraphs/subgraph_0.csv; \
             //          write {v}", p = path.display(), work_dir= _work_dir.display(), v = vout.display(), super_out = super_out.display())
         } else {
-            // format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; &get -n; &st; &dch; &nf; &put; topo; stime; write {v}", p = path.display(), v = vout.display())
-            script = format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; strash; &get -n; &st; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime; write {v}", p = path.display(), v = vout.display())
-            // script = format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; st; dch; map -f; topo; buffer; upsize; dnsize; stime; write {v}", p = path.display(), v = vout.display())
+            // format!("read_scl {scl_path}; read_eqn {p}; &get -n; &st; &dch; &nf; &put; topo; stime; write {v}", p = path.display(), v = vout.display())
+            script = format!("read_scl {scl_path}; read_eqn {p}; strash; &get -n; &st; &dch; &nf; &put; topo; buffer; upsize; dnsize; stime; write {v}", p = path.display(), v = vout.display())
+            // script = format!("read_scl {scl_path}; read_eqn {p}; st; dch; map -f; topo; buffer; upsize; dnsize; stime; write {v}", p = path.display(), v = vout.display())
         }
     } else if mode == "area" {
         if is_post_opt {
-            script = format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; &get -n; &st; &dch; &nf -a; &put; topo; upsize; dnsize; stime; write {v}", p = path.display(), v = vout.display())
+            script = format!("read_scl {scl_path}; read_eqn {p}; &get -n; &st; &dch; &nf -a; &put; topo; upsize; dnsize; stime; write {v}", p = path.display(), v = vout.display())
         } else {
-            script = format!("read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; read_eqn {p}; &get -n; &st; &dch; &nf -a; &put; topo; stime; write {v}", p = path.display(), v = vout.display())
+            script = format!("read_scl {scl_path}; read_eqn {p}; &get -n; &st; &dch; &nf -a; &put; topo; stime; write {v}", p = path.display(), v = vout.display())
         }
     } else {
         script = format!("read_eqn {p}; strash; ps;", p = path.display())
     }
 
     /* 3-4. 运行abc和解析延迟 */
-    let out: std::process::Output = Command::new("abc")
+    let out: std::process::Output = Command::new(get_abc_path())
         .args(["-c", &script])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -242,14 +267,18 @@ pub fn call_abc_external_with_mode(
 //     command: &str,      // abc综合算子
 //     mode: Option<&str>, // 修正：添加 & 符号
 // ) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
+//     let scl_path = get_scl_path();
+//     let lib_path = get_lib_path();
+//     let genlib_path = get_genlib_path();
+//     let super_path = get_super_path();
 //     // 1. ABC 脚本构建
 //     let script = format!(
-//         "read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; {cmd};",
+//         "read_scl {scl_path}; {cmd};",
 //         cmd = command,
 //     );
 
 //     // 2. 运行abc
-//     let out = Command::new("abc")
+//     let out = Command::new(get_abc_path())
 //         .args(["-c", &script])
 //         .stdout(Stdio::piped())
 //         .stderr(Stdio::piped())
@@ -353,15 +382,19 @@ pub fn call_abc_external_with_mode_with_command(
     command: &str,
     mode: Option<&str>,
 ) -> Result<(f32, String), Box<dyn Error + Send + Sync>> {
+    let scl_path = get_scl_path();
+    let lib_path = get_lib_path();
+    let genlib_path = get_genlib_path();
+    let super_path = get_super_path();
     let script = format!(
-        "read_scl /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/abc/asap7_clean.scl; {cmd};",
+        "read_scl {scl_path}; {cmd};",
         cmd = command,
     );
 
     // 调试期建议直接设 true，确认日志链路没问题
     let also_print = matches!(mode, Some("print_log") | Some("get_log"));
 
-    let mut child = Command::new("abc")
+    let mut child = Command::new(get_abc_path())
         .args(["-c", &script])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
@@ -428,6 +461,10 @@ pub fn call_abc_external_with_mode_with_command(
     }
 }
 pub fn call_abc(eqn_content: &str) -> Result<f32, Box<dyn std::error::Error>> {
+    let scl_path = get_scl_path();
+    let lib_path = get_lib_path();
+    let genlib_path = get_genlib_path();
+    let super_path = get_super_path();
     let mut temp_file = NamedTempFile::new()?;
     temp_file.write_all(eqn_content.as_bytes())?;
     let temp_path = temp_file.path().to_str().unwrap();
@@ -438,7 +475,7 @@ pub fn call_abc(eqn_content: &str) -> Result<f32, Box<dyn std::error::Error>> {
     abc.execute_command(&format!("read_eqn {}", temp_path));
     //println!("Reading library...");
     abc.execute_command(&format!(
-        "read_lib /data1/home/sunbin/workspace/E-Graph-Syn/E-Syn-2-SA/abc/asap7_clean.lib"
+        "read_lib {lib_path}"
     ));
     //println!("Performing structural hashing...");
     abc.execute_command(&format!("strash"));
@@ -688,7 +725,7 @@ pub fn call_abc_ml(eqn_content: &str) -> Result<(), Box<dyn Error>> {
 
     // Execute commands
     abc.execute_command(&format!("read_eqn {}", temp_path));
-    //abc.execute_command(&format!("read_lib /data1/home/sunbin/workspace/E-Graph-Syn/E-Syn-2-SA/abc/asap7_clean.lib"));
+    //abc.execute_command(&format!("read_lib {lib_path}"));
     abc.execute_command("strash");
 
     // Perform mapping and extract data

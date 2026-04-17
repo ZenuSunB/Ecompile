@@ -1,0 +1,436 @@
+/**
+ * @file calc_error_metrics.cc
+ * @brief Standalone utility to compare two BLIF circuits and calculate error metrics.
+ * Now supports Mean/Max Relative Error Distance (MRED/MaxRED).
+ * Usage: ./calc_error_metrics <ori.blif> <app.blif> [num_frames] [poconfig]
+ */
+
+#include <iostream>
+#include <fstream>
+#include <sstream>
+#include <vector>
+#include <string>
+#include <cmath>
+#include <cassert>
+#include <limits>
+#include <algorithm>
+#include <iomanip>
+#include <map>
+
+// ABC Headers
+#include "base/abc/abc.h"
+#include "base/main/main.h"
+#include "base/cmd/cmd.h"
+
+// Project Headers
+#include "simulator.h" 
+
+// Boost Multiprecision
+#include <boost/multiprecision/cpp_dec_float.hpp>
+#include <boost/multiprecision/cpp_int.hpp>
+
+using namespace std;
+using namespace boost::multiprecision;
+
+// 使用 100 位精度的浮点数，保证相对误差除法的高精度
+using BigFloat = cpp_dec_float_100;
+
+// =================================================================================
+// 全局配置与工具函数
+// =================================================================================
+map<string, BigFloat> g_PoWeights;
+bool g_CalculateED = false; 
+string patternFile = "";
+
+BigFloat ParseWeight(const string& valStr) {
+    if (valStr.find("2^") == 0) {
+        try {
+            string powStr = valStr.substr(2);
+            int power = stoi(powStr);
+            return pow(BigFloat(2), power);
+        } catch (...) { return 0; }
+    }
+    try { return BigFloat(valStr); } catch (...) { return 0; }
+}
+
+bool LoadPoConfig(const string& filename) {
+    ifstream infile(filename);
+    if (!infile.good()) {
+        cout << ">> [Info] No poconfig provided or file not found. Skipping Error Distance calculation." << endl;
+        return false;
+    }
+    cout << ">> Loading PO Config from: " << filename << endl;
+    string line;
+    int loadedCount = 0;
+    while (getline(infile, line)) {
+        if (line.empty()) continue;
+        stringstream ss(line);
+        string key, val;
+        ss >> key;
+        if (key.empty() || key[0] == '#' || key == "TYPE") continue;
+        if (ss >> val) {
+            g_PoWeights[key] = ParseWeight(val);
+            loadedCount++;
+        }
+    }
+    if (loadedCount > 0) {
+        cout << ">> Loaded weights for " << loadedCount << " POs." << endl;
+        return true;
+    }
+    return false;
+}
+
+BigFloat Bits_To_Real(const vector<int>& bits, const vector<string>& poNames) {
+    BigFloat val = 0;
+    for (size_t i = 0; i < bits.size(); ++i) {
+        if (bits[i]) {
+            if (g_PoWeights.count(poNames[i])) {
+                val += g_PoWeights[poNames[i]];
+            }
+        }
+    }
+    return val;
+}
+
+// ---------------------------------------------------------------------------------
+// 排序与 ABC 辅助函数
+// ---------------------------------------------------------------------------------
+
+int CompareAbcObjByName(const void * p1, const void * p2) {
+    Abc_Obj_t * pObj1 = *(Abc_Obj_t **)p1;
+    Abc_Obj_t * pObj2 = *(Abc_Obj_t **)p2;
+    return strcmp(Abc_ObjName(pObj1), Abc_ObjName(pObj2));
+}
+
+void SortPisPosByName(Abc_Ntk_t * pNtk) {
+    if (pNtk->vPis && Vec_PtrSize(pNtk->vPis) > 0)
+        qsort(Vec_PtrArray(pNtk->vPis), Vec_PtrSize(pNtk->vPis), sizeof(void *), CompareAbcObjByName);
+    if (pNtk->vPos && Vec_PtrSize(pNtk->vPos) > 0)
+        qsort(Vec_PtrArray(pNtk->vPos), Vec_PtrSize(pNtk->vPos), sizeof(void *), CompareAbcObjByName);
+}
+
+int GetBitValue(Simulator_t* pSim, int objId, int blockId, int bitId) {
+    return (pSim->GetValue(objId, blockId) >> bitId) & 1;
+}
+
+Abc_Ntk_t* LoadNetwork(Abc_Frame_t* pAbc, const string& filename) {
+    string cmd = "read_blif " + filename;
+    Cmd_CommandExecute(pAbc, cmd.c_str());
+    return Abc_NtkDup(Abc_FrameReadNtk(pAbc));
+}
+
+// =================================================================================
+// 辅助函数：读取 Pattern 文件
+// =================================================================================
+// 文件格式：每一行是一个 01 字符串，长度必须等于 PI 数量
+vector<vector<int>> LoadPatterns(const string& filename, int nPis) {
+    vector<vector<int>> patterns;
+    ifstream infile(filename);
+    if (!infile.good()) {
+        cerr << "Error: Cannot open pattern file: " << filename << endl;
+        return patterns;
+    }
+    
+    string line;
+    while (getline(infile, line)) {
+        // 去除行首尾的空白字符 (trim)
+        line.erase(0, line.find_first_not_of(" \t\r\n"));
+        line.erase(line.find_last_not_of(" \t\r\n") + 1);
+        
+        if (line.empty()) continue;
+        
+        // 简单校验长度
+        if (line.length() != nPis) {
+            // 尝试忽略可能的注释或空行，如果确实是数据行但长度不对则警告
+            if (line[0] == '#') continue; 
+            cerr << "Warning: Pattern length mismatch in file. Expected " << nPis 
+                 << ", got " << line.length() << " (" << line << "). Skipping." << endl;
+            continue;
+        }
+        
+        vector<int> pat(nPis);
+        bool valid = true;
+        for (int i = 0; i < nPis; ++i) {
+            if (line[i] == '1') pat[i] = 1;
+            else if (line[i] == '0') pat[i] = 0;
+            else { valid = false; break; } // 非01字符
+        }
+        
+        if (valid) {
+            patterns.push_back(pat);
+        }
+    }
+    
+    cout << ">> Loaded " << patterns.size() << " external patterns from " << filename << endl;
+    return patterns;
+}
+
+// =================================================================================
+// Main Logic
+// =================================================================================
+int main(int argc, char* argv[]) {
+    // 1. 参数解析 (支持 -pat 选项)
+    if (argc < 3) {
+        cout << "Usage: " << argv[0] << " <ori.blif> <app.blif> [options]" << endl;
+        cout << "Options:" << endl;
+        cout << "  <num_frames>       Number of random simulation frames (default: 100000)" << endl;
+        cout << "  <poconfig>         Config file for Error Distance calculation" << endl;
+        cout << "  -pat <file>        External pattern file (counter-examples)" << endl;
+        return 1;
+    }
+
+    string fileOri = argv[1];
+    string fileApp = argv[2];
+    
+    // 默认值
+    int nFrames = 100000;
+    string configFile = "";
+    string patternFile = "";
+
+    // 从 argv[3] 开始解析可选参数
+    for (int i = 3; i < argc; ++i) {
+        string arg = argv[i];
+        if (arg == "-pat") {
+            if (i + 1 < argc) {
+                patternFile = argv[++i];
+            } else {
+                cerr << "Error: -pat requires a filename." << endl;
+                return 1;
+            }
+        } 
+        else if (isdigit(arg[0])) {
+            nFrames = atoi(argv[i]);
+        } 
+        else {
+            configFile = argv[i];
+        }
+    }
+
+    // 加载 Config (如果有)
+    if (!configFile.empty()) {
+        g_CalculateED = LoadPoConfig(configFile);
+    }
+
+    // 2. ABC 初始化与网络加载
+    Abc_Start();
+    Abc_Frame_t* pAbc = Abc_FrameGetGlobalFrame();
+    Abc_Ntk_t* pNtkOri = LoadNetwork(pAbc, fileOri);
+    Abc_Ntk_t* pNtkApp = LoadNetwork(pAbc, fileApp);
+
+    if (!pNtkOri || !pNtkApp || Abc_NtkPoNum(pNtkOri) != Abc_NtkPoNum(pNtkApp)) {
+        cerr << "Error: Load failed or PO mismatch." << endl;
+        Abc_Stop(); return 1;
+    }
+
+    // 3. 排序 PI/PO (关键步骤，确保与 pattern 顺序一致)
+    SortPisPosByName(pNtkOri);
+    SortPisPosByName(pNtkApp);
+
+    // 预取 PO 名字
+    int numPOs = Abc_NtkPoNum(pNtkOri);
+    vector<string> poNames(numPOs);
+    Abc_Obj_t* pObj; int idx;
+    Abc_NtkForEachPo(pNtkOri, pObj, idx) {
+        poNames[idx] = string(Abc_ObjName(pObj));
+    }
+
+    // 4. 严格检查 PI/PO 一致性
+    if (Abc_NtkPiNum(pNtkOri) != Abc_NtkPiNum(pNtkApp)) {
+        cerr << "Error: PI count mismatch!" << endl;
+        return 1;
+    }
+    
+    Abc_Obj_t *pObjOri, *pObjApp;
+    Abc_NtkForEachPo(pNtkOri, pObjOri, idx) {
+        pObjApp = Abc_NtkPo(pNtkApp, idx);
+        if (strcmp(Abc_ObjName(pObjOri), Abc_ObjName(pObjApp)) != 0) {
+            cerr << "Error: PO mismatch at index " << idx 
+                 << ". Ori: " << Abc_ObjName(pObjOri) 
+                 << ", App: " << Abc_ObjName(pObjApp) << endl;
+            return 1;
+        }
+    }
+
+    // 检查 PI (因为 Pattern 是按 PI 名字字典序注入的)
+    Abc_NtkForEachPi(pNtkOri, pObjOri, idx) {
+        pObjApp = Abc_NtkPi(pNtkApp, idx);
+        if (strcmp(Abc_ObjName(pObjOri), Abc_ObjName(pObjApp)) != 0) {
+             cerr << "Error: PI mismatch at index " << idx 
+                  << ". Ori: " << Abc_ObjName(pObjOri) 
+                  << ", App: " << Abc_ObjName(pObjApp) << endl;
+             return 1;
+        }
+    }
+
+    // 5. 加载外部 Patterns
+    vector<vector<int>> externalPatterns;
+    if (!patternFile.empty()) {
+        externalPatterns = LoadPatterns(patternFile, Abc_NtkPiNum(pNtkOri));
+        if (externalPatterns.empty()) {
+             cout << "Warning: -pat specified but no valid patterns loaded." << endl;
+        }
+    }
+
+    // 6. Simulation 初始化
+    unsigned seed = 123456789; 
+    Simulator_t simOri(pNtkOri, nFrames);
+    Simulator_t simApp(pNtkApp, nFrames);
+    
+    // 生成随机底噪
+    simOri.Input(seed); 
+    simApp.Input(seed);
+
+    // 7. [New] 注入外部 Pattern
+    if (!externalPatterns.empty()) {
+        cout << ">> Injecting " << externalPatterns.size() << " patterns into simulation..." << endl;
+        simOri.InjectPatterns(externalPatterns);
+        simApp.InjectPatterns(externalPatterns);
+    }
+
+    // 执行仿真
+    simOri.Simulate();
+    simApp.Simulate();
+
+    cout << ">> Calculating Metrics (ER, HD, ED, MRED)..." << endl;
+
+    // --- 指标统计变量 ---
+    long long error_count = 0;
+    double total_hd = 0.0;
+    int max_hd = 0;
+    
+    // 绝对误差 (Absolute Error)
+    BigFloat total_ed = 0;
+    BigFloat max_ed = 0;
+
+    // 相对误差 (Relative Error)
+    BigFloat total_red = 0;   // 累加 Relative Error
+    BigFloat max_red = 0;     // 最大 Relative Error
+    long long valid_red_samples = 0; // 分母不为0的有效样本数
+
+    int nBlock = simOri.GetBlockNum(); 
+    int nLastBlock = simOri.GetLastBlockLen();
+    
+    vector<int> bitsOri(numPOs);
+    vector<int> bitsApp(numPOs);
+
+    for (int k = 0; k < nBlock; ++k) {
+        int limit = (k == nBlock - 1 && nLastBlock > 0) ? nLastBlock : 64;
+        
+        for (int i = 0; i < limit; ++i) { 
+            
+            bool pattern_has_error = false;
+            int current_pattern_hd = 0;
+            int poIndex = 0;
+            Abc_Obj_t* pPoOri;
+            int j;
+
+            Abc_NtkForEachPo(pNtkOri, pPoOri, j) {
+                // 1. 获取对应的 PO 对象
+                Abc_Obj_t* pPoApp = Abc_NtkPo(pNtkApp, j); // 假设已排序且对齐
+                
+                // 2. 获取驱动节点 (Fanin)
+                Abc_Obj_t* pDriverOri = Abc_ObjFanin0(pPoOri);
+                Abc_Obj_t* pDriverApp = Abc_ObjFanin0(pPoApp);
+                
+                // 3. 获取仿真值 (Raw Value)
+                int valOri = GetBitValue(&simOri, pDriverOri->Id, k, i);
+                int valApp = GetBitValue(&simApp, pDriverApp->Id, k, i);
+
+                // 4. [FIX] 关键修正：检查 PO 边是否取反
+                // Abc_ObjFaninC0(pObj) 返回 1 表示连接到 Fanin0 的边是取反的
+                if (Abc_ObjFaninC0(pPoOri)) valOri ^= 1;
+                if (Abc_ObjFaninC0(pPoApp)) valApp ^= 1;
+
+                bitsOri[poIndex] = valOri;
+                bitsApp[poIndex] = valApp;
+
+                if (bitsOri[poIndex] != bitsApp[poIndex]) {
+                    pattern_has_error = true;
+                    current_pattern_hd++;
+                }
+                poIndex++;
+            }
+
+            // 1. 统计基础指标 (ER, HD)
+            if (pattern_has_error) {
+                error_count++;
+                total_hd += current_pattern_hd;
+                if (current_pattern_hd > max_hd) max_hd = current_pattern_hd;
+            }
+
+            // 2. 统计数值指标 (ED, RED)
+            if (g_CalculateED) {
+                BigFloat valOri = Bits_To_Real(bitsOri, poNames);
+                
+                BigFloat diff = 0;
+                
+                if (pattern_has_error) {
+                    BigFloat valApp = Bits_To_Real(bitsApp, poNames);
+                    diff = abs(valOri - valApp);
+                    
+                    // 更新 ED
+                    total_ed += diff;
+                    if (diff > max_ed) max_ed = diff;
+                }
+
+                // 更新 RED (Relative Error Distance)
+                if (valOri != 0) {
+                    BigFloat rel_err = diff / valOri;
+                    total_red += rel_err;
+                    if (rel_err > max_red) max_red = rel_err;
+                    valid_red_samples++;
+                }
+            }
+        }
+    }
+
+    // 计算统计值
+    double error_rate = (double)error_count / nFrames;
+    double mean_hd = total_hd / nFrames;
+
+    cout << "\n========================================" << endl;
+    cout << "           Error Analysis Report        " << endl;
+    cout << "========================================" << endl;
+    cout << "Circuits: " << endl;
+    cout << "  Original:    " << fileOri << endl;
+    cout << "  Approximate: " << fileApp << endl;
+    cout << "Simulation Frames: " << nFrames << endl;
+    cout << "Config File:       " << (g_CalculateED ? configFile : "None (ED/RED Skipped)") << endl;
+    cout << "----------------------------------------" << endl;
+    
+    // [设置] 全局使用固定点表示法，保留 6 位小数，自动四舍五入
+    cout << fixed << setprecision(6);
+    
+    cout << "Error Rate (ER):          " << error_rate * 100.0 << "%" << endl;
+    cout << "Mean Hamming Distance:    " << mean_hd << endl;
+    cout << "Max Hamming Distance:     " << max_hd << endl;
+    
+    if (g_CalculateED) {
+        // 大数输出：Mean ED 和 Max ED
+        // 注意：大数如果保留小数位可能会很长，这里对于 ED 我们依然保持默认流或者 simple 输出
+        // 但为了统一，这里也受 fixed 影响，可能会显示 .000000，这是可以接受的
+        cout << "Mean Error Distance:      " << total_ed / nFrames << endl;
+        cout << "Max Error Distance:       " << max_ed << endl;
+        
+        BigFloat mean_red = (valid_red_samples > 0) ? (total_red / valid_red_samples) : BigFloat(0);
+        
+        cout << "----------------------------------------" << endl;
+        
+        // [修改] 移除 scientific，使用 fixed 格式输出百分比
+        // 这会将 5.04e-05% 显示为 0.000050%
+        // 这会将 4.99e+01% 显示为 49.999999%
+        cout << "Mean Relative Error:      " << mean_red * 100 << "%" << endl;
+        cout << "Max Relative Error:       " << max_red * 100 << "%" << endl;
+        
+        cout << "Valid RED Samples:        " << valid_red_samples << " / " << nFrames << endl;
+    } else {
+        cout << "Error Distances:          N/A" << endl;
+    }
+    cout << "========================================" << endl;
+
+    Abc_NtkDelete(pNtkOri);
+    Abc_NtkDelete(pNtkApp);
+    Abc_Stop();
+
+    return 0;
+}

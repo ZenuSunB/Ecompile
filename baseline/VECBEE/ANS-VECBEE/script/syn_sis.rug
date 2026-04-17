@@ -1,0 +1,13 @@
+read_library data/genlib/mcnc.genlib
+read_blif approx/c1908_0.0046.blif
+
+source script/myScript
+source script/myScript
+source script/myScript
+source script/myScript
+source script/myScript
+source script/myScript
+source script/myScript
+source script/myScript
+source script/myScript
+source script/myScript

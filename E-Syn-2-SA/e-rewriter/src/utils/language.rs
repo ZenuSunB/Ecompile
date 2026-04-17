@@ -75,8 +75,6 @@ define_language! {
 //     }
 // }
 
-// pub fn make_rules() -> Vec<Rewrite<Prop, ConstantFold>> {
-//    let mut rws: Vec<Rewrite<Prop, ConstantFold>> = vec![
 pub fn make_rules() -> Vec<Rewrite<Prop, ()>> {
     let mut rws: Vec<Rewrite<Prop, ()>> = vec![
         // ============================================================
@@ -143,6 +141,45 @@ pub fn make_rules() -> Vec<Rewrite<Prop, ()>> {
 
     rws
 }
+// pub fn make_rules() -> Vec<Rewrite<Prop, ()>> {
+//     vec![
+//         // 1. 基础代数
+//         rewrite!("null-element1"; "(* ?b 0)" => "0"),
+//         rewrite!("null-element2"; "(+ ?b 1)" => "1"),
+//         rewrite!("identity1"; "(* ?b 1)" => "?b"),
+//         rewrite!("identity2"; "(+ ?b 0)" => "?b"),
+//         rewrite!("idempotency1"; "(* ?b ?b)" => "?b"),
+//         rewrite!("idempotency2"; "(+ ?b ?b)" => "?b"),
+//         rewrite!("complements1"; "(* ?b (! ?b))" => "0"),
+//         rewrite!("complements2"; "(+ ?b (! ?b))" => "1"),
+//         rewrite!("involution1"; "(! (! ?b))" => "?b"),
+
+//         // 2. 吸收 / 归结
+//         rewrite!("covering1"; "(* ?b (+ ?b ?c))" => "?b"),
+//         rewrite!("covering2"; "(+ ?b (* ?b ?c))" => "?b"),
+//         rewrite!("resolution1"; "(+ ?a (* (! ?a) ?b))" => "(+ ?a ?b)"),
+//         rewrite!("resolution_dual"; "(* ?a (+ (! ?a) ?b))" => "(* ?a ?b)"),
+
+//         // 3. 只保留“收缩型”分配
+//         rewrite!("dist-factor-1"; "(+ (* ?b ?c) (* ?b ?d))" => "(* ?b (+ ?c ?d))"),
+//         rewrite!("dist-factor-2"; "(+ ?b (* ?c ?d))" => "(* (+ ?b ?c) (+ ?b ?d))"),
+
+//         // 4. XOR bridge 只留一个方向，先观察
+//         rewrite!("xor-bridge-sop-to-pos";
+//             "(+ (* (! ?a) ?b) (* ?a (! ?b)))" => "(* (+ ?a ?b) (+ (! ?a) (! ?b)))"
+//         ),
+
+//         // 5. AC
+//         rewrite!("comm1"; "(* ?b ?c)" => "(* ?c ?b)"),
+//         rewrite!("comm2"; "(+ ?b ?c)" => "(+ ?c ?b)"),
+//         rewrite!("assoc1"; "(*(* ?b ?c) ?d)" => "(* ?b (* ?c ?d))"),
+//         rewrite!("assoc2"; "(+(+ ?b ?c) ?d)" => "(+ ?b (+ ?c ?d))"),
+
+//         // 6. De Morgan 先只 push，不 pull
+//         rewrite!("demorgan-push-1"; "(! (* ?b ?c))" => "(+ (! ?b) (! ?c))"),
+//         rewrite!("demorgan-push-2"; "(! (+ ?b ?c))" => "(* (! ?b) (! ?c))"),
+//     ]
+// }
 
 // pub fn make_rules() -> Vec<Rewrite<Prop, ()>> {
 //     vec![

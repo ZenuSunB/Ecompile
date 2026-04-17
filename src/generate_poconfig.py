@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 
+import os
 import re
 from pathlib import Path
 from typing import List, Tuple
 
-SRC_ROOT = Path("/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/converted_circuit_strash")
-DST_ROOT = Path("/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/poconfig")
+# 使用环境变量或默认路径
+PROJECT_ROOT = Path(os.environ.get("PROJECT_ROOT", "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile"))
+SRC_ROOT = PROJECT_ROOT / "converted_circuit_strash"
+DST_ROOT = PROJECT_ROOT / "poconfig"
 
 RE_INORDER = re.compile(r"\bINORDER\s*=\s*(.*?)\s*;", re.S)
 RE_OUTORDER = re.compile(r"\bOUTORDER\s*=\s*(.*?)\s*;", re.S)

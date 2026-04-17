@@ -24,18 +24,25 @@ duration_to_sec() {
     local s="$1"
     python3 - <<PY
 s = """$s""".strip()
+
 if not s or s == "N/A":
     print("")
-elif s.endswith("ns"):
-    print(float(s[:-2]) / 1e9)
-elif s.endswith("ms"):
-    print(float(s[:-2]) / 1e3)
-elif s.endswith("s"):
-    print(float(s[:-1]))
 else:
+    # 统一一些常见写法
+    s = s.replace("μs", "us").replace("µs", "us").strip()
+
     try:
-        print(float(s))
-    except:
+        if s.endswith("ns"):
+            print(float(s[:-2]) / 1e9)
+        elif s.endswith("us"):
+            print(float(s[:-2]) / 1e6)
+        elif s.endswith("ms"):
+            print(float(s[:-2]) / 1e3)
+        elif s.endswith("s"):
+            print(float(s[:-1]))
+        else:
+            print(float(s))
+    except Exception:
         print("")
 PY
 }

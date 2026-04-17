@@ -11,7 +11,10 @@ set dump_qor_path     $::env(dump_qor_path)
 # --------------------------------------------------------------------------
 # 加载工艺库
 # --------------------------------------------------------------------------
-set PDK_PATH "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/pdk/asap7sc7p5t_full"
+set PDK_PATH "$::env(PDK_PATH)"
+if {![info exists ::env(PDK_PATH)]} {
+    set PDK_PATH "/data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/pdk/asap7sc7p5t_full"
+}
 set_app_var search_path [list . $PDK_PATH]
 
 set my_db_files [glob $PDK_PATH/*_RVT_*.db]

@@ -1,0 +1,3 @@
+read_library data/genlib/mcnc.genlib
+read_blif mapped/c880_0.06683.blif
+print_map_stats

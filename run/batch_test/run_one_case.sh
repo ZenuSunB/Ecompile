@@ -11,15 +11,15 @@ node_limit_ratio="${6:-1}"
 run_id="${7:-0}"
 # 近似综合参数
 n_topk=100
-min_acc=1
+min_acc=0
 max_error_dist="${4:-0}"
 max_ham_dist="${5:-21}"
 error_mode="${3:-ham}"          # ham or error
 lac_mode=1 # 0: const-lac; 1: sasimi-lac; 2: const-lac first then sasimi-lac
 is_function_reduce="false"
-n_works=1
+n_works=2
 n_patterns=1024
-n_satsolver_works=0
+n_satsolver_works=1
 
 # -------------------------------------- 库设置 ----------------------------------------
 source /data1/home/sunbin/workspace/E-Graph-Syn/Ecompile/run/utils/utils.sh
@@ -88,8 +88,8 @@ merge_opt_efforts=1
 is_semantic_eq_check="true"
 
 # 模拟退火参数
-parallel_ann_num=16
-ann_iterations=10
+parallel_ann_num=8
+ann_iterations=6
 delay_weight=0.1
 
 if [ "${mode}" == "delay" ]; then
@@ -214,6 +214,7 @@ if [ ${is_baseline} -eq 0 ]; then
 fi
 
 # -------------------- 新版：DC 后优化与评估 --------------------
+
 abc -c "read_eqn ${work_dir}/ori.eqn; strash; ps;"
 abc -c "read_eqn ${work_dir}/best.eqn; strash; ps; compress2rs; compress2rs; strash; ps; write_eqn ${work_dir}/best.eqn;"
 
