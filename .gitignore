@@ -48,3 +48,7 @@ run/batch_test
 run/dontuse
 *.lib
 abc/pdk
+run/*.sh
+run/*.py
+run/dontuse
+run/batch_test
