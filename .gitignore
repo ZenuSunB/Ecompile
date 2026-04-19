@@ -52,3 +52,4 @@ run/*.sh
 run/*.py
 run/dontuse
 run/batch_test
+eda_script
