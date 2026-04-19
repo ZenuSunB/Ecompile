@@ -53,3 +53,5 @@ run/*.py
 run/dontuse
 run/batch_test
 eda_script
+abc/third/hmetis-2.0pre1
+abc/third/hmetis-1.5-linux
