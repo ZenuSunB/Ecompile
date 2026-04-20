@@ -65887,8 +65887,8 @@ static int Sasimi_FastTopologyEvaluate_Motivation(Abc_Frame_t *pAbc, Abc_Ntk_t *
 
     /* post opt */
     if (pParams->post_opt_mode != NULL) {
-        if (fVerbose)
-            printf("Performing post-LAC optimizations with command \"%s\"...\n", pParams->post_opt_mode );
+        // if (fVerbose)
+        //     printf("Performing post-LAC optimizations with command \"%s\"...\n", pParams->post_opt_mode );
         pAbc->pNtkCur = pNtkLAC;
         Abc_CommandExecute(pAbc, pParams->post_opt_mode);
         pNtkLAC = pAbc->pNtkCur;
@@ -66890,8 +66890,8 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheck(Abc_Frame_t *pAbc, int argc, cha
     // 6. pNtkLAC post-process 
     Abc_NtkRemoveTempPos(pNtkLAC);
     if (Params.post_opt_mode  != NULL) {
-        if (fVerbose)
-            printf("Performing post-LAC optimizations with command \"%s\"...\n", Params.post_opt_mode );
+        // if (fVerbose)
+        //     printf("Performing post-LAC optimizations with command \"%s\"...\n", Params.post_opt_mode );
         pAbc->pNtkCur = pNtkLAC;
         Abc_CommandExecute(pAbc, Params.post_opt_mode );
         pNtkLAC = pAbc->pNtkCur;
@@ -68217,9 +68217,9 @@ static Abc_Ntk_t * Sasimi_RunBaselineALSCore(
     Abc_NtkRemoveTempPos(pNtkInput);
 
     if (pParams->post_opt_mode != NULL) {
-        if (pOpt->fVerbose)
-            printf("Performing post-LAC optimizations with command \"%s\"...\n",
-                   pParams->post_opt_mode);
+        // if (pOpt->fVerbose)
+        //     printf("Performing post-LAC optimizations with command \"%s\"...\n",
+        //            pParams->post_opt_mode);
         pAbc->pNtkCur = pNtkInput;
         Abc_CommandExecute(pAbc, pParams->post_opt_mode);
         pNtkInput = pAbc->pNtkCur;
@@ -69042,8 +69042,8 @@ int Abc_CommandDumpSASIMISimScoreBaseline(Abc_Frame_t *pAbc, int argc, char **ar
     Abc_NtkRemoveTempPos(pNtkLAC);
 
     if (Params.post_opt_mode != NULL) {
-        if (fVerbose)
-            printf("Performing post-LAC optimizations with command \"%s\"...\n", Params.post_opt_mode);
+        // if (fVerbose)
+        //     printf("Performing post-LAC optimizations with command \"%s\"...\n", Params.post_opt_mode);
         pAbc->pNtkCur = pNtkLAC;
         Abc_CommandExecute(pAbc, Params.post_opt_mode);
         pNtkLAC = pAbc->pNtkCur;
