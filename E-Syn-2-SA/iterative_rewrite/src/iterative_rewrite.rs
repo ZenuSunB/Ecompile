@@ -2255,7 +2255,7 @@ pub fn run_iterative_rewrite_modestrV3(mut config: IterativeRewriteConfig) -> Re
             let opt_mode_option = if parsed_opt_mode.is_empty() {
                 String::new()
             } else {
-                println!("{}", format!("  >> [Info] Detected prior optimization strategy from best topology: {}", parsed_opt_mode).cyan());
+                // println!("{}", format!("  >> [Info] Detected prior optimization strategy from best topology: {}", parsed_opt_mode).cyan());
                 format!("-O {}donothing", parsed_opt_mode)
             };
             // =====================================================================

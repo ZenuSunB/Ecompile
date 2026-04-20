@@ -66787,8 +66787,8 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheck(Abc_Frame_t *pAbc, int argc, cha
     // 对 pNtkInput 执行 pre 优化
     // =======================================================================
     if (Params.pre_opt_mode != NULL) {
-        if (fVerbose)
-            printf("Applying pre-optimization '%s' to Input netlist...\n", Params.pre_opt_mode);
+        // if (fVerbose)
+        //     printf("Applying pre-optimization '%s' to Input netlist...\n", Params.pre_opt_mode);
         pAbc->pNtkCur = pNtkInput;
         Abc_CommandExecute(pAbc, Params.pre_opt_mode);
         pNtkInput = pAbc->pNtkCur;
@@ -66833,8 +66833,6 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheck(Abc_Frame_t *pAbc, int argc, cha
         else
             printf("Running mode: Hamming Distance (MaxHD=%d)\n", Params.nMaxError);
 
-        if (Params.pBlacklistFile)
-            printf("Configured blacklist file: %s\n", Params.pBlacklistFile);
     }
 
     // 3. load external patterns
@@ -67986,8 +67984,8 @@ static int Sasimi_BaselinePrepareCtx(
     }
 
     if (pParams->pre_opt_mode != NULL) {
-        if (fVerbose)
-            printf("Applying pre-optimization '%s' to Input netlist...\n", pParams->pre_opt_mode);
+        // if (fVerbose)
+        //     printf("Applying pre-optimization '%s' to Input netlist...\n", pParams->pre_opt_mode);
         pAbc->pNtkCur = pCtx->pNtkInput;
         Abc_CommandExecute(pAbc, pParams->pre_opt_mode);
         pCtx->pNtkInput = pAbc->pNtkCur;
@@ -68066,154 +68064,6 @@ static void Sasimi_BaselineReloadPatterns(
     }
 }
 
-// static Abc_Ntk_t * Sasimi_RunBaselineALSCore(
-//     Abc_Frame_t * pAbc,
-//     Abc_Ntk_t * pNtkInputInit,
-//     Abc_Ntk_t * pNtkGold,
-//     Sasimi_Params_t * pParams,
-//     const Sasimi_BaselineRunOpt_t * pOpt )
-// {
-//     int i;
-//     int nExecutedRounds = 0;
-//     int nBasePatterns = pParams->nPatterns;
-
-//     Abc_Ntk_t * pNtkInput = pNtkInputInit;
-//     Abc_Ntk_t * pNtkLAC   = NULL;
-//     Vec_Ptr_t * vCands    = NULL;
-
-//     for (i = 0; i < pOpt->nRounds; ++i) {
-//         pParams->round_id = pOpt->nRoundBase + i;
-//         nExecutedRounds++;
-
-//         if (pOpt->fVerbose) {
-//             printf("\n============================================================\n");
-//             printf("ALS Outer Round %d / %d (round_id = %d)\n",
-//                    i + 1, pOpt->nRounds, pParams->round_id);
-//             printf("============================================================\n");
-//         }
-
-//         if (i > 0) {
-//             Abc_NtkRemoveTempPos(pNtkInput);
-//             {
-//                 Abc_Ntk_t * pTemp = Abc_NtkStrash(pNtkInput, 1, 0, 0);
-//                 Abc_NtkDelete(pNtkInput);
-//                 pNtkInput = pTemp;
-//             }
-//             Abc_AigCleanup((Abc_Aig_t *)pNtkInput->pManFunc);
-//             Abc_NtkInjectBaselinePseudoPos(pNtkInput);
-//             Abc_NtkInsertPseudoPis(pNtkInput, pParams->nTotalPis);
-//             Abc_NtkSortPisByName(pNtkInput);
-//         }
-
-//         Sasimi_BaselineReloadPatterns(pParams, pOpt->pFileNamePat, nBasePatterns);
-
-//         if (pOpt->pFileNameCands) {
-//             if (pOpt->fVerbose)
-//                 printf("Running SASIMI in Verification Mode (Cands=%s)...\n", pOpt->pFileNameCands);
-//             vCands = Abc_NtkSasimiGetExtCandidates(
-//                 pNtkInput, pNtkGold, pParams, (char *)pOpt->pFileNameCands);
-//         } else {
-//             vCands = Abc_NtkSasimiFindCandidates_Parallel_Dynamic(
-//                 pNtkInput, pNtkGold, pParams, pParams->nWorks);
-//         }
-
-//         if (vCands == NULL || Vec_PtrSize(vCands) == 0) {
-//             if (pOpt->fVerbose)
-//                 printf("[Early Stop] No candidate generated in round %d.\n", i + 1);
-//             if (vCands) Vec_PtrFree(vCands);
-//             vCands = NULL;
-//             break;
-//         }
-
-//         pNtkLAC = NULL;
-
-//         if (pOpt->runMode == SASIMI_BASELINE_RUN_PROFILING) {
-//             // profiling: 只做真实 ALS，不写候选文件，不写 pattern，不写 final
-//             int is_done = 0;
-//             pNtkLAC = Sasimi_VerifyAndExport(
-//                 pAbc,
-//                 pNtkInput,
-//                 pNtkGold,
-//                 vCands,
-//                 pParams,
-//                 (char *)(pOpt->pFileNameCandOut ? pOpt->pFileNameCandOut : "/dev/null"),
-//                 NULL,
-//                 (char *)pOpt->pFileNamePat,
-//                 pOpt->fVerbose,
-//                 &is_done);
-
-//             if (is_done == 1) {
-//                 int k;
-//                 Sasimi_Cand_t * pCand;
-//                 Vec_PtrForEachEntry(Sasimi_Cand_t *, vCands, pCand, k)
-//                     ABC_FREE(pCand);
-//                 Vec_PtrFree(vCands);
-//                 vCands = NULL;
-//                 break;
-//             }
-//         } else {
-//             int is_done = 0;
-//             pNtkLAC = Sasimi_VerifyAndExport(
-//                 pAbc,
-//                 pNtkInput,
-//                 pNtkGold,
-//                 vCands,
-//                 pParams,
-//                 (char *)(pOpt->pFileNameCandOut ? pOpt->pFileNameCandOut : "/dev/null"),
-//                 NULL,
-//                 (char *)pOpt->pFileNamePat,
-//                 pOpt->fVerbose,
-//                 &is_done);
-
-//             if (is_done == 1) {
-//                 int k;
-//                 Sasimi_Cand_t * pCand;
-//                 Vec_PtrForEachEntry(Sasimi_Cand_t *, vCands, pCand, k)
-//                     ABC_FREE(pCand);
-//                 Vec_PtrFree(vCands);
-//                 vCands = NULL;
-//                 break;
-//             }
-//         }
-
-//         {
-//             int k;
-//             Sasimi_Cand_t * pCand;
-//             Vec_PtrForEachEntry(Sasimi_Cand_t *, vCands, pCand, k)
-//                 ABC_FREE(pCand);
-//             Vec_PtrFree(vCands);
-//             vCands = NULL;
-//         }
-
-//         Abc_NtkDelete(pNtkInput);
-//         pNtkInput = pNtkLAC;
-//         pNtkLAC = NULL;
-//     }
-
-//     Abc_NtkRemoveTempPos(pNtkInput);
-
-//     if (pParams->post_opt_mode != NULL) {
-//         if (pOpt->fVerbose)
-//             printf("Performing post-LAC optimizations with command \"%s\"...\n",
-//                    pParams->post_opt_mode);
-//         pAbc->pNtkCur = pNtkInput;
-//         Abc_CommandExecute(pAbc, pParams->post_opt_mode);
-//         pNtkInput = pAbc->pNtkCur;
-//         pAbc->pNtkCur = NULL;
-//     }
-
-//     if (pOpt->runMode == SASIMI_BASELINE_RUN_NORMAL && pOpt->pFileNameFinal) {
-//         Abc_Ntk_t * pNtkTemp = Abc_NtkStrash(pNtkInput, 1, 0, 0);
-//         Io_Write(pNtkTemp, (char *)pOpt->pFileNameFinal, IO_FILE_EQN);
-//         Abc_NtkDelete(pNtkTemp);
-//     }
-
-//     if (pOpt->pExecutedRounds)
-//         *pOpt->pExecutedRounds = nExecutedRounds;
-
-//     return pNtkInput;
-// }
-
 static Abc_Ntk_t * Sasimi_RunBaselineALSCore(
     Abc_Frame_t * pAbc,
     Abc_Ntk_t * pNtkInputInit,
@@ -68269,6 +68119,10 @@ static Abc_Ntk_t * Sasimi_RunBaselineALSCore(
 
             if (pParams->pBlacklistFile)
                 printf("Configured blacklist file: %s\n", pParams->pBlacklistFile);
+            if (pParams->pPoConfigFile)
+                printf("Configured PO weight file: %s\n", pParams->pPoConfigFile);
+            if (pOpt->pFileNamePat)
+                printf("Configured external pattern file: %s\n", pOpt->pFileNamePat);
         }
 
         // 补全：候选生成的计时与打印
@@ -68729,8 +68583,6 @@ int Abc_CommandDumpSASIMILACClassesWithSATcheckBaseline(Abc_Frame_t *pAbc, int a
             printf("Running SASIMI Baseline in Hamming Distance mode (Pats=%d, Gain=%d, MaxHD=%d)...\n",
                    Params.nPatterns, Params.nMinGain, Params.nMaxError);
 
-        if (Params.pBlacklistFile)
-            printf("Configured blacklist file: %s\n", Params.pBlacklistFile);
     }
 
     RunOpt.nRounds = nRounds;

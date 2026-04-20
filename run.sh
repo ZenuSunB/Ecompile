@@ -32,8 +32,8 @@ saturate_times=120
 node_limit_ratio=10
 is_semantic_eq_check="true"
 # Extraction
-parallel_ann_num=4
-ann_iterations=4
+parallel_ann_num=8
+ann_iterations=6
 
 # --- 2.2 Approximate Logic Synthesis (ALS) Parameters ---
 random_seed=1413144141

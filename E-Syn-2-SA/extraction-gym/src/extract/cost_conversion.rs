@@ -340,7 +340,6 @@ pub fn call_abc_external_with_mode(
 //         }
 //     }
 // }
-
 fn forward_reader_line_by_line<R: std::io::Read + Send + 'static>(
     reader: R,
     also_print: bool,
@@ -358,18 +357,23 @@ fn forward_reader_line_by_line<R: std::io::Read + Send + 'static>(
                 break;
             }
 
+            // 1. 依然收集到字符串中，供后续解析使用
             {
                 let mut s = collected.lock().unwrap();
                 s.push_str(&line);
             }
 
+            // 2. 打印时进行拦截
             if also_print {
-                if is_stderr {
-                    eprint!("{}", line);
-                    std::io::stderr().flush()?;
-                } else {
-                    print!("{}", line);
-                    std::io::stdout().flush()?;
+                // 使用 trim_start() 防止行首有意外的空格
+                if !line.trim_start().starts_with("ABC command line:") && !line.trim_start().starts_with("Warning: ") {
+                    if is_stderr {
+                        eprint!("{}", line);
+                        std::io::stderr().flush()?;
+                    } else {
+                        print!("{}", line);
+                        std::io::stdout().flush()?;
+                    }
                 }
             }
         }
@@ -1066,7 +1070,8 @@ pub fn evaluate_LAC_candidates_parallel(
     )?; 
     
     // 预先生成随机的优化模式列表
-    let pre_opt_choices: [&str; 7] = ["1resyn2rs", "1compress2rs", "1if", "1dc2", "1resyn2", "1b-rw_l-rf_l-b", "1fast"];
+    // let pre_opt_choices: [&str; 8] = ["1resyn2rs", "1compress2rs", "1resyn2", "1dc2", "1resyn2", "1b-rw_l-rf_l-b", "1fast", "1strash"];
+    let pre_opt_choices: [&str; 8] = ["1resyn2rs", "1compress2rs", "1if", "1dc2", "1resyn2", "1b-rw_l-rf_l-b", "1fast", "1strash"];
     let post_opt = "1compress2rs";
     let mut rng = StdRng::seed_from_u64(seed);
 
