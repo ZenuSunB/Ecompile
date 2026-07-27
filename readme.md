@@ -1,35 +1,179 @@
+<div align="center">
+
 # E-ALS: Approximation-Potential-Aware E-Graph Rewriting for Approximate Logic Synthesis
 
-## 1. Project Introduction
-**E-ALS** is an advanced framework aiming to integrate Equality Graphs (E-Graphs) with Approximate Logic Synthesis (ALS). The project mitigates the structural bias inherent in traditional ALS techniques by exploring large spaces of functionally equivalent and near-equivalent circuit implementations. 
+**Bin Sun, Jianan Mu, Jiaxi Zhang, Rengang Zhang, Zhiteng Chao, Jing Ye, and Huawei Li**
 
-By leveraging **Function-Reduced Saturation**, E-ALS identifies and integrates promising approximate variations directly into the E-graph. Furthermore, it employs a highly customizable Rust-based E-graph rewriting engine equipped with a search-based extraction, utilizing an **ALS-coupled surrogate** to accurately rank and extract Pareto-optimal structures under specific user-defined error bounds (such as Hamming Distance and Magnitude Error).
+ICCAD 2026
 
-## 2. How to Build
-To compile the project, simply execute the `make` command in the root directory. This will automatically set up and compile both the `abc` logic synthesis tool and the Rust-based `Egraph` rewriting engine:
+[![Paper](https://img.shields.io/badge/Paper-ICCAD%202026-B31B1B.svg)](https://doi.org/10.1145/3831252.3834064)
+[![Docker](https://img.shields.io/badge/Docker-sklpedalab%2Fecompile--dev-2496ED.svg?logo=docker&logoColor=white)](https://hub.docker.com/r/sklpedalab/ecompile-dev)
+
+[Overview](#overview) · [Quick Start](#quick-start) · [Build](#build-from-source) · [Configuration](#configuration) · [Results](#results) · [Citation](#citation)
+
+</div>
+
+E-ALS is an e-graph-based approximate logic synthesis framework that addresses
+**structural bias**: functionally equivalent netlists can expose very different
+approximation opportunities to the same downstream ALS flow. E-ALS jointly
+explores equivalent circuit structures and their approximation potential under
+maximum Hamming Distance (MaxHD) or maximum Error Distance (MaxED) constraints.
+
+## Overview
+
+<p align="center">
+  <img src="docs/readme/eals-overview.png" width="100%" alt="E-ALS framework overview">
+</p>
+
+E-ALS combines four stages:
+
+1. **Function-Reduced Saturation** constructs a rich but consolidated e-graph
+   of equivalent AIG structures.
+2. An **ALS-coupled surrogate** estimates each structure's downstream
+   approximation potential through parallel LAC screening and lightweight
+   evaluation.
+3. **Search-based extraction** uses simulated annealing to select promising
+   structures from the e-graph.
+4. **Budget-guided refinement** revisits structure selection as the error
+   budget is progressively relaxed, followed by SAT-verified ALS.
+
+## Why Structure Matters
+
+The input representation is not a neutral starting point for structural ALS.
+Across the evaluated benchmark groups, the structure-induced result gap is
+larger than run-to-run randomness and reaches **42.77%** in the most extreme
+case. Moreover, the smallest exact AIG before ALS is often not the best
+structure after approximation.
+
+<p align="center">
+  <img src="docs/readme/structural-bias.png" width="49%" alt="Structural effect versus algorithmic randomness">
+  <img src="docs/readme/exact-vs-approximation.png" width="49%" alt="Exact-size-best structure versus post-ALS ranking">
+</p>
+
+## Quick Start
+
+The Docker image contains the complete build environment, compiled binaries,
+benchmarks, and runtime dependencies.
 
 ```bash
-cd /path/to/E-Graph-Syn/Ecompile
-make
+docker pull sklpedalab/ecompile-dev:8510df6
+docker run --rm -it sklpedalab/ecompile-dev:8510df6 bash run.sh
 ```
 
-## 3. Parameter Introduction
-The framework tuning parameters can be modified within the `run.sh` entry script. Below is a brief introduction:
+The default example runs `ISCAS85/c5315` with a MaxHD constraint of 12. A
+successful approximate run should proceed through both `Saturation completed`
+and `Starting Extraction phase`, and finish with output similar to:
 
-### E-Graph Parameters
-*   **`saturate_times (120)`**: Defines the maximum number of rewrite iterations before the E-graph forces extraction due to artificial saturation.
-*   **`node_limit_ratio (10)`**: Node size limit ratio used to safeguard against exponential graph node blowups.
-*   **`is_semantic_eq_check ("true")`**: Indicates whether Function-Reduced Saturation is enabled.
-*   **`parallel_ann_num (8)` / `ann_iterations (6)`**: Configures multithreading resources and iteration limits during the extraction steps to accelerate combinatorial cost search operations.
-*   **`extraction_mode`**: Determines how the optimal sub-graph is extracted (use default value).
+```text
+Networks are NOT EQUIVALENT.
+Approximate Max Hamming Distance: 12
+```
 
-### Approximate Logic Synthesis (ALS) Parameters
-*   **`error_mode`**: Selects the threshold evaluation metric for approximation (`"ham"` for Hamming distance or `"error"` for Magnitude error thresholds).
-*   **`max_ham_dist (12)` / `max_error_dist ("7600")`**: Global constraints determining the maximum tolerable logical error limit allowed.
-*   **`lac_mode (1)`**: Configures the Local Approximate Change metric estimation (`0` for Constant LAC interpolation; `1` for SASIMI-based local approximation calculation).
-*   **`n_topk (100)`**: Restricts the maximum number of most promising approximate candidates selected and reserved per evaluation round.
-*   **`n_works`**: Number of works for Front-End Opportunity.
-*   **`n_patterns`**: Number of random simulation vectors for Front-End Opportunity.
-*   **`n_satsolver_works`**: Back-end SAT solver selection (`0`: ABC solver; `1`: cm solver).
-*   **`n_alsround_perrewrite (5)`**: Maximum number of ALS rounds after each general E-Graph structural rewrite.
-*   **`error_bound_length`**: Evaluation budget-guided structural rewrite limit.
+`NOT EQUIVALENT` is expected: E-ALS deliberately trades exact equivalence for a
+bounded error. If you need to retain generated files, run a named container and
+copy the result directory before removing it:
+
+```bash
+docker run --name eals-demo sklpedalab/ecompile-dev:8510df6 bash run.sh
+docker cp eals-demo:/workspace/Ecompile/tmp/iterative_rewrite/works_temp ./eals-results
+docker rm eals-demo
+```
+
+## Build from Source
+
+The validated environment is Linux x86-64 with Ubuntu 22.04, GCC/G++ 12,
+Rust 1.90, CMake, Boost, GMP, Protobuf, Yosys, GNU Parallel, and `bc`.
+
+```bash
+git clone https://github.com/ZenuSunB/Ecompile.git
+cd Ecompile
+
+make -j64 JOBS=64 \
+  CC=gcc-12 CXX=g++-12 LD=g++-12 \
+  LDFLAGS="-no-pie"
+
+bash run.sh
+```
+
+The non-PIE link option is required by the validated Ubuntu 22.04 build of the
+custom ABC equivalence-class flow.
+
+## Configuration
+
+The main experiment settings are defined near the top of [`run.sh`](run.sh).
+
+| Setting | Default | Description |
+| --- | ---: | --- |
+| `target_dir` / `target_eqn` | `ISCAS85` / `c5315.eqn` | Input benchmark |
+| `error_mode` | `ham` | Error constraint: `ham` or `error` |
+| `max_ham_dist` | `12` | MaxHD bound |
+| `max_error_dist` | `7600` | MaxED bound |
+| `saturate_times` | `120` | Maximum saturation steps |
+| `node_limit_ratio` | `10` | E-graph growth limit relative to the input |
+| `parallel_ann_num` | `8` | Parallel extraction candidates |
+| `ann_iterations` | `6` | Simulated-annealing iterations |
+| `n_patterns` | `1024` | Simulation patterns used for LAC screening |
+| `n_topk` | `100` | Maximum LAC candidates checked per round |
+
+Default outputs are written to:
+
+```text
+tmp/iterative_rewrite/works_temp/ISCAS85/c5315/0/
+```
+
+The directory contains the original and optimized EQN/Verilog netlists,
+counterexample patterns, timing logs, and error-analysis artifacts.
+
+## Results
+
+Experiments cover ISCAS85, EPFL arithmetic circuits, and benchmarks used in
+prior MECALS evaluation. Area and delay are normalized to the exact mapped
+netlist under identical error constraints.
+
+| Metric | MaxHD | MaxED |
+| --- | ---: | ---: |
+| Mean normalized final area of E-ALS | **54.94%** | **74.69%** |
+| Additional area reduction over representative structural ALS baselines | **3.2 pp** | **7.0 pp** |
+
+Parallel raw-LAC screening reaches **14.05×** speedup with 16 threads and
+**18.50×** with 32 threads on the reported `mult32(ED7131)` experiment.
+
+<p align="center">
+  <img src="docs/readme/parallel-screening.png" width="65%" alt="Parallel raw-LAC screening scalability">
+</p>
+
+## Repository Layout
+
+```text
+Ecompile/
+├── E-Syn-2-SA/       # Rust e-graph rewriting and extraction engines
+├── abc/              # Customized ABC synthesis and verification engine
+├── baseline/         # ALS and error-evaluation utilities
+├── test_benchmark/   # Example benchmark circuits
+├── poconfig/         # Output-weight configurations
+├── run/              # Experiment helper scripts
+├── Makefile          # Unified native/Rust build
+└── run.sh            # End-to-end experiment entry point
+```
+
+## Citation
+
+If you use E-ALS in your research, please cite:
+
+```bibtex
+@inproceedings{sun2026eals,
+  title     = {E-ALS: Approximation-Potential-Aware E-Graph Rewriting for Approximate Logic Synthesis},
+  author    = {Sun, Bin and Mu, Jianan and Zhang, Jiaxi and Zhang, Rengang and
+               Chao, Zhiteng and Ye, Jing and Li, Huawei},
+  booktitle = {Proceedings of the IEEE/ACM International Conference on
+               Computer-Aided Design (ICCAD)},
+  year      = {2026},
+  doi       = {10.1145/3831252.3834064}
+}
+```
+
+## Acknowledgements
+
+E-ALS builds on the open-source [`egg`](https://github.com/egraphs-good/egg)
+e-graph library and the
+[`ABC`](https://github.com/berkeley-abc/abc) logic synthesis framework.
